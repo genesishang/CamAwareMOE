@@ -1,0 +1,13 @@
+#!/bin/sh
+# Copy the code to the Linux / RTX 5090 machine, into ~/diffusion of the given user.
+# Data and .venv are not copied. Once the repo is on GitHub, use `git pull` there instead.
+# Usage: scripts/sync_to_remote.sh USER HOST        (add -n at the end for a dry run)
+set -e
+if [ -z "$1" ] || [ -z "$2" ]; then
+  echo "Usage: $0 USER HOST [-n]" >&2
+  exit 1
+fi
+cd "$(dirname "$0")/.."
+rsync -av $3 -e 'ssh -p 8092' --exclude '__pycache__' --exclude '.DS_Store' \
+  pyproject.toml uv.lock .python-version README.md src configs scripts tests \
+  "$1@$2:diffusion/"

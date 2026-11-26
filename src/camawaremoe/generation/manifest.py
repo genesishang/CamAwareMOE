@@ -1,0 +1,90 @@
+"""Write the full list of images to generate (id, class, prompt, seed, guidance) up front.
+
+Every image is fully specified before any GPU work, so runs are reproducible and resuming
+after a crash just means skipping ids whose image file already exists.
+
+    python -m camawaremoe.generation.manifest --pilot     # 5 classes x 10 images
+    python -m camawaremoe.generation.manifest             # all 200 classes
+"""
+
+import argparse
+import math
+import random
+import sys
+from collections import Counter
+
+from ..classes import class_dir_name, load_classes
+from ..utils.io import read_jsonl, write_jsonl
+from .common import load_generation_config, run_dir
+from .prompts import build_prompt
+
+
+def build_manifest(cfg, pilot):
+    classes = load_classes()
+    if pilot:
+        by_name = {c["name"]: c for c in classes}
+        missing = [n for n in cfg["pilot"]["classes"] if n not in by_name]
+        if missing:
+            sys.exit(f"Pilot classes not in the class table: {missing}")
+        classes = [by_name[n] for n in cfg["pilot"]["classes"]]
+        per_class = cfg["pilot"]["per_class"]
+    else:
+        per_class = math.ceil(cfg["kept_per_class"] * cfg["overgenerate_factor"])
+
+    lo, hi = cfg["guidance_range"]
+    rows = []
+    # Interleave classes (k-major order) so a partially finished run is still balanced.
+    for k in range(per_class):
+        for cls in classes:
+            # String seeding is deterministic across Python processes and versions.
+            rng = random.Random(f"{cfg['seed']}:{cls['imagenet_idx']}:{k}")
+            prompt, parts = build_prompt(cls, rng)
+            image_id = f"{cls['imagenet_idx']:03d}_{k:04d}"
+            rows.append({
+                "id": image_id,
+                "class": cls["name"],
+                "imagenet_idx": cls["imagenet_idx"],
+                "wordnet_id": cls["wordnet_id"],
+                "prompt": prompt,
+                "prompt_parts": parts,
+                "seed": rng.randrange(2**32),
+                "guidance": round(rng.uniform(lo, hi), 2),
+                "steps": cfg["num_inference_steps"],
+                "width": cfg["width"],
+                "height": cfg["height"],
+                "image_path": f"images/{class_dir_name(cls)}/{image_id}.jpg",
+            })
+    return rows
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--config", help="YAML config (default: configs/generate/schnell.yaml)")
+    p.add_argument("--pilot", action="store_true")
+    p.add_argument("--force", action="store_true",
+                   help="overwrite an existing manifest that differs (changes prompts/seeds of a run in progress)")
+    p.add_argument("--show", type=int, default=12, help="print this many sample prompts")
+    args = p.parse_args()
+
+    cfg = load_generation_config(args.config)
+    out = run_dir(cfg, args.pilot)
+    out.mkdir(parents=True, exist_ok=True)
+    path = out / "manifest.jsonl"
+
+    rows = build_manifest(cfg, args.pilot)
+    existing = read_jsonl(path)
+    if existing and existing != rows and not args.force:
+        sys.exit(f"{path} exists and differs from the current config/prompts. "
+                 "Re-run with --force only if no images from the old manifest should be kept.")
+    write_jsonl(path, rows)
+
+    counts = Counter(r["class"] for r in rows)
+    print(f"Wrote {len(rows)} entries for {len(counts)} classes "
+          f"({min(counts.values())}-{max(counts.values())} per class) to {path}")
+    rng = random.Random(0)
+    for r in rng.sample(rows, min(args.show, len(rows))):
+        print(f"  [{r['class']}] g={r['guidance']}  {r['prompt']}")
+
+
+if __name__ == "__main__":
+    main()

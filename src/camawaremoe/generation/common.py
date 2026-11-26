@@ -1,0 +1,30 @@
+"""Generation-specific helpers: config loading, run directories, locating images."""
+
+from pathlib import Path
+
+from ..utils.config import load_config
+from ..utils.paths import resolve_data_path
+
+DEFAULT_CONFIG = "configs/generate/schnell.yaml"
+
+
+def load_generation_config(path=None):
+    return load_config(path or DEFAULT_CONFIG)
+
+
+def run_dir(cfg, pilot):
+    """Output folder: <data root>/<output_dir>, with pilot runs in a pilot/ subfolder."""
+    base = resolve_data_path(cfg["output_dir"])
+    return base / "pilot" if pilot else base
+
+
+def locate(out, row):
+    """Where a manifest row's image is: ('images'|'rejected', path), or (None, None) if absent.
+
+    The filter moves non-kept images from images/<class>/ to rejected/<class>/.
+    """
+    rel = Path(row["image_path"])
+    for where, path in (("images", out / rel), ("rejected", out / "rejected" / Path(*rel.parts[1:]))):
+        if path.exists():
+            return where, path
+    return None, None

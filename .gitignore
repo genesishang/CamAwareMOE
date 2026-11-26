@@ -1,0 +1,32 @@
+# Python / tooling
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Data and outputs: never in git (see README: CAMAWAREMOE_DATA_ROOT)
+/data/
+/outputs/
+/runs/
+/synthetic_vizwiz/
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.npz
+
+# Experiment trackers
+wandb/
+mlruns/
+
+# Notebooks: keep the files, not their checkpoints
+.ipynb_checkpoints/
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store

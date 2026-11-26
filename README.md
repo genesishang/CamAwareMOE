@@ -1,0 +1,121 @@
+# CamAwareMOE
+
+Camera-aware mixture-of-experts image classification for
+[VizWiz-Classification](https://vizwiz.org/tasks-and-datasets/image-classification): photos
+taken by blind people, labelled with 200 ImageNet classes. The goal is to beat a ResNet-50
+baseline with a shared ResNet backbone, expert heads specialised for image-quality issues
+(blur, poor lighting, rotation, framing, occlusion), and a router that weighs the experts.
+
+Status: **synthetic data generation** is implemented. Data loading/corruptions, models,
+training and evaluation are next.
+
+## Repository layout
+
+```
+src/camawaremoe/          the package (installed by `uv sync`)
+  classes.py              the 200-class label space shared by every dataset
+  class_descriptions.json   per-class ImageNet index, WordNet id, category, prompt description
+  generation/             synthetic images with FLUX (manifest, generate, filter, contact_sheet)
+  data/                   datasets, corruptions, augmentations          (planned)
+  models/                 ResNet backbone, experts, router, MoE          (planned)
+  train/                  training loops and losses                     (planned)
+  eval/                   VizWiz evaluation and analysis                (planned)
+  utils/                  paths, config loading, JSONL I/O
+configs/                  YAML configs: generate/, data/, model/, experiments/ (see configs/README.md)
+tests/                    fast CPU tests: `uv run pytest`
+scripts/                  helper scripts (e.g. sync_to_remote.sh)
+notebooks/                exploration only; no code other modules depend on
+```
+
+**Data is never in git.** Everything large (generated images, datasets, checkpoints, run
+outputs) lives under the data root: `$CAMAWAREMOE_DATA_ROOT`, default `<repo>/data/`.
+Relative data paths in configs are resolved against it.
+
+## Setup
+
+```bash
+uv sync                      # creates .venv with Python 3.12 (.python-version) and installs the package
+uv run pytest                # should pass on any machine, no GPU needed
+```
+
+On the Linux / RTX 5090 machine:
+
+1. **Python with headers.** `torch.compile` needs Python's C headers. Use a uv-managed Python:
+   `uv venv --python 3.12 --managed-python && uv sync`.
+2. **Driver.** `pyproject.toml` pulls PyTorch built for CUDA 13.2 (`cu132`) on Linux. The
+   "CUDA Version" in `nvidia-smi` must be ≥ 13.2. If it's lower, update the driver, or change
+   the index URL in `pyproject.toml` to `.../whl/cu130` (torch 2.14) or `.../whl/cu128`
+   (torch 2.11, the oldest supporting Blackwell / RTX 50xx), lower the `torch`/`torchvision`
+   minimums to match, and run `uv lock`.
+3. **Check:** `uv run python -c "import torch; print(torch.cuda.get_device_name(0))"`
+4. **System RAM ≥ 48 GB.** The FLUX pipeline is held in RAM while parts swap on/off the GPU.
+
+## Synthetic data generation
+
+Generates ~100k VizWiz-style photos of the 200 classes: casual phone snapshots of everyday
+things at home. Images are **clean**: quality corruptions are applied later in code, so the
+expert/router labels are exact.
+
+| Step | Command | What it does |
+|---|---|---|
+| Manifest | `uv run python -m camawaremoe.generation.manifest` | Writes every image's spec (id, class, prompt, seed, settings) to `manifest.jsonl` before any GPU work. Deterministic. |
+| Generate | `uv run python -m camawaremoe.generation.generate` | FLUX on the GPU. Resumable: skips images that already exist. |
+| Filter | `uv run python -m camawaremoe.generation.filter` | CLIP (ViT-L/14) zero-shot over all 200 classes: keeps images whose true class is top-5, drops near-duplicates, keeps the best 500/class, moves the rest to `rejected/`. Idempotent. |
+| Contact sheet | `uv run python -m camawaremoe.generation.contact_sheet` | Grid of images per class for visual review. |
+
+- `--config configs/generate/dev.yaml` switches model. The default is `schnell.yaml`
+  (FLUX.1-schnell: 512px, 4 steps, Apache 2.0, no login). `dev.yaml` is FLUX.1-dev:
+  1024px, 32 steps, ~10× slower, gated (accept the license on Hugging Face, then
+  `uv run hf auth login`).
+- `--pilot` works on a 5-class × 10-image pilot in `<output>/pilot/`.
+- `generate --limit N` stops after N images; `--dry-run` shows pending work without the model.
+- `filter --no-move` reports pass rates without moving files.
+
+```bash
+# Pilot, then review the contact sheet before the full run
+uv run python -m camawaremoe.generation.manifest --pilot
+uv run python -m camawaremoe.generation.generate --pilot
+uv run python -m camawaremoe.generation.contact_sheet --pilot
+
+# Full run (115k = 575/class, filtered to 500/class), in tmux so it survives logout
+tmux new -s gen
+uv run python -m camawaremoe.generation.manifest
+uv run python -m camawaremoe.generation.generate     # re-run the same command to resume
+uv run python -m camawaremoe.generation.filter
+```
+
+Target with schnell: ~12 h for 115k images on an RTX 5090. Check img/h, ETA and peak VRAM
+in `generate.log`. The first batch is slow while `torch.compile` compiles. If the rate is
+low and VRAM allows, raise `batch_size`. If compile fails, set `compile: false`. Classes
+are interleaved, so stopping early still gives a balanced dataset.
+
+`class_descriptions.json` decides what each class looks like in the prompts (e.g. ImageNet's
+`pot` is a flowerpot, `Windsor tie` is a necktie). Review it before large runs.
+`generation/prompts.py` holds the prompt components per category.
+
+### Output: `<data root>/synthetic/schnell_v1/`
+
+```
+images/<idx>_<class>/    kept images (JPEG q95): the training set
+rejected/<idx>_<class>/  filtered-out images (never deleted)
+manifest.jsonl           every planned image: id, class, imagenet_idx, wordnet_id, prompt, seed, settings
+metadata.jsonl           manifest + clip_score, clip_rank, kept, reject_reason (written by the filter)
+counts.csv               per-class generated / kept / rejected / pass rate
+generation_config.json   config, model commit, library versions, GPU (one entry per start)
+generation_log.jsonl     per-image timing
+generate.log             progress log
+clip_cache.npz           cached CLIP embeddings (fast re-filtering)
+```
+
+Changing the config or prompt code changes the manifest. `manifest` refuses to overwrite a
+different existing manifest without `--force`, so a run in progress can't silently switch
+prompts.
+
+## Working as a team
+
+- Work on branches and merge to `main` through pull requests. Keep `main` working.
+- `uv run pytest` and `uv run ruff check src tests` should pass before merging.
+- Dependencies change only through `uv add` + a committed `uv.lock`, so everyone stays in sync.
+- Never edit a config after a run used it, and never overwrite a dataset version: add new ones.
+- On the shared GPU machine, use your own Linux account and clone, and check `nvidia-smi`
+  (or use a job queue) before launching GPU jobs.

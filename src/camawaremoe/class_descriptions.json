@@ -1,0 +1,1802 @@
+[
+ {
+  "imagenet_idx": 521,
+  "wordnet_id": "n03133878",
+  "name": "Crock Pot",
+  "synonyms": "Crock Pot",
+  "category": "household",
+  "clip_label": "slow cooker",
+  "description": "an electric slow cooker (Crock-Pot) with a glass lid and ceramic pot"
+ },
+ {
+  "imagenet_idx": 526,
+  "wordnet_id": "n03179701",
+  "name": "desk",
+  "synonyms": "desk",
+  "category": "household",
+  "clip_label": "desk",
+  "description": "a home office desk with a writing surface and drawers"
+ },
+ {
+  "imagenet_idx": 527,
+  "wordnet_id": "n03180011",
+  "name": "desktop computer",
+  "synonyms": "desktop computer",
+  "category": "household",
+  "clip_label": "desktop computer",
+  "description": "a desktop computer tower with its monitor and keyboard"
+ },
+ {
+  "imagenet_idx": 529,
+  "wordnet_id": "n03188531",
+  "name": "diaper",
+  "synonyms": "diaper, nappy, napkin",
+  "category": "handheld",
+  "clip_label": "diaper",
+  "description": "a disposable baby diaper"
+ },
+ {
+  "imagenet_idx": 530,
+  "wordnet_id": "n03196217",
+  "name": "digital clock",
+  "synonyms": "digital clock",
+  "category": "household",
+  "clip_label": "digital clock",
+  "description": "a digital alarm clock with an LED display showing the time"
+ },
+ {
+  "imagenet_idx": 531,
+  "wordnet_id": "n03197337",
+  "name": "digital watch",
+  "synonyms": "digital watch",
+  "category": "handheld",
+  "clip_label": "digital watch",
+  "description": "a digital wristwatch with an LCD time display"
+ },
+ {
+  "imagenet_idx": 534,
+  "wordnet_id": "n03207941",
+  "name": "dishwasher",
+  "synonyms": "dishwasher, dish washer, dishwashing machine",
+  "category": "household",
+  "clip_label": "dishwasher",
+  "description": "a built-in kitchen dishwasher, door open with dish racks visible"
+ },
+ {
+  "imagenet_idx": 539,
+  "wordnet_id": "n03223299",
+  "name": "doormat",
+  "synonyms": "doormat, welcome mat",
+  "category": "household",
+  "clip_label": "doormat",
+  "description": "a welcome doormat in front of a front door"
+ },
+ {
+  "imagenet_idx": 545,
+  "wordnet_id": "n03271574",
+  "name": "electric fan",
+  "synonyms": "electric fan, blower",
+  "category": "household",
+  "clip_label": "electric fan",
+  "description": "an electric desk or pedestal fan with a round grille"
+ },
+ {
+  "imagenet_idx": 546,
+  "wordnet_id": "n03272010",
+  "name": "electric guitar",
+  "synonyms": "electric guitar",
+  "category": "handheld",
+  "clip_label": "electric guitar",
+  "description": "a solid-body electric guitar"
+ },
+ {
+  "imagenet_idx": 549,
+  "wordnet_id": "n03291819",
+  "name": "envelope",
+  "synonyms": "envelope",
+  "category": "handheld",
+  "clip_label": "envelope",
+  "description": "a paper mail envelope with an address and stamp"
+ },
+ {
+  "imagenet_idx": 550,
+  "wordnet_id": "n03297495",
+  "name": "espresso machine",
+  "synonyms": "espresso maker",
+  "category": "household",
+  "clip_label": "espresso machine",
+  "description": "a home espresso machine with a portafilter"
+ },
+ {
+  "imagenet_idx": 553,
+  "wordnet_id": "n03337140",
+  "name": "filing cabinet",
+  "synonyms": "file, file cabinet, filing cabinet",
+  "category": "household",
+  "clip_label": "filing cabinet",
+  "description": "a metal office filing cabinet with drawers"
+ },
+ {
+  "imagenet_idx": 556,
+  "wordnet_id": "n03347037",
+  "name": "fire screen sheet",
+  "synonyms": "fire screen, fireguard",
+  "category": "household",
+  "clip_label": "fireplace screen",
+  "description": "a metal mesh fire screen standing in front of a fireplace"
+ },
+ {
+  "imagenet_idx": 559,
+  "wordnet_id": "n03376595",
+  "name": "folding chair",
+  "synonyms": "folding chair",
+  "category": "household",
+  "clip_label": "folding chair",
+  "description": "a metal or plastic folding chair"
+ },
+ {
+  "imagenet_idx": 562,
+  "wordnet_id": "n03388043",
+  "name": "fountain",
+  "synonyms": "fountain",
+  "category": "scene",
+  "clip_label": "water fountain",
+  "description": "an outdoor decorative fountain with jets of water"
+ },
+ {
+  "imagenet_idx": 567,
+  "wordnet_id": "n03400231",
+  "name": "frying pan",
+  "synonyms": "frying pan, frypan, skillet",
+  "category": "handheld",
+  "clip_label": "frying pan",
+  "description": "a frying pan (skillet)"
+ },
+ {
+  "imagenet_idx": 572,
+  "wordnet_id": "n03443371",
+  "name": "goblet",
+  "synonyms": "goblet",
+  "category": "handheld",
+  "clip_label": "goblet",
+  "description": "a stemmed glass goblet"
+ },
+ {
+  "imagenet_idx": 579,
+  "wordnet_id": "n03452741",
+  "name": "grand piano",
+  "synonyms": "grand piano, grand",
+  "category": "household",
+  "clip_label": "grand piano",
+  "description": "a black grand piano"
+ },
+ {
+  "imagenet_idx": 582,
+  "wordnet_id": "n03461385",
+  "name": "grocery store",
+  "synonyms": "grocery store, grocery, food market, market",
+  "category": "scene",
+  "clip_label": "grocery store",
+  "description": "a grocery store aisle with shelves of packaged food"
+ },
+ {
+  "imagenet_idx": 585,
+  "wordnet_id": "n03476991",
+  "name": "hair spray",
+  "synonyms": "hair spray",
+  "category": "handheld",
+  "clip_label": "hair spray can",
+  "description": "an aerosol can of hair spray"
+ },
+ {
+  "imagenet_idx": 588,
+  "wordnet_id": "n03482405",
+  "name": "hamper",
+  "synonyms": "hamper",
+  "category": "household",
+  "clip_label": "hamper",
+  "description": "a woven basket hamper with a lid"
+ },
+ {
+  "imagenet_idx": 591,
+  "wordnet_id": "n03485794",
+  "name": "handkerchief",
+  "synonyms": "handkerchief, hankie, hanky, hankey",
+  "category": "handheld",
+  "clip_label": "handkerchief",
+  "description": "a folded cloth handkerchief"
+ },
+ {
+  "imagenet_idx": 600,
+  "wordnet_id": "n03532672",
+  "name": "hook",
+  "synonyms": "hook, claw",
+  "category": "household",
+  "clip_label": "hook",
+  "description": "a metal wall hook or coat hook"
+ },
+ {
+  "imagenet_idx": 605,
+  "wordnet_id": "n03584254",
+  "name": "iPod",
+  "synonyms": "iPod",
+  "category": "handheld",
+  "clip_label": "iPod",
+  "description": "an Apple iPod portable music player"
+ },
+ {
+  "imagenet_idx": 606,
+  "wordnet_id": "n03584829",
+  "name": "clothes iron",
+  "synonyms": "iron, smoothing iron",
+  "category": "handheld",
+  "clip_label": "clothes iron",
+  "description": "an electric clothes iron"
+ },
+ {
+  "imagenet_idx": 608,
+  "wordnet_id": "n03594734",
+  "name": "jeans",
+  "synonyms": "jean, blue jean, denim",
+  "category": "clothing",
+  "clip_label": "jeans",
+  "description": "a pair of blue denim jeans"
+ },
+ {
+  "imagenet_idx": 610,
+  "wordnet_id": "n03595614",
+  "name": "T-shirt",
+  "synonyms": "jersey, T-shirt, tee shirt",
+  "category": "clothing",
+  "clip_label": "T-shirt",
+  "description": "a cotton T-shirt"
+ },
+ {
+  "imagenet_idx": 613,
+  "wordnet_id": "n03602883",
+  "name": "joystick",
+  "synonyms": "joystick",
+  "category": "handheld",
+  "clip_label": "joystick",
+  "description": "a computer game joystick controller"
+ },
+ {
+  "imagenet_idx": 619,
+  "wordnet_id": "n03637318",
+  "name": "lampshade",
+  "synonyms": "lampshade, lamp shade",
+  "category": "household",
+  "clip_label": "lampshade",
+  "description": "a fabric lampshade on a lamp"
+ },
+ {
+  "imagenet_idx": 620,
+  "wordnet_id": "n03642806",
+  "name": "laptop computer",
+  "synonyms": "laptop, laptop computer",
+  "category": "handheld",
+  "clip_label": "laptop computer",
+  "description": "an open laptop computer"
+ },
+ {
+  "imagenet_idx": 624,
+  "wordnet_id": "n03661043",
+  "name": "library",
+  "synonyms": "library",
+  "category": "scene",
+  "clip_label": "library",
+  "description": "the inside of a library with rows of bookshelves"
+ },
+ {
+  "imagenet_idx": 626,
+  "wordnet_id": "n03666591",
+  "name": "lighter",
+  "synonyms": "lighter, light, igniter, ignitor",
+  "category": "handheld",
+  "clip_label": "lighter",
+  "description": "a plastic cigarette lighter"
+ },
+ {
+  "imagenet_idx": 629,
+  "wordnet_id": "n03676483",
+  "name": "lipstick",
+  "synonyms": "lipstick, lip rouge",
+  "category": "handheld",
+  "clip_label": "lipstick",
+  "description": "a tube of lipstick"
+ },
+ {
+  "imagenet_idx": 630,
+  "wordnet_id": "n03680355",
+  "name": "slip-on shoe",
+  "synonyms": "Loafer",
+  "category": "clothing",
+  "clip_label": "loafer shoe",
+  "description": "a slip-on leather loafer shoe"
+ },
+ {
+  "imagenet_idx": 631,
+  "wordnet_id": "n03690938",
+  "name": "lotion",
+  "synonyms": "lotion",
+  "category": "handheld",
+  "clip_label": "lotion bottle",
+  "description": "a bottle of skin lotion"
+ },
+ {
+  "imagenet_idx": 632,
+  "wordnet_id": "n03691459",
+  "name": "speaker",
+  "synonyms": "loudspeaker, speaker, speaker unit, loudspeaker system, speaker system",
+  "category": "household",
+  "clip_label": "loudspeaker",
+  "description": "a loudspeaker (bookshelf speaker or portable Bluetooth speaker)"
+ },
+ {
+  "imagenet_idx": 637,
+  "wordnet_id": "n03710193",
+  "name": "mailbox",
+  "synonyms": "mailbox, letter box",
+  "category": "scene",
+  "clip_label": "mailbox",
+  "description": "a residential mailbox by the street"
+ },
+ {
+  "imagenet_idx": 647,
+  "wordnet_id": "n03733805",
+  "name": "measuring cup",
+  "synonyms": "measuring cup",
+  "category": "handheld",
+  "clip_label": "measuring cup",
+  "description": "a measuring cup with printed measurement lines"
+ },
+ {
+  "imagenet_idx": 650,
+  "wordnet_id": "n03759954",
+  "name": "microphone",
+  "synonyms": "microphone, mike",
+  "category": "handheld",
+  "clip_label": "microphone",
+  "description": "a microphone"
+ },
+ {
+  "imagenet_idx": 651,
+  "wordnet_id": "n03761084",
+  "name": "microwave oven",
+  "synonyms": "microwave, microwave oven",
+  "category": "household",
+  "clip_label": "microwave oven",
+  "description": "a countertop microwave oven"
+ },
+ {
+  "imagenet_idx": 659,
+  "wordnet_id": "n03775546",
+  "name": "mixing bowl",
+  "synonyms": "mixing bowl",
+  "category": "handheld",
+  "clip_label": "mixing bowl",
+  "description": "a large kitchen mixing bowl"
+ },
+ {
+  "imagenet_idx": 662,
+  "wordnet_id": "n03777754",
+  "name": "modem",
+  "synonyms": "modem",
+  "category": "household",
+  "clip_label": "modem",
+  "description": "an internet modem or router box with status lights"
+ },
+ {
+  "imagenet_idx": 664,
+  "wordnet_id": "n03782006",
+  "name": "monitor",
+  "synonyms": "monitor",
+  "category": "household",
+  "clip_label": "computer monitor",
+  "description": "a flat-screen computer monitor"
+ },
+ {
+  "imagenet_idx": 673,
+  "wordnet_id": "n03793489",
+  "name": "computer mouse",
+  "synonyms": "mouse, computer mouse",
+  "category": "handheld",
+  "clip_label": "computer mouse",
+  "description": "a computer mouse"
+ },
+ {
+  "imagenet_idx": 679,
+  "wordnet_id": "n03814906",
+  "name": "necklace",
+  "synonyms": "necklace",
+  "category": "handheld",
+  "clip_label": "necklace",
+  "description": "a necklace with a pendant"
+ },
+ {
+  "imagenet_idx": 692,
+  "wordnet_id": "n03871628",
+  "name": "packet",
+  "synonyms": "packet",
+  "category": "handheld",
+  "clip_label": "packet",
+  "description": "a small retail packet of food, such as a box or sachet with printed labels"
+ },
+ {
+  "imagenet_idx": 697,
+  "wordnet_id": "n03877472",
+  "name": "pajamas",
+  "synonyms": "pajama, pyjama, pj's, jammies",
+  "category": "clothing",
+  "clip_label": "pajamas",
+  "description": "a set of pajamas"
+ },
+ {
+  "imagenet_idx": 700,
+  "wordnet_id": "n03887697",
+  "name": "paper towel",
+  "synonyms": "paper towel",
+  "category": "household",
+  "clip_label": "paper towel roll",
+  "description": "a roll of paper towels"
+ },
+ {
+  "imagenet_idx": 706,
+  "wordnet_id": "n03899768",
+  "name": "patio",
+  "synonyms": "patio, terrace",
+  "category": "scene",
+  "clip_label": "patio",
+  "description": "a paved backyard patio with outdoor furniture"
+ },
+ {
+  "imagenet_idx": 708,
+  "wordnet_id": "n03903868",
+  "name": "pedestal",
+  "synonyms": "pedestal, plinth, footstall",
+  "category": "household",
+  "clip_label": "pedestal",
+  "description": "a stone or wooden pedestal (plinth) supporting a statue or vase"
+ },
+ {
+  "imagenet_idx": 711,
+  "wordnet_id": "n03916031",
+  "name": "perfume",
+  "synonyms": "perfume, essence",
+  "category": "handheld",
+  "clip_label": "perfume bottle",
+  "description": "a glass bottle of perfume"
+ },
+ {
+  "imagenet_idx": 716,
+  "wordnet_id": "n03930313",
+  "name": "picket fence",
+  "synonyms": "picket fence, paling",
+  "category": "scene",
+  "clip_label": "picket fence",
+  "description": "a white wooden picket fence"
+ },
+ {
+  "imagenet_idx": 717,
+  "wordnet_id": "n03930630",
+  "name": "pickup truck",
+  "synonyms": "pickup, pickup truck",
+  "category": "vehicle",
+  "clip_label": "pickup truck",
+  "description": "a pickup truck"
+ },
+ {
+  "imagenet_idx": 719,
+  "wordnet_id": "n03935335",
+  "name": "piggy bank",
+  "synonyms": "piggy bank, penny bank",
+  "category": "handheld",
+  "clip_label": "piggy bank",
+  "description": "a ceramic piggy bank"
+ },
+ {
+  "imagenet_idx": 720,
+  "wordnet_id": "n03937543",
+  "name": "pill bottle",
+  "synonyms": "pill bottle",
+  "category": "handheld",
+  "clip_label": "pill bottle",
+  "description": "an orange plastic prescription pill bottle with a label"
+ },
+ {
+  "imagenet_idx": 721,
+  "wordnet_id": "n03938244",
+  "name": "pillow",
+  "synonyms": "pillow",
+  "category": "household",
+  "clip_label": "pillow",
+  "description": "a bed pillow"
+ },
+ {
+  "imagenet_idx": 725,
+  "wordnet_id": "n03950228",
+  "name": "pitcher",
+  "synonyms": "pitcher, ewer",
+  "category": "handheld",
+  "clip_label": "pitcher",
+  "description": "a pitcher (jug) with a handle and spout"
+ },
+ {
+  "imagenet_idx": 728,
+  "wordnet_id": "n03958227",
+  "name": "plastic bag",
+  "synonyms": "plastic bag",
+  "category": "handheld",
+  "clip_label": "plastic bag",
+  "description": "a plastic shopping bag"
+ },
+ {
+  "imagenet_idx": 733,
+  "wordnet_id": "n03976657",
+  "name": "pole",
+  "synonyms": "pole",
+  "category": "scene",
+  "clip_label": "pole",
+  "description": "a tall pole, such as a wooden utility pole or metal post"
+ },
+ {
+  "imagenet_idx": 737,
+  "wordnet_id": "n03983396",
+  "name": "soda bottle",
+  "synonyms": "pop bottle, soda bottle",
+  "category": "handheld",
+  "clip_label": "soda bottle",
+  "description": "a plastic bottle of soda"
+ },
+ {
+  "imagenet_idx": 738,
+  "wordnet_id": "n03991062",
+  "name": "pot",
+  "synonyms": "pot, flowerpot",
+  "category": "household",
+  "clip_label": "flowerpot",
+  "description": "a flowerpot with a plant growing in it"
+ },
+ {
+  "imagenet_idx": 742,
+  "wordnet_id": "n04004767",
+  "name": "printer",
+  "synonyms": "printer",
+  "category": "household",
+  "clip_label": "printer",
+  "description": "a home inkjet printer"
+ },
+ {
+  "imagenet_idx": 745,
+  "wordnet_id": "n04009552",
+  "name": "projector",
+  "synonyms": "projector",
+  "category": "household",
+  "clip_label": "projector",
+  "description": "a video projector"
+ },
+ {
+  "imagenet_idx": 748,
+  "wordnet_id": "n04026417",
+  "name": "purse",
+  "synonyms": "purse",
+  "category": "handheld",
+  "clip_label": "handbag",
+  "description": "a small purse or handbag"
+ },
+ {
+  "imagenet_idx": 750,
+  "wordnet_id": "n04033995",
+  "name": "quilt",
+  "synonyms": "quilt, comforter, comfort, puff",
+  "category": "household",
+  "clip_label": "quilt",
+  "description": "a patchwork quilt on a bed"
+ },
+ {
+  "imagenet_idx": 751,
+  "wordnet_id": "n04037443",
+  "name": "race car",
+  "synonyms": "racer, race car, racing car",
+  "category": "vehicle",
+  "clip_label": "race car",
+  "description": "a racing car"
+ },
+ {
+  "imagenet_idx": 753,
+  "wordnet_id": "n04040759",
+  "name": "radiator",
+  "synonyms": "radiator",
+  "category": "household",
+  "clip_label": "radiator",
+  "description": "a home heating radiator under a window"
+ },
+ {
+  "imagenet_idx": 754,
+  "wordnet_id": "n04041544",
+  "name": "radio",
+  "synonyms": "radio, wireless",
+  "category": "household",
+  "clip_label": "radio",
+  "description": "a portable radio receiver with a tuning dial and antenna"
+ },
+ {
+  "imagenet_idx": 760,
+  "wordnet_id": "n04070727",
+  "name": "refrigerator",
+  "synonyms": "refrigerator, icebox",
+  "category": "household",
+  "clip_label": "refrigerator",
+  "description": "a kitchen refrigerator"
+ },
+ {
+  "imagenet_idx": 761,
+  "wordnet_id": "n04074963",
+  "name": "remote control",
+  "synonyms": "remote control, remote",
+  "category": "handheld",
+  "clip_label": "remote control",
+  "description": "a TV remote control"
+ },
+ {
+  "imagenet_idx": 762,
+  "wordnet_id": "n04081281",
+  "name": "restaurant",
+  "synonyms": "restaurant, eating house, eating place, eatery",
+  "category": "scene",
+  "clip_label": "restaurant",
+  "description": "the dining room of a restaurant with tables"
+ },
+ {
+  "imagenet_idx": 765,
+  "wordnet_id": "n04099969",
+  "name": "rocking chair",
+  "synonyms": "rocking chair, rocker",
+  "category": "household",
+  "clip_label": "rocking chair",
+  "description": "a wooden rocking chair"
+ },
+ {
+  "imagenet_idx": 769,
+  "wordnet_id": "n04118776",
+  "name": "ruler",
+  "synonyms": "rule, ruler",
+  "category": "handheld",
+  "clip_label": "ruler",
+  "description": "a ruler with measurement markings"
+ },
+ {
+  "imagenet_idx": 770,
+  "wordnet_id": "n04120489",
+  "name": "running shoe",
+  "synonyms": "running shoe",
+  "category": "clothing",
+  "clip_label": "running shoe",
+  "description": "a running shoe (sneaker)"
+ },
+ {
+  "imagenet_idx": 773,
+  "wordnet_id": "n04131690",
+  "name": "salt shaker",
+  "synonyms": "saltshaker, salt shaker",
+  "category": "handheld",
+  "clip_label": "salt shaker",
+  "description": "a salt shaker"
+ },
+ {
+  "imagenet_idx": 774,
+  "wordnet_id": "n04133789",
+  "name": "sandal",
+  "synonyms": "sandal",
+  "category": "clothing",
+  "clip_label": "sandal",
+  "description": "a sandal"
+ },
+ {
+  "imagenet_idx": 778,
+  "wordnet_id": "n04141975",
+  "name": "weighing scale",
+  "synonyms": "scale, weighing machine",
+  "category": "household",
+  "clip_label": "weighing scale",
+  "description": "a weighing scale (bathroom scale or kitchen scale)"
+ },
+ {
+  "imagenet_idx": 784,
+  "wordnet_id": "n04154565",
+  "name": "screwdriver",
+  "synonyms": "screwdriver",
+  "category": "handheld",
+  "clip_label": "screwdriver",
+  "description": "a screwdriver"
+ },
+ {
+  "imagenet_idx": 785,
+  "wordnet_id": "n04162706",
+  "name": "seat belt",
+  "synonyms": "seat belt, seatbelt",
+  "category": "vehicle",
+  "clip_label": "seat belt",
+  "description": "a car seat belt and buckle inside a car"
+ },
+ {
+  "imagenet_idx": 791,
+  "wordnet_id": "n04204347",
+  "name": "shopping cart",
+  "synonyms": "shopping cart",
+  "category": "scene",
+  "clip_label": "shopping cart",
+  "description": "a metal shopping cart"
+ },
+ {
+  "imagenet_idx": 794,
+  "wordnet_id": "n04209239",
+  "name": "shower curtain",
+  "synonyms": "shower curtain",
+  "category": "household",
+  "clip_label": "shower curtain",
+  "description": "a shower curtain on a rod"
+ },
+ {
+  "imagenet_idx": 799,
+  "wordnet_id": "n04239074",
+  "name": "sliding door",
+  "synonyms": "sliding door",
+  "category": "household",
+  "clip_label": "sliding door",
+  "description": "a sliding glass patio door"
+ },
+ {
+  "imagenet_idx": 291,
+  "wordnet_id": "n02129165",
+  "name": "lion",
+  "synonyms": "lion, king of beasts, Panthera leo",
+  "category": "animal",
+  "clip_label": "lion",
+  "description": "a lion"
+ },
+ {
+  "imagenet_idx": 804,
+  "wordnet_id": "n04254120",
+  "name": "soap dispenser",
+  "synonyms": "soap dispenser",
+  "category": "handheld",
+  "clip_label": "soap dispenser",
+  "description": "a liquid soap pump dispenser"
+ },
+ {
+  "imagenet_idx": 292,
+  "wordnet_id": "n02129604",
+  "name": "tiger",
+  "synonyms": "tiger, Panthera tigris",
+  "category": "animal",
+  "clip_label": "tiger",
+  "description": "a tiger"
+ },
+ {
+  "imagenet_idx": 806,
+  "wordnet_id": "n04254777",
+  "name": "sock",
+  "synonyms": "sock",
+  "category": "clothing",
+  "clip_label": "sock",
+  "description": "a pair of socks"
+ },
+ {
+  "imagenet_idx": 805,
+  "wordnet_id": "n04254680",
+  "name": "soccer ball",
+  "synonyms": "soccer ball",
+  "category": "handheld",
+  "clip_label": "soccer ball",
+  "description": "a soccer ball"
+ },
+ {
+  "imagenet_idx": 296,
+  "wordnet_id": "n02134084",
+  "name": "polar bear",
+  "synonyms": "ice bear, polar bear, Ursus Maritimus, Thalarctos maritimus",
+  "category": "animal",
+  "clip_label": "polar bear",
+  "description": "a polar bear"
+ },
+ {
+  "imagenet_idx": 809,
+  "wordnet_id": "n04263257",
+  "name": "soup bowl",
+  "synonyms": "soup bowl",
+  "category": "handheld",
+  "clip_label": "soup bowl",
+  "description": "a bowl of soup"
+ },
+ {
+  "imagenet_idx": 811,
+  "wordnet_id": "n04265275",
+  "name": "space heater",
+  "synonyms": "space heater",
+  "category": "household",
+  "clip_label": "space heater",
+  "description": "a portable electric space heater"
+ },
+ {
+  "imagenet_idx": 817,
+  "wordnet_id": "n04285008",
+  "name": "sports car",
+  "synonyms": "sports car, sport car",
+  "category": "vehicle",
+  "clip_label": "sports car",
+  "description": "a sports car"
+ },
+ {
+  "imagenet_idx": 819,
+  "wordnet_id": "n04296562",
+  "name": "stage",
+  "synonyms": "stage",
+  "category": "scene",
+  "clip_label": "stage",
+  "description": "a stage in a theater or concert hall"
+ },
+ {
+  "imagenet_idx": 308,
+  "wordnet_id": "n02190166",
+  "name": "fly",
+  "synonyms": "fly",
+  "category": "animal",
+  "clip_label": "fly",
+  "description": "a housefly (insect)"
+ },
+ {
+  "imagenet_idx": 309,
+  "wordnet_id": "n02206856",
+  "name": "bee",
+  "synonyms": "bee",
+  "category": "animal",
+  "clip_label": "bee",
+  "description": "a honeybee (insect)"
+ },
+ {
+  "imagenet_idx": 827,
+  "wordnet_id": "n04330267",
+  "name": "stove",
+  "synonyms": "stove",
+  "category": "household",
+  "clip_label": "stove",
+  "description": "a stove (kitchen range or wood-burning stove)"
+ },
+ {
+  "imagenet_idx": 828,
+  "wordnet_id": "n04332243",
+  "name": "strainer",
+  "synonyms": "strainer",
+  "category": "handheld",
+  "clip_label": "strainer",
+  "description": "a kitchen strainer (colander or mesh sieve)"
+ },
+ {
+  "imagenet_idx": 831,
+  "wordnet_id": "n04344873",
+  "name": "couch",
+  "synonyms": "studio couch, day bed",
+  "category": "household",
+  "clip_label": "couch",
+  "description": "a couch (sofa or daybed) with cushions"
+ },
+ {
+  "imagenet_idx": 834,
+  "wordnet_id": "n04350905",
+  "name": "suit",
+  "synonyms": "suit, suit of clothes",
+  "category": "clothing",
+  "clip_label": "suit",
+  "description": "a man's suit with jacket and trousers"
+ },
+ {
+  "imagenet_idx": 837,
+  "wordnet_id": "n04356056",
+  "name": "sunglasses",
+  "synonyms": "sunglasses, dark glasses, shades",
+  "category": "handheld",
+  "clip_label": "sunglasses",
+  "description": "a pair of sunglasses"
+ },
+ {
+  "imagenet_idx": 838,
+  "wordnet_id": "n04357314",
+  "name": "sunscreen",
+  "synonyms": "sunscreen, sunblock, sun blocker",
+  "category": "handheld",
+  "clip_label": "sunscreen bottle",
+  "description": "a bottle or tube of sunscreen"
+ },
+ {
+  "imagenet_idx": 841,
+  "wordnet_id": "n04370456",
+  "name": "sweatshirt",
+  "synonyms": "sweatshirt",
+  "category": "clothing",
+  "clip_label": "sweatshirt",
+  "description": "a sweatshirt"
+ },
+ {
+  "imagenet_idx": 843,
+  "wordnet_id": "n04371774",
+  "name": "swing",
+  "synonyms": "swing",
+  "category": "scene",
+  "clip_label": "swing",
+  "description": "a playground or porch swing"
+ },
+ {
+  "imagenet_idx": 846,
+  "wordnet_id": "n04380533",
+  "name": "table lamp",
+  "synonyms": "table lamp",
+  "category": "household",
+  "clip_label": "table lamp",
+  "description": "a table lamp"
+ },
+ {
+  "imagenet_idx": 848,
+  "wordnet_id": "n04392985",
+  "name": "tape player",
+  "synonyms": "tape player",
+  "category": "household",
+  "clip_label": "tape player",
+  "description": "a cassette tape player or tape deck"
+ },
+ {
+  "imagenet_idx": 849,
+  "wordnet_id": "n04398044",
+  "name": "teapot",
+  "synonyms": "teapot",
+  "category": "handheld",
+  "clip_label": "teapot",
+  "description": "a teapot"
+ },
+ {
+  "imagenet_idx": 850,
+  "wordnet_id": "n04399382",
+  "name": "teddy bear",
+  "synonyms": "teddy, teddy bear",
+  "category": "handheld",
+  "clip_label": "teddy bear",
+  "description": "a plush teddy bear"
+ },
+ {
+  "imagenet_idx": 851,
+  "wordnet_id": "n04404412",
+  "name": "television",
+  "synonyms": "television, television system",
+  "category": "household",
+  "clip_label": "television",
+  "description": "a television set"
+ },
+ {
+  "imagenet_idx": 341,
+  "wordnet_id": "n02395406",
+  "name": "pig",
+  "synonyms": "hog, pig, grunter, squealer, Sus scrofa",
+  "category": "animal",
+  "clip_label": "pig",
+  "description": "a pig"
+ },
+ {
+  "imagenet_idx": 858,
+  "wordnet_id": "n04435653",
+  "name": "tile roof",
+  "synonyms": "tile roof",
+  "category": "scene",
+  "clip_label": "tile roof",
+  "description": "a house roof covered in clay tiles"
+ },
+ {
+  "imagenet_idx": 859,
+  "wordnet_id": "n04442312",
+  "name": "toaster",
+  "synonyms": "toaster",
+  "category": "household",
+  "clip_label": "toaster",
+  "description": "a kitchen toaster"
+ },
+ {
+  "imagenet_idx": 861,
+  "wordnet_id": "n04447861",
+  "name": "toilet seat",
+  "synonyms": "toilet seat",
+  "category": "household",
+  "clip_label": "toilet seat",
+  "description": "a toilet seat and lid"
+ },
+ {
+  "imagenet_idx": 867,
+  "wordnet_id": "n04467665",
+  "name": "semi-trailer truck",
+  "synonyms": "trailer truck, tractor trailer, trucking rig, rig, articulated lorry, semi",
+  "category": "vehicle",
+  "clip_label": "semi truck",
+  "description": "a semi-trailer truck (tractor trailer)"
+ },
+ {
+  "imagenet_idx": 868,
+  "wordnet_id": "n04476259",
+  "name": "tray",
+  "synonyms": "tray",
+  "category": "handheld",
+  "clip_label": "tray",
+  "description": "a serving tray"
+ },
+ {
+  "imagenet_idx": 876,
+  "wordnet_id": "n04493381",
+  "name": "tub",
+  "synonyms": "tub, vat",
+  "category": "household",
+  "clip_label": "tub",
+  "description": "a large open tub or vat"
+ },
+ {
+  "imagenet_idx": 879,
+  "wordnet_id": "n04507155",
+  "name": "umbrella",
+  "synonyms": "umbrella",
+  "category": "handheld",
+  "clip_label": "umbrella",
+  "description": "an umbrella"
+ },
+ {
+  "imagenet_idx": 881,
+  "wordnet_id": "n04515003",
+  "name": "upright piano",
+  "synonyms": "upright, upright piano",
+  "category": "household",
+  "clip_label": "upright piano",
+  "description": "an upright piano"
+ },
+ {
+  "imagenet_idx": 882,
+  "wordnet_id": "n04517823",
+  "name": "vacuum cleaner",
+  "synonyms": "vacuum, vacuum cleaner",
+  "category": "household",
+  "clip_label": "vacuum cleaner",
+  "description": "a vacuum cleaner"
+ },
+ {
+  "imagenet_idx": 883,
+  "wordnet_id": "n04522168",
+  "name": "vase",
+  "synonyms": "vase",
+  "category": "handheld",
+  "clip_label": "vase",
+  "description": "a vase"
+ },
+ {
+  "imagenet_idx": 886,
+  "wordnet_id": "n04525305",
+  "name": "vending machine",
+  "synonyms": "vending machine",
+  "category": "scene",
+  "clip_label": "vending machine",
+  "description": "a vending machine with snacks or drinks"
+ },
+ {
+  "imagenet_idx": 892,
+  "wordnet_id": "n04548280",
+  "name": "wall clock",
+  "synonyms": "wall clock",
+  "category": "household",
+  "clip_label": "wall clock",
+  "description": "a round wall clock"
+ },
+ {
+  "imagenet_idx": 893,
+  "wordnet_id": "n04548362",
+  "name": "wallet",
+  "synonyms": "wallet, billfold, notecase, pocketbook",
+  "category": "handheld",
+  "clip_label": "wallet",
+  "description": "a wallet"
+ },
+ {
+  "imagenet_idx": 894,
+  "wordnet_id": "n04550184",
+  "name": "wardrobe",
+  "synonyms": "wardrobe, closet, press",
+  "category": "household",
+  "clip_label": "wardrobe",
+  "description": "a wooden wardrobe (armoire) for clothes"
+ },
+ {
+  "imagenet_idx": 896,
+  "wordnet_id": "n04553703",
+  "name": "sink",
+  "synonyms": "washbasin, handbasin, washbowl, lavabo, wash-hand basin",
+  "category": "household",
+  "clip_label": "bathroom sink",
+  "description": "a bathroom sink (washbasin) with a faucet"
+ },
+ {
+  "imagenet_idx": 897,
+  "wordnet_id": "n04554684",
+  "name": "washing machine",
+  "synonyms": "washer, automatic washer, washing machine",
+  "category": "household",
+  "clip_label": "washing machine",
+  "description": "a washing machine"
+ },
+ {
+  "imagenet_idx": 898,
+  "wordnet_id": "n04557648",
+  "name": "water bottle",
+  "synonyms": "water bottle",
+  "category": "handheld",
+  "clip_label": "water bottle",
+  "description": "a water bottle"
+ },
+ {
+  "imagenet_idx": 899,
+  "wordnet_id": "n04560804",
+  "name": "water jug",
+  "synonyms": "water jug",
+  "category": "handheld",
+  "clip_label": "water jug",
+  "description": "a water jug"
+ },
+ {
+  "imagenet_idx": 904,
+  "wordnet_id": "n04589890",
+  "name": "window screen",
+  "synonyms": "window screen",
+  "category": "household",
+  "clip_label": "window screen",
+  "description": "a mesh insect screen on a window"
+ },
+ {
+  "imagenet_idx": 905,
+  "wordnet_id": "n04590129",
+  "name": "window shade",
+  "synonyms": "window shade",
+  "category": "household",
+  "clip_label": "window shade",
+  "description": "a roller window shade (blind) partly pulled down"
+ },
+ {
+  "imagenet_idx": 906,
+  "wordnet_id": "n04591157",
+  "name": "Windsor tie",
+  "synonyms": "Windsor tie",
+  "category": "clothing",
+  "clip_label": "necktie",
+  "description": "a necktie"
+ },
+ {
+  "imagenet_idx": 907,
+  "wordnet_id": "n04591713",
+  "name": "wine bottle",
+  "synonyms": "wine bottle",
+  "category": "handheld",
+  "clip_label": "wine bottle",
+  "description": "a bottle of wine"
+ },
+ {
+  "imagenet_idx": 909,
+  "wordnet_id": "n04596742",
+  "name": "wok",
+  "synonyms": "wok",
+  "category": "handheld",
+  "clip_label": "wok",
+  "description": "a wok"
+ },
+ {
+  "imagenet_idx": 910,
+  "wordnet_id": "n04597913",
+  "name": "wooden spoon",
+  "synonyms": "wooden spoon",
+  "category": "handheld",
+  "clip_label": "wooden spoon",
+  "description": "a wooden spoon"
+ },
+ {
+  "imagenet_idx": 402,
+  "wordnet_id": "n02676566",
+  "name": "acoustic guitar",
+  "synonyms": "acoustic guitar",
+  "category": "handheld",
+  "clip_label": "acoustic guitar",
+  "description": "an acoustic guitar"
+ },
+ {
+  "imagenet_idx": 917,
+  "wordnet_id": "n06596364",
+  "name": "comic book",
+  "synonyms": "comic book",
+  "category": "handheld",
+  "clip_label": "comic book",
+  "description": "a comic book"
+ },
+ {
+  "imagenet_idx": 919,
+  "wordnet_id": "n06794110",
+  "name": "traffic sign",
+  "synonyms": "street sign",
+  "category": "scene",
+  "clip_label": "street sign",
+  "description": "a street sign or traffic sign"
+ },
+ {
+  "imagenet_idx": 409,
+  "wordnet_id": "n02708093",
+  "name": "analog clock",
+  "synonyms": "analog clock",
+  "category": "household",
+  "clip_label": "analog clock",
+  "description": "an analog clock with hands"
+ },
+ {
+  "imagenet_idx": 922,
+  "wordnet_id": "n07565083",
+  "name": "menu",
+  "synonyms": "menu",
+  "category": "handheld",
+  "clip_label": "restaurant menu",
+  "description": "a printed restaurant menu"
+ },
+ {
+  "imagenet_idx": 923,
+  "wordnet_id": "n07579787",
+  "name": "plate",
+  "synonyms": "plate",
+  "category": "food",
+  "clip_label": "plate of food",
+  "description": "a plate with a main course meal on it"
+ },
+ {
+  "imagenet_idx": 412,
+  "wordnet_id": "n02747177",
+  "name": "waste container",
+  "synonyms": "ashcan, trash can, garbage can, wastebin, ash bin, ash-bin, ashbin, dustbin, trash barrel, trash bin",
+  "category": "household",
+  "clip_label": "trash can",
+  "description": "a trash can (garbage bin)"
+ },
+ {
+  "imagenet_idx": 921,
+  "wordnet_id": "n07248320",
+  "name": "dust jacket",
+  "synonyms": "book jacket, dust cover, dust jacket, dust wrapper",
+  "category": "handheld",
+  "clip_label": "book dust jacket",
+  "description": "a hardcover book with a printed dust jacket"
+ },
+ {
+  "imagenet_idx": 414,
+  "wordnet_id": "n02769748",
+  "name": "backpack",
+  "synonyms": "backpack, back pack, knapsack, packsack, rucksack, haversack",
+  "category": "handheld",
+  "clip_label": "backpack",
+  "description": "a backpack"
+ },
+ {
+  "imagenet_idx": 928,
+  "wordnet_id": "n07614500",
+  "name": "ice cream",
+  "synonyms": "ice cream, icecream",
+  "category": "food",
+  "clip_label": "ice cream",
+  "description": "ice cream (a cone, cup, or carton)"
+ },
+ {
+  "imagenet_idx": 418,
+  "wordnet_id": "n02783161",
+  "name": "ballpoint pen",
+  "synonyms": "ballpoint, ballpoint pen, ballpen, Biro",
+  "category": "handheld",
+  "clip_label": "ballpoint pen",
+  "description": "a ballpoint pen"
+ },
+ {
+  "imagenet_idx": 932,
+  "wordnet_id": "n07695742",
+  "name": "pretzel",
+  "synonyms": "pretzel",
+  "category": "food",
+  "clip_label": "pretzel",
+  "description": "a soft or crunchy pretzel"
+ },
+ {
+  "imagenet_idx": 933,
+  "wordnet_id": "n07697313",
+  "name": "cheeseburger",
+  "synonyms": "cheeseburger",
+  "category": "food",
+  "clip_label": "cheeseburger",
+  "description": "a cheeseburger"
+ },
+ {
+  "imagenet_idx": 934,
+  "wordnet_id": "n07697537",
+  "name": "hot dog",
+  "synonyms": "hotdog, hot dog, red hot",
+  "category": "food",
+  "clip_label": "hot dog",
+  "description": "a hot dog in a bun"
+ },
+ {
+  "imagenet_idx": 935,
+  "wordnet_id": "n07711569",
+  "name": "mashed potato",
+  "synonyms": "mashed potato",
+  "category": "food",
+  "clip_label": "mashed potatoes",
+  "description": "mashed potatoes"
+ },
+ {
+  "imagenet_idx": 937,
+  "wordnet_id": "n07714990",
+  "name": "broccoli",
+  "synonyms": "broccoli",
+  "category": "food",
+  "clip_label": "broccoli",
+  "description": "broccoli"
+ },
+ {
+  "imagenet_idx": 938,
+  "wordnet_id": "n07715103",
+  "name": "cauliflower",
+  "synonyms": "cauliflower",
+  "category": "food",
+  "clip_label": "cauliflower",
+  "description": "a head of cauliflower"
+ },
+ {
+  "imagenet_idx": 427,
+  "wordnet_id": "n02795169",
+  "name": "barrel",
+  "synonyms": "barrel, cask",
+  "category": "household",
+  "clip_label": "barrel",
+  "description": "a barrel (wooden cask or plastic drum)"
+ },
+ {
+  "imagenet_idx": 429,
+  "wordnet_id": "n02799071",
+  "name": "baseball",
+  "synonyms": "baseball",
+  "category": "handheld",
+  "clip_label": "baseball",
+  "description": "a baseball"
+ },
+ {
+  "imagenet_idx": 430,
+  "wordnet_id": "n02802426",
+  "name": "basketball",
+  "synonyms": "basketball",
+  "category": "handheld",
+  "clip_label": "basketball",
+  "description": "a basketball"
+ },
+ {
+  "imagenet_idx": 943,
+  "wordnet_id": "n07718472",
+  "name": "cucumber",
+  "synonyms": "cucumber, cuke",
+  "category": "food",
+  "clip_label": "cucumber",
+  "description": "a cucumber"
+ },
+ {
+  "imagenet_idx": 944,
+  "wordnet_id": "n07718747",
+  "name": "artichoke",
+  "synonyms": "artichoke, globe artichoke",
+  "category": "food",
+  "clip_label": "artichoke",
+  "description": "a globe artichoke"
+ },
+ {
+  "imagenet_idx": 945,
+  "wordnet_id": "n07720875",
+  "name": "bell pepper",
+  "synonyms": "bell pepper",
+  "category": "food",
+  "clip_label": "bell pepper",
+  "description": "a bell pepper"
+ },
+ {
+  "imagenet_idx": 434,
+  "wordnet_id": "n02808304",
+  "name": "bath towel",
+  "synonyms": "bath towel",
+  "category": "household",
+  "clip_label": "bath towel",
+  "description": "a bath towel"
+ },
+ {
+  "imagenet_idx": 947,
+  "wordnet_id": "n07734744",
+  "name": "mushroom",
+  "synonyms": "mushroom",
+  "category": "food",
+  "clip_label": "mushroom",
+  "description": "mushrooms"
+ },
+ {
+  "imagenet_idx": 948,
+  "wordnet_id": "n07742313",
+  "name": "Granny Smith",
+  "synonyms": "Granny Smith",
+  "category": "food",
+  "clip_label": "green apple",
+  "description": "a green Granny Smith apple"
+ },
+ {
+  "imagenet_idx": 949,
+  "wordnet_id": "n07745940",
+  "name": "strawberry",
+  "synonyms": "strawberry",
+  "category": "food",
+  "clip_label": "strawberry",
+  "description": "strawberries"
+ },
+ {
+  "imagenet_idx": 950,
+  "wordnet_id": "n07747607",
+  "name": "orange",
+  "synonyms": "orange",
+  "category": "food",
+  "clip_label": "orange",
+  "description": "an orange (fruit)"
+ },
+ {
+  "imagenet_idx": 951,
+  "wordnet_id": "n07749582",
+  "name": "lemon",
+  "synonyms": "lemon",
+  "category": "food",
+  "clip_label": "lemon",
+  "description": "a lemon"
+ },
+ {
+  "imagenet_idx": 440,
+  "wordnet_id": "n02823428",
+  "name": "beer bottle",
+  "synonyms": "beer bottle",
+  "category": "handheld",
+  "clip_label": "beer bottle",
+  "description": "a bottle of beer"
+ },
+ {
+  "imagenet_idx": 953,
+  "wordnet_id": "n07753275",
+  "name": "pineapple",
+  "synonyms": "pineapple, ananas",
+  "category": "food",
+  "clip_label": "pineapple",
+  "description": "a pineapple"
+ },
+ {
+  "imagenet_idx": 954,
+  "wordnet_id": "n07753592",
+  "name": "banana",
+  "synonyms": "banana",
+  "category": "food",
+  "clip_label": "banana",
+  "description": "a banana"
+ },
+ {
+  "imagenet_idx": 435,
+  "wordnet_id": "n02808440",
+  "name": "bathtub",
+  "synonyms": "bathtub, bathing tub, bath, tub",
+  "category": "household",
+  "clip_label": "bathtub",
+  "description": "a bathtub"
+ },
+ {
+  "imagenet_idx": 957,
+  "wordnet_id": "n07768694",
+  "name": "pomegranate",
+  "synonyms": "pomegranate",
+  "category": "food",
+  "clip_label": "pomegranate",
+  "description": "a pomegranate"
+ },
+ {
+  "imagenet_idx": 446,
+  "wordnet_id": "n02840245",
+  "name": "ring binder",
+  "synonyms": "binder, ring-binder",
+  "category": "handheld",
+  "clip_label": "ring binder",
+  "description": "a ring binder folder"
+ },
+ {
+  "imagenet_idx": 961,
+  "wordnet_id": "n07860988",
+  "name": "dough",
+  "synonyms": "dough",
+  "category": "food",
+  "clip_label": "dough",
+  "description": "a ball of raw bread or pizza dough"
+ },
+ {
+  "imagenet_idx": 963,
+  "wordnet_id": "n07873807",
+  "name": "pizza",
+  "synonyms": "pizza, pizza pie",
+  "category": "food",
+  "clip_label": "pizza",
+  "description": "a pizza"
+ },
+ {
+  "imagenet_idx": 453,
+  "wordnet_id": "n02870880",
+  "name": "bookcase",
+  "synonyms": "bookcase",
+  "category": "household",
+  "clip_label": "bookcase",
+  "description": "a bookcase filled with books"
+ },
+ {
+  "imagenet_idx": 966,
+  "wordnet_id": "n07892512",
+  "name": "red wine",
+  "synonyms": "red wine",
+  "category": "food",
+  "clip_label": "red wine",
+  "description": "a glass of red wine"
+ },
+ {
+  "imagenet_idx": 967,
+  "wordnet_id": "n07920052",
+  "name": "espresso",
+  "synonyms": "espresso",
+  "category": "food",
+  "clip_label": "espresso",
+  "description": "a small cup of espresso coffee"
+ },
+ {
+  "imagenet_idx": 968,
+  "wordnet_id": "n07930864",
+  "name": "cup",
+  "synonyms": "cup",
+  "category": "handheld",
+  "clip_label": "cup",
+  "description": "a small drinking cup or teacup"
+ },
+ {
+  "imagenet_idx": 457,
+  "wordnet_id": "n02883205",
+  "name": "bow tie",
+  "synonyms": "bow tie, bow-tie, bowtie",
+  "category": "clothing",
+  "clip_label": "bow tie",
+  "description": "a bow tie"
+ },
+ {
+  "imagenet_idx": 463,
+  "wordnet_id": "n02909870",
+  "name": "bucket",
+  "synonyms": "bucket, pail",
+  "category": "handheld",
+  "clip_label": "bucket",
+  "description": "a bucket (pail)"
+ },
+ {
+  "imagenet_idx": 464,
+  "wordnet_id": "n02910353",
+  "name": "buckle",
+  "synonyms": "buckle",
+  "category": "clothing",
+  "clip_label": "belt buckle",
+  "description": "a belt buckle"
+ },
+ {
+  "imagenet_idx": 979,
+  "wordnet_id": "n09468604",
+  "name": "valley",
+  "synonyms": "valley, vale",
+  "category": "scene",
+  "clip_label": "valley",
+  "description": "a valley landscape with hills and a river"
+ },
+ {
+  "imagenet_idx": 981,
+  "wordnet_id": "n09835506",
+  "name": "baseball player",
+  "synonyms": "ballplayer, baseball player",
+  "category": "person",
+  "clip_label": "baseball player",
+  "description": "a baseball player in uniform"
+ },
+ {
+  "imagenet_idx": 470,
+  "wordnet_id": "n02948072",
+  "name": "candle",
+  "synonyms": "candle, taper, wax light",
+  "category": "handheld",
+  "clip_label": "candle",
+  "description": "a candle"
+ },
+ {
+  "imagenet_idx": 473,
+  "wordnet_id": "n02951585",
+  "name": "can opener",
+  "synonyms": "can opener, tin opener",
+  "category": "handheld",
+  "clip_label": "can opener",
+  "description": "a manual can opener"
+ },
+ {
+  "imagenet_idx": 474,
+  "wordnet_id": "n02963159",
+  "name": "cardigan",
+  "synonyms": "cardigan",
+  "category": "clothing",
+  "clip_label": "cardigan",
+  "description": "a knitted cardigan sweater"
+ },
+ {
+  "imagenet_idx": 475,
+  "wordnet_id": "n02965783",
+  "name": "car mirror",
+  "synonyms": "car mirror",
+  "category": "vehicle",
+  "clip_label": "car mirror",
+  "description": "a car side mirror or rear-view mirror"
+ },
+ {
+  "imagenet_idx": 987,
+  "wordnet_id": "n12144580",
+  "name": "corn",
+  "synonyms": "corn",
+  "category": "food",
+  "clip_label": "ear of corn",
+  "description": "an ear of corn (corn on the cob)"
+ },
+ {
+  "imagenet_idx": 478,
+  "wordnet_id": "n02971356",
+  "name": "carton",
+  "synonyms": "carton",
+  "category": "handheld",
+  "clip_label": "cardboard box",
+  "description": "a cardboard carton (box)"
+ },
+ {
+  "imagenet_idx": 479,
+  "wordnet_id": "n02974003",
+  "name": "car wheel",
+  "synonyms": "car wheel",
+  "category": "vehicle",
+  "clip_label": "car wheel",
+  "description": "a car wheel with tire and hubcap"
+ },
+ {
+  "imagenet_idx": 481,
+  "wordnet_id": "n02978881",
+  "name": "cassette",
+  "synonyms": "cassette",
+  "category": "handheld",
+  "clip_label": "cassette tape",
+  "description": "an audio cassette tape"
+ },
+ {
+  "imagenet_idx": 482,
+  "wordnet_id": "n02979186",
+  "name": "cassette player",
+  "synonyms": "cassette player",
+  "category": "household",
+  "clip_label": "cassette player",
+  "description": "a portable cassette player"
+ },
+ {
+  "imagenet_idx": 485,
+  "wordnet_id": "n02988304",
+  "name": "CD player",
+  "synonyms": "CD player",
+  "category": "household",
+  "clip_label": "CD player",
+  "description": "a CD player"
+ },
+ {
+  "imagenet_idx": 487,
+  "wordnet_id": "n02992529",
+  "name": "mobile phone",
+  "synonyms": "cellular telephone, cellular phone, cellphone, cell, mobile phone",
+  "category": "handheld",
+  "clip_label": "mobile phone",
+  "description": "a mobile phone (smartphone)"
+ },
+ {
+  "imagenet_idx": 999,
+  "wordnet_id": "n15075141",
+  "name": "toilet paper",
+  "synonyms": "toilet tissue, toilet paper, bathroom tissue",
+  "category": "household",
+  "clip_label": "toilet paper",
+  "description": "a roll of toilet paper"
+ },
+ {
+  "imagenet_idx": 488,
+  "wordnet_id": "n02999410",
+  "name": "chain",
+  "synonyms": "chain",
+  "category": "handheld",
+  "clip_label": "metal chain",
+  "description": "a metal chain"
+ },
+ {
+  "imagenet_idx": 489,
+  "wordnet_id": "n03000134",
+  "name": "chain-link fence",
+  "synonyms": "chainlink fence",
+  "category": "scene",
+  "clip_label": "chain-link fence",
+  "description": "a chain-link fence"
+ },
+ {
+  "imagenet_idx": 492,
+  "wordnet_id": "n03014705",
+  "name": "chest",
+  "synonyms": "chest",
+  "category": "household",
+  "clip_label": "storage chest",
+  "description": "a large wooden storage chest with a lid"
+ },
+ {
+  "imagenet_idx": 493,
+  "wordnet_id": "n03016953",
+  "name": "chiffonier",
+  "synonyms": "chiffonier, commode",
+  "category": "household",
+  "clip_label": "chest of drawers",
+  "description": "a tall chest of drawers (chiffonier)"
+ },
+ {
+  "imagenet_idx": 494,
+  "wordnet_id": "n03017168",
+  "name": "chime",
+  "synonyms": "chime, bell, gong",
+  "category": "household",
+  "clip_label": "wind chime",
+  "description": "a hanging wind chime or set of bells"
+ },
+ {
+  "imagenet_idx": 495,
+  "wordnet_id": "n03018349",
+  "name": "china cabinet",
+  "synonyms": "china cabinet, china closet",
+  "category": "household",
+  "clip_label": "china cabinet",
+  "description": "a china cabinet with glass doors displaying dishes"
+ },
+ {
+  "imagenet_idx": 496,
+  "wordnet_id": "n03026506",
+  "name": "Christmas stocking",
+  "synonyms": "Christmas stocking",
+  "category": "household",
+  "clip_label": "Christmas stocking",
+  "description": "a Christmas stocking"
+ },
+ {
+  "imagenet_idx": 504,
+  "wordnet_id": "n03063599",
+  "name": "coffee mug",
+  "synonyms": "coffee mug",
+  "category": "handheld",
+  "clip_label": "coffee mug",
+  "description": "a coffee mug"
+ },
+ {
+  "imagenet_idx": 508,
+  "wordnet_id": "n03085013",
+  "name": "computer keyboard",
+  "synonyms": "computer keyboard, keypad",
+  "category": "household",
+  "clip_label": "computer keyboard",
+  "description": "a computer keyboard"
+ }
+]
