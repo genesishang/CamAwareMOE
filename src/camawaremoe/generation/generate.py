@@ -28,16 +28,22 @@ import time
 
 from ..utils.io import read_jsonl
 from .common import load_generation_config, locate, run_dir
+from .progress import ConsoleFilter, Progress, TqdmHandler
 
 log = logging.getLogger("generate")
 
 
 def setup_logging(out):
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(message)s",
-        handlers=[logging.StreamHandler(sys.stdout), logging.FileHandler(out / "generate.log")],
-    )
+    """Messages go to generate.log and the console (printed above the progress bar)."""
+    fmt = logging.Formatter("%(asctime)s %(message)s")
+    console = TqdmHandler()
+    console.addFilter(ConsoleFilter())
+    file = logging.FileHandler(out / "generate.log")
+    for h in (console, file):
+        h.setFormatter(fmt)
+        log.addHandler(h)
+    log.setLevel(logging.INFO)
+    log.propagate = False
 
 
 def pending(rows, out):
@@ -163,6 +169,31 @@ def save_atomic(image, path, quality):
     os.replace(tmp, path)
 
 
+def generate_all(pipe, todo, out, cfg, progress):
+    """Encode prompts chunk by chunk, render in batches, save each image atomically."""
+    import torch
+
+    chunk = cfg["encode_chunk_size"]
+    with open(out / "generation_log.jsonl", "a") as gen_log:
+        for c0 in range(0, len(todo), chunk):
+            rows_c = todo[c0:c0 + chunk]
+            embeds, pooled = encode_chunk(pipe, [r["prompt"] for r in rows_c], cfg)
+            offset = 0
+            for batch in batches(rows_c, cfg.get("batch_size", 1)):
+                t0 = time.time()
+                n = len(batch)
+                images = render(pipe, batch, embeds[offset:offset + n], pooled[offset:offset + n], cfg)
+                offset += n
+                for row, image in zip(batch, images, strict=True):
+                    save_atomic(image, out / row["image_path"], cfg["jpeg_quality"])
+                secs = (time.time() - t0) / n
+                stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+                for row in batch:
+                    gen_log.write(json.dumps({"id": row["id"], "seconds": round(secs, 3), "finished": stamp}) + "\n")
+                gen_log.flush()
+                progress.update(n, peak_vram_gb=round(torch.cuda.max_memory_allocated() / 1e9, 1))
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--config", help="YAML config (default: configs/generate/schnell.yaml)")
@@ -205,32 +236,18 @@ def main():
     log.info(f"Loading {cfg['model_id']} @ {model_sha} ...")
     pipe = load_pipeline(cfg, model_sha)
 
-    done, next_report, t_start = 0, 1, time.time()
-    chunk = cfg["encode_chunk_size"]
-    with open(out / "generation_log.jsonl", "a") as gen_log:
-        for c0 in range(0, len(todo), chunk):
-            rows_c = todo[c0:c0 + chunk]
-            embeds, pooled = encode_chunk(pipe, [r["prompt"] for r in rows_c], cfg)
-            offset = 0
-            for batch in batches(rows_c, cfg.get("batch_size", 1)):
-                t0 = time.time()
-                n = len(batch)
-                images = render(pipe, batch, embeds[offset:offset + n], pooled[offset:offset + n], cfg)
-                offset += n
-                for row, image in zip(batch, images, strict=True):
-                    save_atomic(image, out / row["image_path"], cfg["jpeg_quality"])
-                secs = (time.time() - t0) / n
-                stamp = time.strftime("%Y-%m-%d %H:%M:%S")
-                for row in batch:
-                    gen_log.write(json.dumps({"id": row["id"], "seconds": round(secs, 3), "finished": stamp}) + "\n")
-                gen_log.flush()
-                done += n
-                if done >= next_report or done == len(todo):
-                    next_report = done + 200
-                    rate = done / (time.time() - t_start) * 3600
-                    eta_h = (len(todo) - done) / rate if rate else float("inf")
-                    log.info(f"{done}/{len(todo)}  {secs:.2f}s/img  {rate:.0f} img/h  "
-                             f"ETA {eta_h:.1f} h  peak VRAM {torch.cuda.max_memory_allocated() / 1e9:.1f} GB")
+    progress = Progress(len(todo), out, log, already_done=n_done, manifest_total=len(rows))
+    try:
+        generate_all(pipe, todo, out, cfg, progress)
+    except KeyboardInterrupt:
+        progress.close("stopped")
+        log.info("Stopped. Re-run the same command to resume.")
+        sys.exit(130)
+    except BaseException:
+        progress.close("crashed")
+        log.exception("Generation crashed. Re-run the same command to resume after fixing the cause.")
+        raise
+    progress.close("finished")
     log.info("Generation finished.")
 
 

@@ -20,6 +20,7 @@ from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
+from tqdm import tqdm
 
 from ..classes import load_classes
 from ..utils.io import read_jsonl, write_jsonl
@@ -73,12 +74,17 @@ def image_embeddings(model, preprocess, paths, fcfg, device):
         DS(), batch_size=fcfg["batch_size"], num_workers=fcfg["num_workers"] if device == "cuda" else 0
     )
     out = []
-    with torch.no_grad():
+    # Live bar on a terminal; when piped (no TTY), print a line every ~10% instead.
+    interactive = sys.stderr.isatty()
+    every = max(1, len(loader) // 10)
+    with torch.no_grad(), tqdm(total=len(paths), desc="CLIP embedding", unit="img",
+                               dynamic_ncols=True, disable=not interactive) as bar:
         for n, batch in enumerate(loader):
             e = model.encode_image(batch.to(device)).float()
             out.append((e / e.norm(dim=-1, keepdim=True)).cpu().numpy())
-            if n % 50 == 0:
-                print(f"  embedded {min((n + 1) * fcfg['batch_size'], len(paths))}/{len(paths)}")
+            bar.update(len(batch))
+            if not interactive and (n % every == 0 or n == len(loader) - 1):
+                print(f"  embedded {min((n + 1) * fcfg['batch_size'], len(paths))}/{len(paths)}", flush=True)
     return np.concatenate(out) if out else np.zeros((0, 0), dtype=np.float32)
 
 
