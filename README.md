@@ -75,7 +75,13 @@ expert/router labels are exact.
 | Generate | `uv run python -m camawaremoe.generation.generate` | FLUX on the GPU. Resumable: skips images that already exist. |
 | Filter | `uv run python -m camawaremoe.generation.filter` | CLIP (ViT-L/14) zero-shot over all 200 classes: keeps images whose true class is top-5, drops near-duplicates, keeps the best 500/class, moves the rest to `rejected/`. Idempotent. |
 | Contact sheet | `uv run python -m camawaremoe.generation.contact_sheet` | Grid of images per class for visual review. |
+| ResNet-50 check | `uv run python -m camawaremoe.generation.check_resnet` | Diagnostic: per class, how often an ImageNet ResNet-50 puts the true class in its top-5. Low = the class is drawn in a way ImageNet doesn't recognise. |
 
+- **Prompt versions.** `schnell.yaml` uses the original prompts (v1); `schnell_v2.yaml` uses
+  v2: subject-first prompts built from each class's detailed `detail` description and its
+  plausible `settings` (large things in rooms, small things on surfaces), with animal/scene
+  forms weighted toward what renders reliably. v2 writes to `synthetic/schnell_v2`, so the two
+  datasets can be compared. v1 prompts are frozen (a test pins the v1 manifest).
 - `--config configs/generate/dev.yaml` switches model. The default is `schnell.yaml`
   (FLUX.1-schnell: 512px, 4 steps, Apache 2.0, no login). `dev.yaml` is FLUX.1-dev:
   1024px, 32 steps, ~10× slower, gated (accept the license on Hugging Face, then
@@ -105,7 +111,8 @@ low and VRAM allows, raise `batch_size`. If compile fails, set `compile: false`.
 are interleaved, so stopping early still gives a balanced dataset.
 
 `class_descriptions.json` decides what each class looks like in the prompts (e.g. ImageNet's
-`pot` is a flowerpot, `Windsor tie` is a necktie). Review it before large runs.
+`pot` is a flowerpot, `Windsor tie` is a necktie). `description` feeds v1 prompts; `detail`
+(a string, or variants with their own settings) and `settings` feed v2. Review it before large runs.
 `generation/prompts.py` holds the prompt components per category.
 
 ### Output: `<data root>/synthetic/schnell_v1/`

@@ -16,7 +16,7 @@ from collections import Counter
 from ..classes import class_dir_name, load_classes
 from ..utils.io import read_jsonl, write_jsonl
 from .common import load_generation_config, run_dir
-from .prompts import build_prompt
+from .prompts import PROMPT_BUILDERS
 
 
 def build_manifest(cfg, pilot):
@@ -32,6 +32,10 @@ def build_manifest(cfg, pilot):
         per_class = math.ceil(cfg["kept_per_class"] * cfg["overgenerate_factor"])
 
     lo, hi = cfg["guidance_range"]
+    version = cfg.get("prompt_version", 1)  # 1 = original prompts (kept for reproducibility)
+    if version not in PROMPT_BUILDERS:
+        sys.exit(f"Unknown prompt_version {version}; available: {sorted(PROMPT_BUILDERS)}")
+    build_prompt = PROMPT_BUILDERS[version]
     rows = []
     # Interleave classes (k-major order) so a partially finished run is still balanced.
     for k in range(per_class):

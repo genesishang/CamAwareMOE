@@ -448,6 +448,8 @@ export const ACTIONS: Action[] = [
       "rates and changes nothing. Apply keeps the best 500 per class in images/ and moves the",
       "rest to rejected/ (nothing is deleted; re-running is safe).",
       "Best run after the full run finishes; during a run it competes for GPU memory.",
+      "ResNet-50 check: per-class rate at which an ImageNet ResNet-50 puts the true class in its",
+      "top-5. Low classes are drawn in a way ImageNet doesn't recognise: improve their description.",
       "The first run downloads the CLIP model (~1.7 GB).",
     ],
     async run(ctx) {
@@ -455,8 +457,14 @@ export const ACTIONS: Action[] = [
         { label: "Full run: report only", value: "report", hint: "pass rates, no changes" },
         { label: "Full run: apply", value: "apply", hint: "keep best 500/class, move the rest" },
         { label: "Pilot: report only", value: "pilot", hint: "pass rates for the sample images" },
+        { label: "Pilot: ResNet-50 check", value: "resnet", hint: "does an ImageNet ResNet-50 see the right class?" },
       ]);
       if (!mode) return;
+      if (mode === "resnet") {
+        const r = await ctx.remote(`${PY}.check_resnet --config ${q(ctx.cfg.genConfig)} --pilot`, { tty: true });
+        if (r.code === 0) ctx.print("ResNet-50 check finished (per-class results in resnet_check.csv; Download → Pilot copies it).", "ok");
+        return;
+      }
       if (mode !== "pilot" && (await sessionRunning(ctx))) {
         ctx.print("A full run is still generating. Filtering now uses extra GPU memory and only covers images so far.", "warn");
         if (!(await ctx.confirm("Filter anyway?"))) return;

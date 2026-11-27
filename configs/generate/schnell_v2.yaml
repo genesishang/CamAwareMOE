@@ -1,0 +1,38 @@
+# FLUX.1-schnell with prompt version 2: subject-first prompts built from each class's detailed
+# description and plausible settings (see class_descriptions.json: detail, settings).
+# Same model and settings as schnell.yaml; written to its own dataset version folder, so the
+# v1 run is untouched and the two can be compared.
+
+model_id: black-forest-labs/FLUX.1-schnell
+model_revision: null
+output_dir: synthetic/schnell_v2   # relative to $CAMAWAREMOE_DATA_ROOT (default <repo>/data)
+seed: 1234
+prompt_version: 2
+
+kept_per_class: 500
+overgenerate_factor: 1.15
+
+width: 512
+height: 512
+num_inference_steps: 4
+guidance_range: [0.0, 0.0]
+max_sequence_length: 256
+jpeg_quality: 95
+
+batch_size: 8
+compile: true
+encode_chunk_size: 2048
+encode_batch_size: 32
+
+pilot:
+  # One easy class, plus the kinds v1 struggled with: ambiguous names, animals, scenes, odd ImageNet classes.
+  classes: [water bottle, pot, lion, grocery store, Crock Pot, cup, stove, fly, chime, tub]
+  per_class: 10
+
+filter:
+  clip_model: ViT-L-14
+  clip_pretrained: datacomp_xl_s13b_b90k
+  top_k: 5
+  dedupe_threshold: 0.95
+  batch_size: 64
+  num_workers: 8
