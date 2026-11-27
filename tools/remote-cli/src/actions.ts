@@ -320,33 +320,64 @@ export const ACTIONS: Action[] = [
       "the VizWiz train/val/test images (18.8 GB of zips, ~30 GB disk at peak), the",
       "QualityIssues flaw votes and VizWiz-Classification's image list and labels, into",
       "<data root>/vizwiz/. Needed before img2img (schnell_i2i.yaml) runs.",
-      "Detach with Ctrl+b then d: the download keeps going. Run this again to re-attach,",
-      "or after an interruption to resume. Finished parts are skipped.",
+      "Choose everything, only val and test, or just check what's there (counts, free disk,",
+      "the end of download.log). Finished parts are skipped; a stopped download resumes.",
+      "Detach with Ctrl+b then d: the download keeps going. Press w again to re-attach.",
     ],
     async run(ctx) {
       const session = "vizwiz";
       const pre = await ctx.remote(
-        `command -v tmux >/dev/null || echo NO_TMUX; tmux has-session -t ${session} 2>/dev/null && echo RUNNING; true`,
+        [
+          `command -v tmux >/dev/null || echo NO_TMUX`,
+          `tmux has-session -t ${session} 2>/dev/null && echo SESSION`,
+          // The bracket keeps pgrep from matching this check's own command line.
+          `pgrep -f 'download_vizwi[z].sh' >/dev/null && echo DOWNLOADING`,
+          `true`,
+        ].join("; "),
         { quiet: true, display: "pre-flight checks" },
       );
       if (pre.output.includes("NO_TMUX")) {
         ctx.print("tmux isn't installed on the remote. Install it with: sudo apt install tmux", "error");
         return;
       }
-      if (!pre.output.includes("RUNNING")) {
-        if (!(await ctx.confirm("Download VizWiz on the remote? (~19 GB; skips what's already there)"))) return;
-        const launch = "bash scripts/download_vizwiz.sh; echo; echo 'Type exit to close this window.'; exec bash";
-        const r = await ctx.remote(`tmux new-session -d -s ${session} -c "$PWD" ${q(launch)}`, {
-          display: `tmux new-session -d -s ${session} 'bash scripts/download_vizwiz.sh'`,
-        });
-        if (r.code !== 0) return;
+      const attach = async () => {
+        await ctx.interactive(
+          "Showing the download. Detach with Ctrl+b, then d (it keeps going).",
+          "ssh",
+          [...sshBase(ctx.cfg), "-tt", target(ctx.cfg), `tmux attach -t ${session}`],
+        );
+        ctx.print("Detached. Press w again to check on the download.", "info");
+      };
+      if (pre.output.includes("DOWNLOADING")) {
+        ctx.print("A VizWiz download is running.", "info");
+        if (pre.output.includes("SESSION")) await attach();
+        else ctx.print("It isn't in the 'vizwiz' tmux session, so it can't be shown here. Check on it with Get VizWiz → Check what's there.", "warn");
+        return;
       }
-      await ctx.interactive(
-        "Showing the download. Detach with Ctrl+b, then d (it keeps going).",
-        "ssh",
-        [...sshBase(ctx.cfg), "-tt", target(ctx.cfg), `tmux attach -t ${session}`],
-      );
-      ctx.print("Detached. Press w again to check on the download.", "info");
+      const what = await ctx.choose("Get VizWiz: what should it do?", [
+        { label: "Everything", value: "all", hint: "train, val, test + annotations; skips what's already there" },
+        { label: "Val and test only", value: "val test", hint: "7.5 GB; for when train is already there" },
+        { label: "Check what's there", value: "status", hint: "images per split, free disk, end of the log; downloads nothing" },
+      ]);
+      if (what === null) return;
+      if (what === "status") {
+        await ctx.remote("bash scripts/download_vizwiz.sh --status");
+        return;
+      }
+      if (pre.output.includes("SESSION")) {
+        // An earlier download's window, kept open so its outcome could be read. Show that outcome, then replace it.
+        ctx.print("An earlier download has ended. Where it got to:", "info");
+        await ctx.remote("bash scripts/download_vizwiz.sh --status", { display: "download status" });
+        const k = await ctx.remote(`tmux kill-session -t ${session}`, { quiet: true });
+        if (k.code !== 0) return;
+      }
+      const args = what === "all" ? "" : ` ${what}`;
+      const launch = `bash scripts/download_vizwiz.sh${args}; echo; echo 'Type exit to close this window.'; exec bash`;
+      const r = await ctx.remote(`tmux new-session -d -s ${session} -c "$PWD" ${q(launch)}`, {
+        display: `tmux new-session -d -s ${session} 'bash scripts/download_vizwiz.sh${args}'`,
+      });
+      if (r.code !== 0) return;
+      await attach();
     },
   },
   {

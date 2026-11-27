@@ -204,3 +204,66 @@ test("Download warns when the filter hasn't been applied", async (t) => {
   await tick();
   assert.equal(calls.filter((c) => c.cmd === "rsync").length, 0);
 });
+
+/** Get VizWiz: the fake remote answers the pre-flight check with `pre`; attaches are recorded. */
+function vizwizRunner(pre: string) {
+  const attached: string[] = [];
+  const { runner, calls } = fakeRunner(true, (c) => ({ code: 0, output: c.remote.includes("pgrep") ? pre : "" }));
+  runner.interactive = (_cmd, args) => (attached.push(args[args.length - 1]), 0);
+  return { runner, calls, attached };
+}
+
+test("Get VizWiz downloads only val and test when chosen, then attaches", async (t) => {
+  const { runner, calls, attached } = vizwizRunner("");
+  const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
+  await tick();
+  ui.stdin.write("w");
+  await tick(200);
+  assert.match(ui.lastFrame()!, /Val and test only/);
+  ui.stdin.write("2");
+  await tick(300);
+  const launch = calls.find((c) => c.remote.includes("tmux new-session"));
+  assert.ok(launch, "a download was launched");
+  assert.match(launch.remote, /download_vizwiz\.sh val test;/);
+  assert.ok(!calls.some((c) => c.remote.includes("kill-session")), "nothing to replace");
+  assert.deepEqual(attached, ["tmux attach -t vizwiz"]);
+});
+
+test("Get VizWiz re-attaches to a download that is still running", async (t) => {
+  const { runner, calls, attached } = vizwizRunner("SESSION\nDOWNLOADING\n");
+  const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
+  await tick();
+  ui.stdin.write("w");
+  await tick(300);
+  assert.equal(calls.length, 1); // pre-flight only: no menu, nothing launched
+  assert.deepEqual(attached, ["tmux attach -t vizwiz"]);
+});
+
+test("Get VizWiz replaces an ended download's window instead of re-attaching to it", async (t) => {
+  const { runner, calls } = vizwizRunner("SESSION\n");
+  const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
+  await tick();
+  ui.stdin.write("w");
+  await tick(200);
+  ui.stdin.write("1"); // everything
+  await tick(400);
+  const order = calls.map((c) => c.remote);
+  const status = order.findIndex((r) => r.includes("--status"));
+  const kill = order.findIndex((r) => r.includes("tmux kill-session -t vizwiz"));
+  const launch = order.findIndex((r) => r.includes("tmux new-session"));
+  assert.ok(status > 0 && kill > status && launch > kill, order.join("\n"));
+  assert.match(order[launch], /download_vizwiz\.sh;/); // no split names = everything
+});
+
+test("Get VizWiz can just report what's there", async (t) => {
+  const { runner, calls, attached } = vizwizRunner("");
+  const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
+  await tick();
+  ui.stdin.write("w");
+  await tick(200);
+  ui.stdin.write("3");
+  await tick(300);
+  assert.ok(calls.some((c) => c.remote.includes("download_vizwiz.sh --status")));
+  assert.ok(!calls.some((c) => c.remote.includes("tmux new-session")));
+  assert.deepEqual(attached, []);
+});

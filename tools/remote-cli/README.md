@@ -18,7 +18,7 @@ On first launch it asks for your user, host, port and remote folder, and saves t
 | `i` | Check machine | GPU, memory in use, driver CUDA version (needs 13.2+), disk, uv, tmux, project and run state |
 | `y` | Sync code | Shows what changed, asks, then copies the code with rsync (never data or `.venv`; never deletes) |
 | `e` | Setup env | uv-managed Python 3.12 + `uv sync`, then checks PyTorch sees the GPU. "Rebuild" fixes `Python.h` errors |
-| `w` | Get VizWiz | Downloads the VizWiz images and annotations (~19 GB) into `<data root>/vizwiz/` in tmux session `vizwiz`, for img2img. Resumable; press again to re-attach |
+| `w` | Get VizWiz | Downloads the VizWiz images and annotations (~19 GB) into `<data root>/vizwiz/` in tmux session `vizwiz`, for img2img: everything, only val and test, or just a check of what's there (counts, free disk, end of `download.log`). Resumable; press again to re-attach to a running download or restart an ended one |
 | `r` | Sample run | N pilot images with a live progress bar, then copies the contact sheet to `outputs/remote/` and opens it |
 | `f` | Full run | Starts the 115k-image run in tmux session `gen` on the remote; it survives quitting the UI or losing Wi-Fi |
 | `t` | Status | Live progress bar, img/h, ETA, peak VRAM, GPU use, last log lines (refreshes every 5 s; `p` = pilot) |

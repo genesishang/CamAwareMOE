@@ -92,7 +92,8 @@ expert/router labels are exact.
   `remote_full_run.sh` do it automatically). Every manifest row carries its source's
   VizWiz-QualityIssues votes (`source_flaws`). Get the data first with
   `scripts/download_vizwiz.sh` (or **Get VizWiz** in the remote UI). It needs ~30 GB of disk at
-  peak and is resumable. It creates, under the data root:
+  peak and is resumable; `download_vizwiz.sh val test` gets only those splits, `--status` shows what's
+  there, and messages go to `vizwiz/download.log`. It creates, under the data root:
 
   ```
   vizwiz/images/{train,val,test}/VizWiz_*.jpg     all VizWiz images (23,431 / 7,750 / 8,000)
