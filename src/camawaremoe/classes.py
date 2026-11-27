@@ -34,3 +34,8 @@ def class_dir_name(cls):
     """Folder name for a class, e.g. '738_pot'."""
     safe = "".join(ch if ch.isalnum() else "_" for ch in cls["name"]).strip("_")
     return f"{cls['imagenet_idx']:03d}_{safe}"
+
+
+def wordnet_index():
+    """{WordNet id: position in our 200 classes}, e.g. to map Tiny ImageNet or ImageNet-ES folders."""
+    return {c["wordnet_id"]: i for i, c in enumerate(_load())}

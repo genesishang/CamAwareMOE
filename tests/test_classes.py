@@ -21,3 +21,12 @@ def test_every_class_has_a_valid_category_and_prompt():
         prompt, parts = build_prompt(cls, random.Random(0))
         assert cls["description"] in prompt
         assert parts["category"] == cls["category"]
+
+
+def test_wordnet_index_matches_class_order():
+    from camawaremoe.classes import load_classes, wordnet_index
+
+    idx = wordnet_index()
+    assert len(idx) == 200
+    for i, c in enumerate(load_classes()):
+        assert idx[c["wordnet_id"]] == i

@@ -53,6 +53,19 @@ On the Linux / RTX 5090 machine:
 3. **Check:** `uv run python -c "import torch; print(torch.cuda.get_device_name(0))"`
 4. **System RAM ≥ 48 GB.** The FLUX pipeline is held in RAM while parts swap on/off the GPU.
 
+## Evaluation data: ImageNet-ES
+
+[ImageNet-ES](https://huggingface.co/datasets/edw2n/ImageNet-ES) (CVPR 2024) re-photographs Tiny
+ImageNet images with a real camera under 2 lightings and many exposure/ISO/shutter/aperture
+settings: real camera shifts to test robustness on. `scripts/download_imagenet_es.sh` (or
+**Datasets → ImageNet-ES** in the remote UI) downloads the 26.3 GB zip and extracts es-val (139k images) and
+es-test (65k) into `<data root>/imagenet_es/`. It needs ~54 GB at peak, and the zip is deleted
+afterwards. It's resumable, and `--status` shows what's there. Labels are the WordNet-id folders.
+55 of its 200 classes are ours: `camawaremoe.data.imagenet_es.scan()` reads every image with
+its lighting, camera setting and our class index (None for the other 145).
+`uv run python -m camawaremoe.data.imagenet_es` prints a summary. es-test is for final evaluation
+only.
+
 ## Running on the remote GPU machine
 
 The easiest way is the terminal UI. From the repo root on your laptop:
@@ -91,7 +104,7 @@ expert/router labels are exact.
   configs/generate/schnell_i2i.yaml` before the manifest (the remote UI and
   `remote_full_run.sh` do it automatically). Every manifest row carries its source's
   VizWiz-QualityIssues votes (`source_flaws`). Get the data first with
-  `scripts/download_vizwiz.sh` (or **Get VizWiz** in the remote UI). It needs ~30 GB of disk at
+  `scripts/download_vizwiz.sh` (or **Datasets → VizWiz** in the remote UI). It needs ~30 GB of disk at
   peak and is resumable; `download_vizwiz.sh val test` gets only those splits, `--status` shows what's
   there, and messages go to `vizwiz/download.log`. It creates, under the data root:
 
