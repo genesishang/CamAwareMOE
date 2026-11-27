@@ -5,6 +5,10 @@ after a crash just means skipping ids whose image file already exists.
 
     python -m camawaremoe.generation.manifest --pilot     # 5 classes x 10 images
     python -m camawaremoe.generation.manifest             # all 200 classes
+
+For img2img configs (mode: img2img) each row also gets a source photo and a strength. Sources
+are dealt out in shuffled rounds, so every source is used about equally often; run the sources
+step first.
 """
 
 import argparse
@@ -15,8 +19,23 @@ from collections import Counter
 
 from ..classes import class_dir_name, load_classes
 from ..utils.io import read_jsonl, write_jsonl
-from .common import load_generation_config, run_dir
+from .common import is_img2img, load_generation_config, run_dir
 from .prompts import PROMPT_BUILDERS
+from .sources import load_sources
+
+
+class SourceDealer:
+    """Row n gets source perm_r[n % N] in round r = n // N, with a fresh seeded shuffle per round."""
+
+    def __init__(self, sources, seed):
+        self.sources, self.seed, self._perms = sources, seed, {}
+
+    def __call__(self, n):
+        r, i = divmod(n, len(self.sources))
+        if r not in self._perms:
+            self._perms[r] = random.Random(f"{self.seed}:sources:{r}").sample(range(len(self.sources)),
+                                                                                len(self.sources))
+        return self.sources[self._perms[r][i]]
 
 
 def build_manifest(cfg, pilot):
@@ -36,15 +55,16 @@ def build_manifest(cfg, pilot):
     if version not in PROMPT_BUILDERS:
         sys.exit(f"Unknown prompt_version {version}; available: {sorted(PROMPT_BUILDERS)}")
     build_prompt = PROMPT_BUILDERS[version]
+    deal = SourceDealer(load_sources(cfg), cfg["seed"]) if is_img2img(cfg) else None
     rows = []
     # Interleave classes (k-major order) so a partially finished run is still balanced.
     for k in range(per_class):
-        for cls in classes:
+        for ci, cls in enumerate(classes):
             # String seeding is deterministic across Python processes and versions.
             rng = random.Random(f"{cfg['seed']}:{cls['imagenet_idx']}:{k}")
             prompt, parts = build_prompt(cls, rng)
             image_id = f"{cls['imagenet_idx']:03d}_{k:04d}"
-            rows.append({
+            row = {
                 "id": image_id,
                 "class": cls["name"],
                 "imagenet_idx": cls["imagenet_idx"],
@@ -57,7 +77,19 @@ def build_manifest(cfg, pilot):
                 "width": cfg["width"],
                 "height": cfg["height"],
                 "image_path": f"images/{class_dir_name(cls)}/{image_id}.jpg",
-            })
+            }
+            if deal:
+                src = deal(k * len(classes) + ci)
+                row.update({
+                    "mode": "img2img",
+                    "strength": rng.choice(cfg["strengths"]),
+                    "source_id": src["id"],
+                    "source_image": src["file"],  # relative to the sources folder
+                    "source_split": src["split"],
+                    "source_flaws": src["flaws"],
+                    "source_unrecognizable": src["unrecognizable"],
+                })
+            rows.append(row)
     return rows
 
 

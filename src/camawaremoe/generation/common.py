@@ -28,3 +28,15 @@ def locate(out, row):
         if path.exists():
             return where, path
     return None, None
+
+
+def is_img2img(cfg):
+    return cfg.get("mode", "text2img") == "img2img"
+
+
+def sources_dir(cfg):
+    """Prepared img2img source images and sources.jsonl: <data root>/<output_dir>/sources.
+
+    Shared by the pilot and the full run of a config, so both draw from the same pool.
+    """
+    return resolve_data_path(cfg["output_dir"]) / "sources"

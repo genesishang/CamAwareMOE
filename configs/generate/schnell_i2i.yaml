@@ -1,0 +1,56 @@
+# FLUX.1-schnell image-to-image from real VizWiz photos (VizWiz-QualityIssues train + val).
+# Each image starts from a real blind-user photo, so it keeps that photo's camera look, lighting
+# and quality issues, while the prompt (version 3: subject and setting only) puts the class in it.
+# Steps: sources -> manifest -> generate -> filter (scripts/remote_full_run.sh runs the first three).
+
+mode: img2img
+model_id: black-forest-labs/FLUX.1-schnell
+model_revision: null
+output_dir: synthetic/schnell_i2i_v1   # relative to $CAMAWAREMOE_DATA_ROOT (default <repo>/data)
+seed: 1234
+prompt_version: 3
+
+kept_per_class: 500
+overgenerate_factor: 1.15     # 575/class = 115k images, ~3.7 per source photo
+
+width: 512                    # sources are center-cropped to this square
+height: 512
+# img2img runs only the last ~strength fraction of the steps, starting from the noised source.
+# With 4 steps strength could only land on quarters, so use 8: 0.5 -> 4 steps, 0.65 -> 6, 0.8 -> 7.
+num_inference_steps: 8
+strengths: [0.5, 0.65, 0.8]   # chosen per image; low keeps more of the source, high draws the class more surely
+guidance_range: [0.0, 0.0]
+max_sequence_length: 256
+jpeg_quality: 95
+
+batch_size: 8
+compile: true
+encode_chunk_size: 2048
+encode_batch_size: 32
+
+sources:                      # all downloaded by scripts/download_vizwiz.sh
+  # VizWiz images per split. Test images aren't sources, but VizWiz-Classification uses some.
+  image_dirs:
+    train: vizwiz/images/train
+    val: vizwiz/images/val
+    test: vizwiz/images/test
+  # VizWiz-QualityIssues flaw votes: the source pool (its test split has no labels).
+  annotations:
+    train: vizwiz/quality_issues/train.json
+    val: vizwiz/quality_issues/val.json
+  # VizWiz-Classification (our test set): 8,900 VizWiz image names, 7,147 of them train/val.
+  # Those are removed from the sources, and so is any source that looks like one of them.
+  exclude_list: vizwiz/classification/annotations.json
+  exclude_hamming: 6          # dHash bits that may differ and still count as the same photo
+
+pilot:
+  classes: [water bottle, pot, lion, grocery store, Crock Pot, cup, stove, fly, chime, tub]
+  per_class: 10
+
+filter:
+  clip_model: ViT-L-14
+  clip_pretrained: datacomp_xl_s13b_b90k
+  top_k: 5
+  dedupe_threshold: 0.95
+  batch_size: 64
+  num_workers: 8

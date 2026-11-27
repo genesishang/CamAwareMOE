@@ -83,7 +83,28 @@ expert/router labels are exact.
   v2: subject-first prompts built from each class's detailed `detail` description and its
   plausible `settings` (large things in rooms, small things on surfaces), with animal/scene
   forms weighted toward what renders reliably. v2 writes to `synthetic/schnell_v2`, so the two
-  datasets can be compared. v1 prompts are frozen (a test pins the v1 manifest).
+  datasets can be compared. v1 and v2 prompts are frozen (tests pin their manifests).
+- **Image-to-image from real VizWiz photos** (`schnell_i2i.yaml`, writes `synthetic/schnell_i2i_v1`).
+  Each image starts from a real blind-user photo, noised to a strength of 0.5/0.65/0.8, so it
+  keeps that photo's camera look and quality issues while the v3 prompt (subject and setting
+  only) draws the class into it. Run `uv run python -m camawaremoe.generation.sources --config
+  configs/generate/schnell_i2i.yaml` before the manifest (the remote UI and
+  `remote_full_run.sh` do it automatically). Every manifest row carries its source's
+  VizWiz-QualityIssues votes (`source_flaws`). Get the data first with
+  `scripts/download_vizwiz.sh` (or **Get VizWiz** in the remote UI). It needs ~30 GB of disk at
+  peak and is resumable. It creates, under the data root:
+
+  ```
+  vizwiz/images/{train,val,test}/VizWiz_*.jpg     all VizWiz images (23,431 / 7,750 / 8,000)
+  vizwiz/quality_issues/{train,val,test}.json     VizWiz-QualityIssues (flaw votes for train/val)
+  vizwiz/classification/annotations.json          VizWiz-Classification: the 8,900 test image names
+  vizwiz/classification/ground_truth.json         their labels and quality flags (local evaluation)
+  ```
+
+  **VizWiz-Classification images are VizWiz photos too:** 7,147 of them are in train/val. The
+  sources step removes every one of them by name, plus any source whose perceptual hash matches
+  a test image. `excluded.jsonl` lists what was removed and why, and the step refuses to run
+  without the Classification list, so test photos can never end up in training data.
 - `--config configs/generate/dev.yaml` switches model. The default is `schnell.yaml`
   (FLUX.1-schnell: 512px, 4 steps, Apache 2.0, no login). `dev.yaml` is FLUX.1-dev:
   1024px, 32 steps, ~10× slower, gated (accept the license on Hugging Face, then

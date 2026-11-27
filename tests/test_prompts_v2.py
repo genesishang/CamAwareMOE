@@ -14,6 +14,9 @@ from camawaremoe.generation.prompts import SETTINGS, build_prompt_v2
 # generating. If these change, that run can no longer resume: v1 prompts must never change.
 V1_PILOT_SHA256 = "77b1c8e0112d534187b7260fbe9d9e1347d280b93a118d442fc14f9aabd0f285"
 V1_FULL_SHA256 = "fb6423fa8ad144d935d89bdd343ae763d9d178689861403312161ad19eee0b88"
+# Same for the v2 manifests (configs/generate/schnell_v2.yaml).
+V2_PILOT_SHA256 = "de3de553cccf2b1f0bba9fdbdc7ce95bb532d2b3c6a0778651171f4d2349df56"
+V2_FULL_SHA256 = "b445d0376cdda5fb2e7586ae757256ddb47e32691a29d5dc9d6a566a53d57fc6"
 
 
 def _sha(rows):
@@ -23,6 +26,11 @@ def _sha(rows):
 @pytest.mark.parametrize("pilot, expected", [(True, V1_PILOT_SHA256), (False, V1_FULL_SHA256)])
 def test_v1_manifest_is_unchanged(pilot, expected):
     assert _sha(build_manifest(load_generation_config("configs/generate/schnell.yaml"), pilot)) == expected
+
+
+@pytest.mark.parametrize("pilot, expected", [(True, V2_PILOT_SHA256), (False, V2_FULL_SHA256)])
+def test_v2_manifest_is_unchanged(pilot, expected):
+    assert _sha(build_manifest(load_generation_config("configs/generate/schnell_v2.yaml"), pilot)) == expected
 
 
 def _variants(cls):

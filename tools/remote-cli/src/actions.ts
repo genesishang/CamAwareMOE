@@ -63,6 +63,9 @@ async function sessionRunning(ctx: Ctx): Promise<boolean> {
 
 /** Build a manifest; if it conflicts with an existing pilot manifest, offer --force. */
 async function buildManifest(ctx: Ctx, pilot: boolean): Promise<boolean> {
+  // img2img configs need their source photos prepared first (a no-op for text-to-image configs).
+  const s = await ctx.remote(gen(ctx, "sources"), { tty: true });
+  if (s.code !== 0) return false;
   const flags = pilot ? "--pilot --show 3" : "--show 3";
   let r = await ctx.remote(gen(ctx, "manifest", flags));
   if (r.code === 0) return true;
@@ -307,6 +310,43 @@ export const ACTIONS: Action[] = [
       ]);
       if (!which) return;
       if (await buildManifest(ctx, which === "pilot")) ctx.print("Manifest ready.", "ok");
+    },
+  },
+  {
+    id: "vizwiz", key: "w", label: "Get VizWiz", needsConnection: true,
+    summary: "Download the VizWiz images and annotations (~19 GB, for img2img)",
+    help: [
+      "Runs scripts/download_vizwiz.sh on the remote inside a tmux session named 'vizwiz':",
+      "the VizWiz train/val/test images (18.8 GB of zips, ~30 GB disk at peak), the",
+      "QualityIssues flaw votes and VizWiz-Classification's image list and labels, into",
+      "<data root>/vizwiz/. Needed before img2img (schnell_i2i.yaml) runs.",
+      "Detach with Ctrl+b then d: the download keeps going. Run this again to re-attach,",
+      "or after an interruption to resume. Finished parts are skipped.",
+    ],
+    async run(ctx) {
+      const session = "vizwiz";
+      const pre = await ctx.remote(
+        `command -v tmux >/dev/null || echo NO_TMUX; tmux has-session -t ${session} 2>/dev/null && echo RUNNING; true`,
+        { quiet: true, display: "pre-flight checks" },
+      );
+      if (pre.output.includes("NO_TMUX")) {
+        ctx.print("tmux isn't installed on the remote. Install it with: sudo apt install tmux", "error");
+        return;
+      }
+      if (!pre.output.includes("RUNNING")) {
+        if (!(await ctx.confirm("Download VizWiz on the remote? (~19 GB; skips what's already there)"))) return;
+        const launch = "bash scripts/download_vizwiz.sh; echo; echo 'Type exit to close this window.'; exec bash";
+        const r = await ctx.remote(`tmux new-session -d -s ${session} -c "$PWD" ${q(launch)}`, {
+          display: `tmux new-session -d -s ${session} 'bash scripts/download_vizwiz.sh'`,
+        });
+        if (r.code !== 0) return;
+      }
+      await ctx.interactive(
+        "Showing the download. Detach with Ctrl+b, then d (it keeps going).",
+        "ssh",
+        [...sshBase(ctx.cfg), "-tt", target(ctx.cfg), `tmux attach -t ${session}`],
+      );
+      ctx.print("Detached. Press w again to check on the download.", "info");
     },
   },
   {

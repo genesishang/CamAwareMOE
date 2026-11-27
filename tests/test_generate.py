@@ -8,6 +8,11 @@ def test_batches_split_on_size_and_settings():
     assert [len(b) for b in batches(rows, 4)] == [3, 2, 4, 1]
 
 
+def test_batches_split_on_strength():
+    rows = [{"width": 512, "height": 512, "steps": 8, "guidance": 0, "strength": s} for s in [0.5, 0.5, 0.8, 0.8, 0.8]]
+    assert [len(b) for b in batches(rows, 8)] == [2, 3]
+
+
 def test_pending_skips_generated_and_rejected(gen_cfg):
     out = run_dir(gen_cfg, pilot=True)
     rows = build_manifest(gen_cfg, pilot=True)

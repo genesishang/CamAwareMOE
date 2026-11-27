@@ -293,8 +293,11 @@ def _setting(keys, rng, kind):
     return rng.choice(options.get(kind) or options["room"]), key in OUTDOOR_SETTINGS
 
 
-def build_prompt_v2(cls, rng):
-    """Return (prompt, components) for one image of `cls` (prompt version 2)."""
+def _subject_v2(cls, rng):
+    """(subject, components) for one image of `cls`: the v2 prompt without its photo-style ending.
+
+    Camera and lighting are drawn here too, in v2's original order, so v2 prompts stay identical.
+    """
     cat = cls["category"]
     idx = cls["imagenet_idx"]
     detail, keys = _detail(cls, rng)
@@ -356,7 +359,28 @@ def build_prompt_v2(cls, rng):
     light = rng.choice(OUTDOOR_LIGHT if outdoor else INDOOR_LIGHT)
     parts = {"version": 2, "category": cat, "detail": detail, "composition": comp,
              "setting": setting, "camera": camera, "lighting": light}
-    return f"{subject}. {camera}, {light}.", parts
+    return subject, parts
 
 
-PROMPT_BUILDERS = {1: build_prompt, 2: build_prompt_v2}
+def build_prompt_v2(cls, rng):
+    """Return (prompt, components) for one image of `cls` (prompt version 2)."""
+    subject, parts = _subject_v2(cls, rng)
+    return f"{subject}. {parts['camera']}, {parts['lighting']}.", parts
+
+
+# ---------------------------------------------------------------------------------------------
+# Prompt version 3: for image-to-image from real VizWiz photos.
+#
+# The source photo already brings the phone-camera look, lighting and quality issues, so the
+# prompt only says what should be in the picture: v2's subject and setting, without the camera
+# style and lighting phrases (which would compete with the source image).
+# ---------------------------------------------------------------------------------------------
+
+
+def build_prompt_v3(cls, rng):
+    """Return (prompt, components) for one img2img image of `cls` (prompt version 3)."""
+    subject, parts = _subject_v2(cls, rng)
+    return f"{subject}.", {**parts, "version": 3, "camera": None, "lighting": None}
+
+
+PROMPT_BUILDERS = {1: build_prompt, 2: build_prompt_v2, 3: build_prompt_v3}

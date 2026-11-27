@@ -1,6 +1,8 @@
 """Grid of generated images, one row per class, for eyeballing a pilot (or a sample of a run).
 
 Captions show the image id and, once the filter has run, its CLIP rank (red = rejected).
+For img2img runs, each image has its source photo inset in the top-left corner and the caption
+adds the strength (s0.7).
 
     python -m camawaremoe.generation.contact_sheet --pilot
     python -m camawaremoe.generation.contact_sheet --per-class 8 --classes "pot" "fly" "stage"
@@ -12,7 +14,7 @@ from collections import defaultdict
 from PIL import Image, ImageDraw, ImageFont
 
 from ..utils.io import read_jsonl
-from .common import load_generation_config, locate, run_dir
+from .common import load_generation_config, locate, run_dir, sources_dir
 
 
 def main():
@@ -49,8 +51,13 @@ def main():
         for x, (r, where, path) in enumerate(items):
             left = label_w + x * t
             sheet.paste(Image.open(path).convert("RGB").resize((t, t)), (left, top))
+            if r.get("source_image"):
+                inset = Image.open(sources_dir(cfg) / r["source_image"]).convert("RGB").resize((t // 3, t // 3))
+                sheet.paste(inset, (left, top))
+                draw.rectangle((left, top, left + t // 3, top + t // 3), outline="white", width=2)
             m = meta.get(r["id"])
-            caption = r["id"] + (f"  rank {m['clip_rank']}" if m else "")
+            caption = r["id"] + (f" s{r['strength']}" if "strength" in r else "") \
+                + (f"  rank {m['clip_rank']}" if m else "")
             draw.text((left + 4, top + t + 1), caption, font=font,
                       fill="red" if where == "rejected" else "black")
 
