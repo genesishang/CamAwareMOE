@@ -1,0 +1,54 @@
+# Remote terminal UI
+
+A terminal UI for running the image-generation pipeline on the remote GPU machine from your
+laptop: connect, copy the code, set up Python, run a sample, start the full run, watch it.
+
+```bash
+scripts/remote            # from the repo root (installs packages on first run; needs Node 22+)
+```
+
+On first launch it asks for your user, host, port and remote folder, and saves them in
+`.camaware-remote.json` at the repo root (git-ignored, so each teammate has their own).
+
+## Usual order
+
+| Key | Action | What it does |
+|---|---|---|
+| `c` | Connect | Opens one shared SSH connection; you type the password once per session (it stays open 8 h idle) |
+| `i` | Check machine | GPU, memory in use, driver CUDA version (needs 13.2+), disk, uv, tmux, project and run state |
+| `y` | Sync code | Shows what changed, asks, then copies the code with rsync (never data or `.venv`; never deletes) |
+| `e` | Setup env | uv-managed Python 3.12 + `uv sync`, then checks PyTorch sees the GPU. "Rebuild" fixes `Python.h` errors |
+| `r` | Sample run | N pilot images with a live progress bar, then copies the contact sheet to `outputs/remote/` and opens it |
+| `f` | Full run | Starts the 115k-image run in tmux session `gen` on the remote; it survives quitting the UI or losing Wi-Fi |
+| `t` | Status | Live progress bar, img/h, ETA, peak VRAM, GPU use, last log lines (refreshes every 5 s; `p` = pilot) |
+| `a` | Attach | Opens the run's tmux window. Detach with Ctrl+b then d (Ctrl+c there stops the run) |
+| `l` | Filter | CLIP filter: report pass rates, or apply (keep best 500/class, move the rest to `rejected/`) |
+| `x` | Stop run | Stops the full run cleanly; finished images are kept and Full run resumes |
+| `k` | SSH key setup | Creates a key and installs it on the remote so you never type the password again |
+| `s` | Settings | Edit user/host/port/folder/generation config |
+
+`?` shows help, `Esc` cancels a running command, `q` quits. When a command fails, the UI
+explains the likely cause and the fix (wrong password, port, missing uv/tmux, Python headers,
+GPU out of memory, manifest mismatch, …).
+
+## How it works
+
+- **One SSH connection, reused.** Connect opens an SSH "control master" connection. Every
+  other action runs over it, so there's no password per command. Uses `~/.ssh/camaware-*` sockets.
+- **The full run lives on the remote.** `scripts/remote_full_run.sh` runs inside tmux: it builds
+  the manifest (refusing to change an existing one), then generates. The UI only starts,
+  watches and stops it.
+- **Status reads files the generator writes:** `progress.json` (updated every batch),
+  `generate.log`, plus `tmux` and `nvidia-smi`.
+
+## Development
+
+```bash
+cd tools/remote-cli
+npm test            # unit tests + UI tests with a fake SSH runner (no machine needed)
+npm run typecheck
+npm start           # same as scripts/remote
+```
+
+Code: `src/actions.ts` (menu actions and their remote commands), `src/app.tsx` (UI),
+`src/ssh.ts` (connection, commands, rsync), `src/status.tsx`, `src/errors.ts` (failure hints).

@@ -30,3 +30,9 @@ mlruns/
 .idea/
 .vscode/
 .DS_Store
+
+# Node (tools/remote-cli)
+node_modules/
+
+# Per-person remote connection settings (scripts/remote)
+.camaware-remote.json

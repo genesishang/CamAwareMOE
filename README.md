@@ -23,7 +23,8 @@ src/camawaremoe/          the package (installed by `uv sync`)
   utils/                  paths, config loading, JSONL I/O
 configs/                  YAML configs: generate/, data/, model/, experiments/ (see configs/README.md)
 tests/                    fast CPU tests: `uv run pytest`
-scripts/                  helper scripts (e.g. sync_to_remote.sh)
+scripts/                  remote (terminal UI launcher), remote_full_run.sh, sync_to_remote.sh
+tools/remote-cli/         terminal UI for running generation on the remote GPU machine (Node)
 notebooks/                exploration only; no code other modules depend on
 ```
 
@@ -49,6 +50,18 @@ On the Linux / RTX 5090 machine:
    minimums to match, and run `uv lock`.
 3. **Check:** `uv run python -c "import torch; print(torch.cuda.get_device_name(0))"`
 4. **System RAM ≥ 48 GB.** The FLUX pipeline is held in RAM while parts swap on/off the GPU.
+
+## Running on the remote GPU machine
+
+The easiest way is the terminal UI. From the repo root on your laptop:
+
+```bash
+scripts/remote
+```
+
+It connects (password once per session), copies the code, sets up Python, runs a sample with
+a live progress bar and opens the contact sheet, starts the full run in tmux, and shows live
+status (img/h, ETA, VRAM). Press `?` inside for help. See `tools/remote-cli/README.md`.
 
 ## Synthetic data generation
 
@@ -84,8 +97,10 @@ uv run python -m camawaremoe.generation.generate     # re-run the same command t
 uv run python -m camawaremoe.generation.filter
 ```
 
-Target with schnell: ~12 h for 115k images on an RTX 5090. Check img/h, ETA and peak VRAM
-in `generate.log`. The first batch is slow while `torch.compile` compiles. If the rate is
+Target with schnell: ~12 h for 115k images on an RTX 5090. On a terminal (e.g. in tmux)
+`generate` shows a live progress bar with img/h, ETA and peak VRAM. Progress is also written
+to `generate.log` every 1,000 images and to `progress.json` after every batch.
+The first batch is slow while `torch.compile` compiles. If the rate is
 low and VRAM allows, raise `batch_size`. If compile fails, set `compile: false`. Classes
 are interleaved, so stopping early still gives a balanced dataset.
 
@@ -103,6 +118,7 @@ metadata.jsonl           manifest + clip_score, clip_rank, kept, reject_reason (
 counts.csv               per-class generated / kept / rejected / pass rate
 generation_config.json   config, model commit, library versions, GPU (one entry per start)
 generation_log.jsonl     per-image timing
+progress.json            live progress (state, done/total, img/h, ETA, VRAM), rewritten every batch
 generate.log             progress log
 clip_cache.npz           cached CLIP embeddings (fast re-filtering)
 ```

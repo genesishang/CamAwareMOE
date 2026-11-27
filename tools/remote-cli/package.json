@@ -1,0 +1,26 @@
+{
+  "name": "camawaremoe-remote",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Terminal UI to sync, set up and run CamAwareMOE image generation on the remote GPU machine",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "tsx src/cli.tsx",
+    "test": "tsx --test test/*.test.ts test/*.test.tsx",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "ink": "8.0.0",
+    "react": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "@types/react": "19.3.3",
+    "ink-testing-library": "4.0.0",
+    "tsx": "4.23.15",
+    "typescript": "7.0.2"
+  }
+}

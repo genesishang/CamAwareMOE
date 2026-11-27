@@ -1,0 +1,440 @@
+// The menu actions: what each does, its help text, and the remote commands it runs.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { REPO_ROOT, label, target, type RemoteConfig } from "./config.js";
+import type { Tone } from "./output.js";
+import { connectArgs, disconnectArgs, fetchArgs, q, remoteDirExpr, sshBase, syncArgs, type Result } from "./ssh.js";
+
+export type Choice = { label: string; value: string; hint?: string };
+
+/** What an action can do. Implemented by the UI. */
+export interface Ctx {
+  cfg: RemoteConfig;
+  isConnected(): boolean;
+  print(text: string, tone?: Tone): void;
+  /** Run a local program, streaming its output into the panel. */
+  exec(display: string, cmd: string, args: string[], opts?: { quiet?: boolean; hint?: boolean }): Promise<Result>;
+  /** Run a shell command on the remote, in the project folder unless cd is false. */
+  remote(cmd: string, opts?: { tty?: boolean; cd?: boolean; quiet?: boolean; display?: string; hint?: boolean }): Promise<Result>;
+  confirm(question: string): Promise<boolean>;
+  ask(question: string, initial: string): Promise<string | null>;
+  choose(question: string, choices: Choice[]): Promise<string | null>;
+  /** Hand the real terminal to a program (password prompts, tmux attach), then come back. */
+  interactive(intro: string, cmd: string, args: string[]): Promise<number>;
+  showStatus(pilot: boolean): void;
+  editSettings(): void;
+  openFile(file: string): void;
+}
+
+export type Action = {
+  id: string;
+  key: string; // shortcut
+  label: string;
+  summary: string;
+  help: string[];
+  needsConnection: boolean;
+  run(ctx: Ctx): Promise<void>;
+};
+
+const PY = "uv run python -m camawaremoe.generation";
+const SESSION = "gen";
+const gen = (ctx: Ctx, step: string, flags = "") =>
+  `${PY}.${step} --config ${q(ctx.cfg.genConfig)}${flags ? " " + flags : ""}`;
+
+function versionAtLeast(v: string, min: [number, number]): boolean {
+  const [a, b] = v.split(".").map(Number);
+  return a > min[0] || (a === min[0] && (b ?? 0) >= min[1]);
+}
+
+async function sessionRunning(ctx: Ctx): Promise<boolean> {
+  const r = await ctx.remote(`tmux has-session -t ${SESSION} 2>/dev/null && echo RUNNING || true`, { cd: false, quiet: true, hint: false });
+  return r.output.includes("RUNNING");
+}
+
+/** Build a manifest; if it conflicts with an existing pilot manifest, offer --force. */
+async function buildManifest(ctx: Ctx, pilot: boolean): Promise<boolean> {
+  const flags = pilot ? "--pilot --show 3" : "--show 3";
+  let r = await ctx.remote(gen(ctx, "manifest", flags));
+  if (r.code === 0) return true;
+  if (pilot && r.output.includes("exists and differs")) {
+    ctx.print("The pilot manifest was built with different settings or prompts.", "warn");
+    if (await ctx.confirm("Rebuild the pilot manifest? Existing pilot images will no longer match it")) {
+      r = await ctx.remote(gen(ctx, "manifest", `${flags} --force`));
+      return r.code === 0;
+    }
+  }
+  return false;
+}
+
+export async function checkMachine(ctx: Ctx): Promise<void> {
+  const D = remoteDirExpr(ctx.cfg);
+  const script = [
+    `echo "host:        $(hostname)"`,
+    `if command -v nvidia-smi >/dev/null; then`,
+    `  nvidia-smi --query-gpu=name,driver_version,memory.used,memory.total,utilization.gpu --format=csv,noheader | sed 's/^/gpu:         /'`,
+    `  nvidia-smi | grep -o 'CUDA Version: [0-9.]*' | sed 's/^/driver:      /'`,
+    `else echo "gpu:         nvidia-smi not found"; fi`,
+    `df -h "$HOME" | awk 'NR==2 {print "disk (home): " $4 " free of " $2}'`,
+    `command -v uv >/dev/null && echo "uv:          $(uv --version)" || echo "uv:          MISSING (see hint below)"`,
+    `command -v tmux >/dev/null && echo "tmux:        ok" || echo "tmux:        MISSING (needed for Full run)"`,
+    `if [ -d ${D} ]; then echo "project:     present"; else echo "project:     missing (run Sync code)"; fi`,
+    `if [ -x ${D}/.venv/bin/python ]; then echo "venv:        $(${D}/.venv/bin/python --version 2>&1)"; else echo "venv:        missing (run Setup env)"; fi`,
+    `if tmux has-session -t ${SESSION} 2>/dev/null; then echo "full run:    running (tmux session '${SESSION}')"; else echo "full run:    not running"; fi`,
+    `[ -d ${D}/synthetic_vizwiz ] && echo "WARNING:     old output folder synthetic_vizwiz/ found (see Full run help)"`,
+    `true`,
+  ].join("\n");
+  const r = await ctx.remote(script, { cd: false, display: "check GPU, driver, disk, tools, project" });
+  if (r.code !== 0) return;
+  const cuda = r.output.match(/CUDA Version: ([\d.]+)/)?.[1];
+  if (cuda && !versionAtLeast(cuda, [13, 2])) {
+    ctx.print(`The driver supports CUDA ${cuda}, but this project's PyTorch build needs 13.2+. See the README's setup section.`, "warn");
+  }
+  if (/uv: +MISSING/.test(r.output)) ctx.print("Install uv on the remote: curl -LsSf https://astral.sh/uv/install.sh | sh", "warn");
+  ctx.print("Check complete.", "ok");
+}
+
+export const ACTIONS: Action[] = [
+  {
+    id: "connect", key: "c", label: "Connect", needsConnection: false,
+    summary: "Open the SSH connection (password typed once)",
+    help: [
+      "Opens one shared SSH connection that every other action reuses, so you type the",
+      "password once per session. It stays open for 8 hours of inactivity, even after you quit.",
+      "The first time, ssh may ask you to confirm the machine's fingerprint: type yes.",
+      "Tip: press k to set up an SSH key and never type the password again.",
+    ],
+    async run(ctx) {
+      if (ctx.isConnected()) {
+        ctx.print(`Already connected to ${label(ctx.cfg)}.`, "ok");
+        return checkMachine(ctx);
+      }
+      const code = await ctx.interactive(
+        `Connecting to ${label(ctx.cfg)}. Type the password when asked.`,
+        "ssh",
+        connectArgs(ctx.cfg),
+      );
+      if (code !== 0) {
+        ctx.print("Couldn't connect. The reason was printed above the UI (scroll up). Common causes:", "error");
+        ctx.print("  wrong password or user (s to edit settings) · wrong port · machine off or not reachable", "warn");
+        return;
+      }
+      ctx.print(`Connected to ${label(ctx.cfg)}.`, "ok");
+      await checkMachine(ctx);
+    },
+  },
+  {
+    id: "check", key: "i", label: "Check machine", needsConnection: true,
+    summary: "GPU, driver/CUDA version, disk, uv, tmux, project state",
+    help: [
+      "Shows the GPU and how much memory is in use, the driver's CUDA version (must be 13.2+),",
+      "free disk space, whether uv and tmux are installed, whether the code and Python",
+      "environment are there, and whether a full run is in progress. Read-only.",
+    ],
+    run: checkMachine,
+  },
+  {
+    id: "sync", key: "y", label: "Sync code", needsConnection: true,
+    summary: "Copy the code to the remote (preview first)",
+    help: [
+      "Copies pyproject.toml, uv.lock, src/, configs/, scripts/, tests/ and the README to the",
+      "remote project folder. Data, .venv and node_modules are never copied.",
+      "Shows what would change and asks before copying. Only changed files are sent.",
+      "It never deletes files on the remote. Safe to run during a full run: the run keeps",
+      "using the code it started with until it is restarted.",
+    ],
+    async run(ctx) {
+      const dry = await ctx.exec("rsync (preview)", "rsync", syncArgs(ctx.cfg, true), { quiet: true });
+      if (dry.code !== 0) {
+        ctx.print(dry.output.trim(), "error");
+        return;
+      }
+      const changes = dry.output.split("\n").filter((l) => /^[<>c.][fdL]/.test(l) && !/^\.d/.test(l));
+      const files = changes.filter((l) => /^[<>c]f/.test(l));
+      if (files.length === 0) {
+        ctx.print("The remote already has the latest code.", "ok");
+        return;
+      }
+      for (const l of files.slice(0, 15)) ctx.print(`  ${l.includes("+++++++") ? "+" : "~"} ${l.slice(12)}`, "out");
+      if (files.length > 15) ctx.print(`  … and ${files.length - 15} more`, "out");
+      if (!(await ctx.confirm(`Copy ${files.length} new/changed file(s) to ${ctx.cfg.remoteDir}?`))) return;
+      const r = await ctx.exec("rsync", "rsync", syncArgs(ctx.cfg, false), { quiet: true });
+      if (r.code === 0) ctx.print(`Copied ${files.length} file(s).`, "ok");
+      else ctx.print(r.output.trim(), "error");
+    },
+  },
+  {
+    id: "setup", key: "e", label: "Setup env", needsConnection: true,
+    summary: "Python 3.12 + packages on the remote (uv sync)",
+    help: [
+      "Install / update: creates the Python environment if missing (a uv-managed Python 3.12,",
+      "which includes the headers torch.compile needs), installs the exact package versions",
+      "from uv.lock, then checks PyTorch can see the GPU. Run it after syncing new dependencies.",
+      "Rebuild from scratch: deletes .venv first. Fixes 'Python.h: No such file' errors and",
+      "environments built with the wrong Python.",
+      "The first install downloads PyTorch (a few GB) and can take several minutes.",
+    ],
+    async run(ctx) {
+      const mode = await ctx.choose("Set up the Python environment", [
+        { label: "Install / update", value: "update", hint: "keep .venv, run uv sync" },
+        { label: "Rebuild from scratch", value: "rebuild", hint: "delete .venv first (fixes Python.h errors)" },
+      ]);
+      if (!mode) return;
+      if (mode === "rebuild" && !(await ctx.confirm("Delete the remote .venv and rebuild it?"))) return;
+      if (mode === "rebuild" && (await sessionRunning(ctx))) {
+        ctx.print("A full run is using this environment. Stop it first (x).", "error");
+        return;
+      }
+      const check =
+        `.venv/bin/python -c 'import torch; ok = torch.cuda.is_available(); ` +
+        `print("torch", torch.__version__, "| GPU:", torch.cuda.get_device_name(0) if ok else "NOT AVAILABLE")'`;
+      const cmd =
+        (mode === "rebuild" ? "rm -rf .venv && " : "") +
+        `{ [ -d .venv ] || uv venv --python 3.12 --managed-python; } && uv sync && ${check}`;
+      const r = await ctx.remote(cmd, { tty: true });
+      if (r.code === 0) ctx.print(r.output.includes("NOT AVAILABLE") ? "Installed, but PyTorch can't see the GPU (run Check machine)." : "Environment ready.", r.output.includes("NOT AVAILABLE") ? "warn" : "ok");
+    },
+  },
+  {
+    id: "manifest", key: "m", label: "Manifest", needsConnection: true,
+    summary: "Plan the images: pilot (50) or full (115k)",
+    help: [
+      "Writes manifest.jsonl: every image's class, prompt, seed and settings, before any GPU",
+      "work. Deterministic: rebuilding it gives the same file. Takes a few seconds.",
+      "Refuses to overwrite an existing manifest built from different settings, so a run in",
+      "progress can't switch prompts. For the pilot it offers to rebuild with --force.",
+      "Sample run and Full run build their manifest automatically.",
+    ],
+    async run(ctx) {
+      const which = await ctx.choose("Which manifest?", [
+        { label: "Pilot", value: "pilot", hint: "5 classes × 10 images" },
+        { label: "Full", value: "full", hint: "200 classes × 575 images" },
+      ]);
+      if (!which) return;
+      if (await buildManifest(ctx, which === "pilot")) ctx.print("Manifest ready.", "ok");
+    },
+  },
+  {
+    id: "sample", key: "r", label: "Sample run", needsConnection: true,
+    summary: "Generate a few pilot images, then open a contact sheet",
+    help: [
+      "Generates N images (default 10) from the pilot set (water bottle, remote control, pot,",
+      "lion, grocery store) with a live progress bar, then builds a contact sheet, copies it",
+      "to outputs/remote/ on your Mac and opens it. Re-running continues with the next images.",
+      "The first run downloads the model (~34 GB) and compiles it (1–2 min), so it's slow.",
+      "Esc cancels; finished images are kept.",
+    ],
+    async run(ctx) {
+      const answer = await ctx.ask("How many images?", "10");
+      if (answer === null) return;
+      const n = Number(answer);
+      if (!Number.isInteger(n) || n < 1 || n > 1000) {
+        ctx.print("Enter a whole number from 1 to 1000.", "error");
+        return;
+      }
+      if (await sessionRunning(ctx)) {
+        ctx.print("A full run is using the GPU. A sample run now would compete for GPU memory.", "warn");
+        if (!(await ctx.confirm("Run the sample anyway?"))) return;
+      }
+      if (!(await buildManifest(ctx, true))) return;
+      const g = await ctx.remote(gen(ctx, "generate", `--pilot --limit ${n}`), { tty: true });
+      if (g.code !== 0) return;
+      const cs = await ctx.remote(gen(ctx, "contact_sheet", "--pilot --per-class 10"));
+      const remotePath = cs.output.match(/Wrote (\S+contact_sheet\.jpg)/)?.[1];
+      if (cs.code !== 0 || !remotePath) return;
+      const localDir = path.join(REPO_ROOT, "outputs", "remote");
+      fs.mkdirSync(localDir, { recursive: true });
+      const local = path.join(localDir, `contact_sheet_${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}.jpg`);
+      const f = await ctx.exec("copy contact sheet to your Mac", "rsync", fetchArgs(ctx.cfg, remotePath, local), { quiet: true });
+      if (f.code !== 0) {
+        ctx.print(f.output.trim(), "error");
+        return;
+      }
+      ctx.print(`Contact sheet: ${path.relative(REPO_ROOT, local)}`, "ok");
+      ctx.openFile(local);
+    },
+  },
+  {
+    id: "full", key: "f", label: "Full run", needsConnection: true,
+    summary: "Start the 115k-image run in tmux (survives logout)",
+    help: [
+      "Builds the full manifest, then generates all images inside a tmux session named 'gen'",
+      "on the remote, so it keeps running if you quit this UI, close the laptop or lose Wi-Fi.",
+      "Target: ~115k images in ~12 h. Watch it with Status (t); stop it with Stop run (x).",
+      "Resumable: if it stops for any reason, Full run continues where it left off.",
+      "Older code wrote to synthetic_vizwiz/; if that folder exists, this offers to move it",
+      "to data/synthetic/schnell_v1/ so the run resumes from those images instead of restarting.",
+    ],
+    async run(ctx) {
+      const pre = await ctx.remote(
+        [
+          `command -v tmux >/dev/null || echo NO_TMUX`,
+          `tmux has-session -t ${SESSION} 2>/dev/null && echo SESSION_RUNNING`,
+          `[ -d synthetic_vizwiz ] && echo OLD_OUTPUT`,
+          `[ -e data/synthetic/schnell_v1 ] && echo NEW_OUTPUT`,
+          `true`,
+        ].join("; "),
+        { quiet: true, display: "pre-flight checks" },
+      );
+      if (pre.code !== 0) {
+        ctx.print(pre.output.trim(), "error");
+        return;
+      }
+      if (pre.output.includes("NO_TMUX")) {
+        ctx.print("tmux isn't installed on the remote. Install it with: sudo apt install tmux", "error");
+        return;
+      }
+      if (pre.output.includes("SESSION_RUNNING")) {
+        ctx.print(`A run is already active in tmux session '${SESSION}'. Use Status (t), Attach (a) or Stop run (x).`, "warn");
+        return;
+      }
+      if (pre.output.includes("OLD_OUTPUT")) {
+        ctx.print("Found synthetic_vizwiz/ from the older code: images generated there would be ignored.", "warn");
+        if (pre.output.includes("NEW_OUTPUT")) {
+          ctx.print("data/synthetic/schnell_v1 also exists, so it can't be moved automatically. Merge or rename one of them on the remote first.", "error");
+          return;
+        }
+        if (!(await ctx.confirm("Move synthetic_vizwiz → data/synthetic/schnell_v1 now?"))) return;
+        const mv = await ctx.remote("mkdir -p data/synthetic && mv synthetic_vizwiz data/synthetic/schnell_v1");
+        if (mv.code !== 0) return;
+        ctx.print("Moved. The run will resume from those images.", "ok");
+      }
+      if (!(await ctx.confirm(`Start the full run in tmux session '${SESSION}'? (~115k images, ~12 h)`))) return;
+      const launch = `bash scripts/remote_full_run.sh ${q(ctx.cfg.genConfig)}`;
+      const r = await ctx.remote(`tmux new-session -d -s ${SESSION} -c "$PWD" ${q(launch)} && sleep 3 && tmux has-session -t ${SESSION}`, {
+        display: `tmux new-session -d -s ${SESSION} '${launch}'`,
+      });
+      if (r.code !== 0) {
+        ctx.print("The session exited right away. Attach isn't possible; run the sample first to see the error.", "error");
+        return;
+      }
+      ctx.print("Started. You can quit this UI: the run keeps going on the remote.", "ok");
+      ctx.showStatus(false);
+    },
+  },
+  {
+    id: "status", key: "t", label: "Status", needsConnection: true,
+    summary: "Live progress: count, img/h, ETA, VRAM, GPU use",
+    help: [
+      "Live view of the full run, refreshed every 5 seconds: progress bar, images per hour,",
+      "time remaining, peak GPU memory, current GPU use, and the last lines of generate.log.",
+      "Press p to switch between the full run and the pilot, Esc to go back.",
+    ],
+    async run(ctx) {
+      ctx.showStatus(false);
+    },
+  },
+  {
+    id: "attach", key: "a", label: "Attach", needsConnection: true,
+    summary: "Open the run's tmux window (detach: Ctrl+b then d)",
+    help: [
+      "Shows the full run's terminal (its progress bar and messages) right here.",
+      "To come back to this UI without stopping the run: press Ctrl+b, release, then d.",
+      "Pressing Ctrl+c in there stops the run (it can be resumed with Full run).",
+    ],
+    async run(ctx) {
+      if (!(await sessionRunning(ctx))) {
+        ctx.print("No run is active. Start one with Full run (f).", "warn");
+        return;
+      }
+      await ctx.interactive(
+        "Attaching to the run. Detach with Ctrl+b, then d (the run keeps going).",
+        "ssh",
+        [...sshBase(ctx.cfg), "-tt", target(ctx.cfg), `tmux attach -t ${SESSION}`],
+      );
+      ctx.print("Detached from the run.", "info");
+    },
+  },
+  {
+    id: "filter", key: "l", label: "Filter", needsConnection: true,
+    summary: "CLIP-check images; keep the best 500/class",
+    help: [
+      "Scores every generated image with CLIP against all 200 classes. Report only prints pass",
+      "rates and changes nothing. Apply keeps the best 500 per class in images/ and moves the",
+      "rest to rejected/ (nothing is deleted; re-running is safe).",
+      "Best run after the full run finishes; during a run it competes for GPU memory.",
+      "The first run downloads the CLIP model (~1.7 GB).",
+    ],
+    async run(ctx) {
+      const mode = await ctx.choose("Filter which images?", [
+        { label: "Full run: report only", value: "report", hint: "pass rates, no changes" },
+        { label: "Full run: apply", value: "apply", hint: "keep best 500/class, move the rest" },
+        { label: "Pilot: report only", value: "pilot", hint: "pass rates for the sample images" },
+      ]);
+      if (!mode) return;
+      if (mode !== "pilot" && (await sessionRunning(ctx))) {
+        ctx.print("A full run is still generating. Filtering now uses extra GPU memory and only covers images so far.", "warn");
+        if (!(await ctx.confirm("Filter anyway?"))) return;
+      }
+      if (mode === "apply" && !(await ctx.confirm("Move images that don't make the cut into rejected/?"))) return;
+      const flags = mode === "apply" ? "" : mode === "pilot" ? "--pilot --no-move" : "--no-move";
+      const r = await ctx.remote(gen(ctx, "filter", flags), { tty: true });
+      if (r.code === 0) ctx.print("Filter finished.", "ok");
+    },
+  },
+  {
+    id: "stop", key: "x", label: "Stop run", needsConnection: true,
+    summary: "Stop the full run (progress is kept)",
+    help: [
+      "Stops the full run cleanly and closes its tmux session. Every finished image is kept;",
+      "Full run picks up where it stopped. At most the batch in progress (8 images) is redone.",
+    ],
+    async run(ctx) {
+      if (!(await sessionRunning(ctx))) {
+        ctx.print("No run is active.", "info");
+        return;
+      }
+      if (!(await ctx.confirm("Stop the full run? (Finished images are kept; Full run resumes it.)"))) return;
+      const r = await ctx.remote(
+        `tmux send-keys -t ${SESSION} C-c; sleep 8; tmux kill-session -t ${SESSION} 2>/dev/null; true`,
+        { cd: false, display: `stop tmux session '${SESSION}'` },
+      );
+      if (r.code === 0) ctx.print("Stopped.", "ok");
+    },
+  },
+  {
+    id: "sshkey", key: "k", label: "SSH key setup", needsConnection: false,
+    summary: "Never type the password again (optional)",
+    help: [
+      "Creates an SSH key on your Mac if you don't have one (~/.ssh/id_ed25519; you can leave",
+      "the passphrase empty), then installs it on the remote with ssh-copy-id. You type the",
+      "remote password one last time. After that, connecting needs no password.",
+    ],
+    async run(ctx) {
+      const key = path.join(os.homedir(), ".ssh", "id_ed25519");
+      if (!fs.existsSync(key)) {
+        const code = await ctx.interactive("Creating an SSH key. Press Enter for no passphrase.", "ssh-keygen", ["-t", "ed25519", "-f", key]);
+        if (code !== 0) {
+          ctx.print("Key creation was cancelled or failed.", "error");
+          return;
+        }
+      }
+      const code = await ctx.interactive(
+        `Installing the key on ${label(ctx.cfg)}. Type the remote password one last time.`,
+        "ssh-copy-id",
+        ["-i", `${key}.pub`, "-p", String(ctx.cfg.port), target(ctx.cfg)],
+      );
+      ctx.print(code === 0 ? "Key installed. Connecting won't ask for a password any more." : "Couldn't install the key (see the message above the UI).", code === 0 ? "ok" : "error");
+    },
+  },
+  {
+    id: "settings", key: "s", label: "Settings", needsConnection: false,
+    summary: "User, host, port, remote folder, generation config",
+    help: ["Edit the connection settings. Saved in .camaware-remote.json (git-ignored, per person)."],
+    async run(ctx) {
+      ctx.editSettings();
+    },
+  },
+  {
+    id: "disconnect", key: "d", label: "Disconnect", needsConnection: true,
+    summary: "Close the shared SSH connection",
+    help: [
+      "Closes the shared connection. Not needed normally: it closes by itself after 8 idle",
+      "hours. Doesn't affect a full run, which runs independently in tmux.",
+    ],
+    async run(ctx) {
+      const r = await ctx.exec("ssh -O exit", "ssh", disconnectArgs(ctx.cfg), { quiet: true, hint: false });
+      ctx.print(r.code === 0 ? "Disconnected." : "Wasn't connected.", "info");
+    },
+  },
+];

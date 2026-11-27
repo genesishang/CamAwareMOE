@@ -1,0 +1,10 @@
+#!/bin/sh
+# Start the remote terminal UI: sync code, set up, sample/full generation runs, live status.
+# Installs its Node packages the first time (needs Node 22+).
+set -e
+cd "$(dirname "$0")/../tools/remote-cli"
+if [ ! -d node_modules ]; then
+  echo "Installing the terminal UI's packages (first run only)..."
+  npm ci --silent
+fi
+exec npx tsx src/cli.tsx
