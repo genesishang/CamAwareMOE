@@ -1,0 +1,5 @@
+# MobileNetV3-Large with ImageNet weights, no training
+model: mobilenet_v3_large
+train: none
+eval: [vizwiz_cls, imagenet_es_test]
+seeds: [0]

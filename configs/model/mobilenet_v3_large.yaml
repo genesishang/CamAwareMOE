@@ -1,0 +1,14 @@
+# MobileNetV3-Large: a small, phone-sized model.
+name: mobilenet_v3_large
+pretrained: IMAGENET1K_V2
+head: imagenet_rows
+input_size: 224
+resize: 256
+normalize: imagenet
+batch_size: 256
+optimizer:
+  name: sgd
+  lr: 0.02
+  backbone_lr_scale: 0.1
+  momentum: 0.9
+  weight_decay: 1.0e-5

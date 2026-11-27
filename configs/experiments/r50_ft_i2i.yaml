@@ -1,0 +1,6 @@
+# ResNet-50 fine-tuned on the img2img images: the MoE's fair baseline
+model: resnet50
+data: synth_i2i_v1
+train: finetune_short
+eval: [vizwiz_cls, imagenet_es_test]   # plus the training data's own test split
+seeds: [0, 1, 2]

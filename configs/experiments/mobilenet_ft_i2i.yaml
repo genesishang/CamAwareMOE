@@ -1,0 +1,6 @@
+# MobileNetV3-Large fine-tuned on the img2img images
+model: mobilenet_v3_large
+data: synth_i2i_v1
+train: finetune_short
+eval: [vizwiz_cls, imagenet_es_test]   # plus the training data's own test split
+seeds: [0, 1, 2]

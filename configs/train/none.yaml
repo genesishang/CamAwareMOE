@@ -1,0 +1,3 @@
+# No training: evaluate the model as it comes (the as-is baselines).
+epochs: 0
+num_workers: 8

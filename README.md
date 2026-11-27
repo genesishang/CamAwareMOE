@@ -8,8 +8,9 @@ taken by blind people, labelled with 200 ImageNet classes. The goal is to beat a
 baseline with a shared ResNet backbone, expert heads specialised for image-quality issues
 (blur, poor lighting, rotation, framing, occlusion), and a router that weighs the experts.
 
-Status: **synthetic data generation** is implemented. Data loading/corruptions, models,
-training and evaluation are next.
+Status: **synthetic data generation** (text-to-image and img2img) and the **training/evaluation
+framework** (any torchvision model, as-is or fine-tuned, scored on VizWiz-Classification and
+ImageNet-ES) are implemented. Labelled on-the-fly corruptions and the MoE are next.
 
 ## Repository layout
 
@@ -18,12 +19,13 @@ src/camawaremoe/          the package (installed by `uv sync`)
   classes.py              the 200-class label space shared by every dataset
   class_descriptions.json   per-class ImageNet index, WordNet id, category, prompt description
   generation/             synthetic images with FLUX (manifest, generate, filter, contact_sheet)
-  data/                   datasets, corruptions, augmentations          (planned)
-  models/                 ResNet backbone, experts, router, MoE          (planned)
-  train/                  training loops and losses                     (planned)
-  eval/                   VizWiz evaluation and analysis                (planned)
-  utils/                  paths, config loading, JSONL I/O
-configs/                  YAML configs: generate/, data/, model/, experiments/ (see configs/README.md)
+  data/                   datasets (synthetic, VizWiz-Classification, ImageNet-ES), transforms
+  models/                 build_model(cfg): torchvision models + 200-class head (MoE planned)
+  train/                  python -m camawaremoe.train --config <experiment>: fine-tune + evaluate
+  eval/                   the shared evaluation; report.py collects results into results/summary.csv
+  utils/                  paths, config loading, JSONL I/O, device
+configs/                  YAML configs: generate/, data/, model/, train/, experiments/ (see configs/README.md)
+results/                  comparison tables from eval/report.py (in git; runs themselves are not)
 tests/                    fast CPU tests: `uv run pytest`
 scripts/                  remote (terminal UI launcher), remote_full_run.sh, sync_to_remote.sh
 tools/remote-cli/         terminal UI for running generation on the remote GPU machine (Node)
@@ -171,7 +173,23 @@ Changing the config or prompt code changes the manifest. `manifest` refuses to o
 different existing manifest without `--force`, so a run in progress can't silently switch
 prompts.
 
+## Training and evaluating models
+
+```bash
+uv run python -m camawaremoe.train --config configs/experiments/r50_asis.yaml   # ResNet-50 as-is
+uv run python -m camawaremoe.train --config configs/experiments/r50_ft_i2i.yaml # fine-tuned, 3 seeds
+uv run python -m camawaremoe.eval.report                                       # compare everything
+```
+
+An experiment combines a model, training data and a recipe by name (`configs/experiments/`). Runs
+go to `<data root>/runs/<experiment>/seed<k>/` and resume if stopped. Every model is scored by the
+same evaluation: top-1/top-5 (any of an image's labels counts), per quality flag on
+VizWiz-Classification, per camera setting on ImageNet-ES. **Adding a model: see CONTRIBUTING.md.**
+
 ## Working as a team
+
+See CONTRIBUTING.md for adding models and the full rules. In short:
+
 
 - Work on branches and merge to `main` through pull requests. Keep `main` working.
 - `uv run pytest` and `uv run ruff check src tests` should pass before merging.

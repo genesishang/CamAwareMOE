@@ -1,0 +1,6 @@
+# Both synthetic sets together: text-to-image v2 + img2img v1.
+kind: synthetic
+runs: [synthetic/schnell_v2, synthetic/schnell_i2i_v1]
+val_frac: 0.05
+test_frac: 0.05
+breakdowns: [origin, source_flaws]

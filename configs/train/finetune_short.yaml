@@ -1,0 +1,5 @@
+# Short fine-tune from ImageNet weights. The best epoch on synthetic val is kept.
+epochs: 10
+warmup_epochs: 1
+label_smoothing: 0.1
+num_workers: 8

@@ -1,0 +1,5 @@
+# ResNet-50 with ImageNet weights, no training: the baseline to beat
+model: resnet50
+train: none
+eval: [vizwiz_cls, imagenet_es_test]
+seeds: [0]

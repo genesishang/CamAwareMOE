@@ -1,0 +1,14 @@
+# ResNet-50: the baseline to beat (the classic ImageNet weights).
+name: resnet50                  # torchvision model name (or a @register-ed builder)
+pretrained: IMAGENET1K_V1       # torchvision weights; IMAGENET1K_V2 is the newer recipe; null = random
+head: imagenet_rows             # 200-class head from the ImageNet rows of our classes (or: random)
+input_size: 224                 # what the model sees
+resize: 256                     # evaluation: resize to this, center-crop input_size
+normalize: imagenet             # mean/std preset (camawaremoe.data.transforms)
+batch_size: 256                 # per step, training and evaluation
+optimizer:
+  name: sgd                     # sgd (momentum, nesterov) or adamw
+  lr: 0.01                      # head learning rate
+  backbone_lr_scale: 0.1        # everything but the head trains at lr * this
+  momentum: 0.9
+  weight_decay: 1.0e-4          # write floats with a dot: YAML reads 1e-4 as text

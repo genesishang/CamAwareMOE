@@ -1,0 +1,6 @@
+# VizWiz-Classification: the test set to beat (8,900 photos by blind people; test only, never train
+# or tune on it). Uses VizWiz train, val and test images: get them all with Datasets -> VizWiz.
+kind: vizwiz_cls
+images: vizwiz/images
+ground_truth: vizwiz/classification/ground_truth.json
+breakdowns: [flaws]             # accuracy per quality flag (BLR, DRK, BRT, FRM, OBS, ROT, OTH, NON)

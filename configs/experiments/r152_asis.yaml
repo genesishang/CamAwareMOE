@@ -1,0 +1,5 @@
+# ResNet-152 with ImageNet weights, no training
+model: resnet152
+train: none
+eval: [vizwiz_cls, imagenet_es_test]
+seeds: [0]

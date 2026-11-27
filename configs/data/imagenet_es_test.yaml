@@ -1,0 +1,6 @@
+# ImageNet-ES es-test: real camera/lighting shifts (test only), our 55 overlapping classes.
+kind: imagenet_es
+root: imagenet_es
+splits: [es-test]
+modes: [param_control, auto_exposure]
+breakdowns: [mode, light, iso, shutter, aperture]

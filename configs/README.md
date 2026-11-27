@@ -5,9 +5,13 @@ YAML files describing *what* to run. No code here. Pass one with `--config`.
 | Folder | Contents |
 |---|---|
 | `generate/` | Synthetic image generation (`schnell.yaml` = default, `dev.yaml` = slower, higher quality) |
-| `data/` | Dataset definitions: name, version, location under the data root, class mapping |
-| `model/` | Architectures: plain ResNet-50 baseline, MoE (experts, router) |
-| `experiments/` | One file per training run: which data + model + training settings |
+| `data/` | Datasets for training and evaluation: `kind` (synthetic, vizwiz_cls, imagenet_es), location under the data root, `breakdowns` to report |
+| `model/` | One file per model: architecture, pretrained weights, input size, batch size, optimizer |
+| `train/` | Training recipes: epochs, warmup, label smoothing (`none` = evaluate only) |
+| `experiments/` | One file per experiment: `model` + `data` + `train` by name, `eval` datasets, `seeds` |
+
+An experiment names its pieces; `camawaremoe.utils.config.load_experiment` loads them and each run
+saves the result next to its outputs. See CONTRIBUTING.md for adding a model.
 
 Conventions:
 - Paths to data are relative to `$CAMAWAREMOE_DATA_ROOT` (default `<repo>/data`).

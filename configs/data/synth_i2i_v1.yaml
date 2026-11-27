@@ -1,0 +1,7 @@
+# img2img FLUX.1-schnell images from real VizWiz photos, after the CLIP filter. Split 90/5/5 by
+# source photo, so a photo's images never land in two splits.
+kind: synthetic
+runs: [synthetic/schnell_i2i_v1]
+val_frac: 0.05
+test_frac: 0.05
+breakdowns: [origin, source_flaws]
