@@ -179,6 +179,7 @@ export async function checkMachine(ctx: Ctx): Promise<void> {
     `if [ -d ${D} ]; then echo "project:     present"; else echo "project:     missing (run Sync code)"; fi`,
     `if [ -x ${D}/.venv/bin/python ]; then echo "venv:        $(${D}/.venv/bin/python --version 2>&1)"; else echo "venv:        missing (run Setup env)"; fi`,
     `if tmux has-session -t ${SESSION} 2>/dev/null; then echo "full run:    running (tmux session '${SESSION}')"; else echo "full run:    not running"; fi`,
+    ...DATASETS.map((d) => `pgrep -f '${scriptPattern(d.script)}' >/dev/null && echo "download:    ${d.name} running (tmux session '${d.session}')"`),
     `[ -d ${D}/synthetic_vizwiz ] && echo "WARNING:     old output folder synthetic_vizwiz/ found (see Full run help)"`,
     `true`,
   ].join("\n");
@@ -192,20 +193,96 @@ export async function checkMachine(ctx: Ctx): Promise<void> {
   ctx.print("Check complete.", "ok");
 }
 
+/** A downloadable dataset: scripts/<script> run in its own tmux session; `choices` pass their value as arguments. */
+type Dataset = { id: string; name: string; hint: string; session: string; script: string; choices: Choice[] };
+
+export const DATASETS: Dataset[] = [
+  {
+    id: "vizwiz", name: "VizWiz", session: "vizwiz", script: "download_vizwiz.sh",
+    hint: "~19 GB · images for img2img + VizWiz-Classification (test set)",
+    choices: [
+      { label: "Everything", value: "", hint: "train, val, test + annotations; skips what's already there" },
+      { label: "Val and test only", value: "val test", hint: "7.5 GB; for when train is already there" },
+    ],
+  },
+  {
+    id: "imagenet-es", name: "ImageNet-ES", session: "imagenet-es", script: "download_imagenet_es.sh",
+    hint: "26 GB zip, ~54 GB at peak · real camera/lighting shifts (eval)",
+    choices: [{ label: "Download es-val and es-test", value: "", hint: "resumes and skips what's already there" }],
+  },
+];
+
+/** pgrep pattern for a script that doesn't match the checking command's own line ("download_vizwi[z].sh"). */
+const scriptPattern = (script: string) => `${script.slice(0, -4)}[${script.at(-4)}]${script.slice(-3)}`;
+
+/** One dataset's menu: re-attach to a running download, or choose what to do (incl. --status). */
+async function runDownload(ctx: Ctx, ds: Dataset, sessionOpen: boolean, downloading: boolean): Promise<void> {
+  const status = `bash scripts/${ds.script} --status`;
+  const attach = async () => {
+    await ctx.interactive(
+      "Showing the download. Detach with Ctrl+b, then d (it keeps going).",
+      "ssh",
+      [...sshBase(ctx.cfg), "-tt", target(ctx.cfg), `tmux attach -t ${ds.session}`],
+    );
+    ctx.print("Detached. Press w again to check on the download.", "info");
+  };
+  if (downloading) {
+    ctx.print(`A ${ds.name} download is running.`, "info");
+    if (sessionOpen) await attach();
+    else ctx.print(`It isn't in the '${ds.session}' tmux session, so it can't be shown here. Check on it with Datasets → ${ds.name} → Check what's there.`, "warn");
+    return;
+  }
+  const what = await ctx.choose(`${ds.name}: what should it do?`, [
+    ...ds.choices,
+    { label: "Check what's there", value: "--status", hint: "counts, free disk, end of the log; downloads nothing" },
+  ]);
+  if (what === null) return;
+  if (what === "--status") {
+    await ctx.remote(status);
+    return;
+  }
+  if (sessionOpen) {
+    // An earlier download's window, kept open so its outcome could be read. Show where it got to, then replace it.
+    ctx.print("An earlier download has ended. Where it got to:", "info");
+    await ctx.remote(status, { display: "download status" });
+    const k = await ctx.remote(`tmux kill-session -t ${ds.session}`, { quiet: true });
+    if (k.code !== 0) return;
+  }
+  const args = what ? ` ${what}` : "";
+  const launch = `bash scripts/${ds.script}${args}; echo; echo 'Type exit to close this window.'; exec bash`;
+  const r = await ctx.remote(`tmux new-session -d -s ${ds.session} -c "$PWD" ${q(launch)}`, {
+    display: `tmux new-session -d -s ${ds.session} 'bash scripts/${ds.script}${args}'`,
+  });
+  if (r.code !== 0) return;
+  await attach();
+}
+
 export const ACTIONS: Action[] = [
   {
-    id: "connect", key: "c", label: "Connect", needsConnection: false,
-    summary: "Open the SSH connection (password typed once)",
+    id: "connection", key: "c", label: "Connection", needsConnection: false,
+    summary: "Connect (password once); when connected: check the machine or disconnect",
     help: [
-      "Opens one shared SSH connection that every other action reuses, so you type the",
-      "password once per session. It stays open for 8 hours of inactivity, even after you quit.",
-      "The first time, ssh may ask you to confirm the machine's fingerprint: type yes.",
-      "Tip: press k to set up an SSH key and never type the password again.",
+      "Not connected: opens one shared SSH connection that every other action reuses, so you",
+      "type the password once per session, then checks the machine. It stays open for 8 hours",
+      "of inactivity, even after you quit. The first time, ssh may ask you to confirm the",
+      "machine's fingerprint: type yes. Tip: press k to set up an SSH key and skip the password.",
+      "Connected: Check machine shows the GPU and memory in use, the driver's CUDA version (13.2+",
+      "needed), free disk, uv, tmux, the code and Python environment, and running jobs (full run,",
+      "dataset downloads). Read-only. Disconnect closes the shared connection; jobs running in",
+      "tmux keep going.",
     ],
     async run(ctx) {
       if (ctx.isConnected()) {
-        ctx.print(`Already connected to ${label(ctx.cfg)}.`, "ok");
-        return checkMachine(ctx);
+        const what = await ctx.choose(`Connection to ${label(ctx.cfg)}: what should it do?`, [
+          { label: "Check machine", value: "check", hint: "GPU, driver/CUDA, disk, uv, tmux, project, running jobs" },
+          { label: "Disconnect", value: "disconnect", hint: "close the shared SSH connection (running jobs keep going)" },
+        ]);
+        if (what === "check") return checkMachine(ctx);
+        if (what === "disconnect") {
+          const r = await ctx.exec("ssh -O exit", "ssh", disconnectArgs(ctx.cfg), { quiet: true, hint: false });
+          ctx.print(r.code === 0 ? "Disconnected." : "Wasn't connected.", "info");
+        }
+        return;
       }
       const code = await ctx.interactive(
         `Connecting to ${label(ctx.cfg)}. Type the password when asked.`,
@@ -220,16 +297,6 @@ export const ACTIONS: Action[] = [
       ctx.print(`Connected to ${label(ctx.cfg)}.`, "ok");
       await checkMachine(ctx);
     },
-  },
-  {
-    id: "check", key: "i", label: "Check machine", needsConnection: true,
-    summary: "GPU, driver/CUDA version, disk, uv, tmux, project state",
-    help: [
-      "Shows the GPU and how much memory is in use, the driver's CUDA version (must be 13.2+),",
-      "free disk space, whether uv and tmux are installed, whether the code and Python",
-      "environment are there, and whether a full run is in progress. Read-only.",
-    ],
-    run: checkMachine,
   },
   {
     id: "sync", key: "y", label: "Sync code", needsConnection: true,
@@ -313,71 +380,37 @@ export const ACTIONS: Action[] = [
     },
   },
   {
-    id: "vizwiz", key: "w", label: "Get VizWiz", needsConnection: true,
-    summary: "Download the VizWiz images and annotations (~19 GB, for img2img)",
+    id: "datasets", key: "w", label: "Datasets", needsConnection: true,
+    summary: "Download VizWiz or ImageNet-ES on the remote, or check what's there",
     help: [
-      "Runs scripts/download_vizwiz.sh on the remote inside a tmux session named 'vizwiz':",
-      "the VizWiz train/val/test images (18.8 GB of zips, ~30 GB disk at peak), the",
-      "QualityIssues flaw votes and VizWiz-Classification's image list and labels, into",
-      "<data root>/vizwiz/. Needed before img2img (schnell_i2i.yaml) runs.",
-      "Choose everything, only val and test, or just check what's there (counts, free disk,",
-      "the end of download.log). Finished parts are skipped; a stopped download resumes.",
-      "Detach with Ctrl+b then d: the download keeps going. Press w again to re-attach.",
+      "Pick a dataset, then what to do. Each downloads on the remote inside its own tmux session",
+      "(named after the dataset), so it keeps going if you quit this UI or lose Wi-Fi.",
+      "VizWiz: train/val/test images (~19 GB) + QualityIssues and VizWiz-Classification",
+      "annotations into <data root>/vizwiz/, needed before img2img (schnell_i2i.yaml) runs.",
+      "ImageNet-ES: es-val and es-test (26 GB zip, ~54 GB disk at peak) into <data root>/imagenet_es/.",
+      "Check what's there: counts, free disk, the end of the log. Finished parts are skipped and a",
+      "stopped download resumes. Detach with Ctrl+b then d; press w again to re-attach.",
     ],
     async run(ctx) {
-      const session = "vizwiz";
-      const pre = await ctx.remote(
-        [
-          `command -v tmux >/dev/null || echo NO_TMUX`,
-          `tmux has-session -t ${session} 2>/dev/null && echo SESSION`,
-          // The bracket keeps pgrep from matching this check's own command line.
-          `pgrep -f 'download_vizwi[z].sh' >/dev/null && echo DOWNLOADING`,
-          `true`,
-        ].join("; "),
-        { quiet: true, display: "pre-flight checks" },
-      );
+      const checks = DATASETS.flatMap((d) => [
+        `tmux has-session -t ${d.session} 2>/dev/null && echo SESSION:${d.id}`,
+        `pgrep -f '${scriptPattern(d.script)}' >/dev/null && echo DOWNLOADING:${d.id}`,
+      ]);
+      const pre = await ctx.remote([`command -v tmux >/dev/null || echo NO_TMUX`, ...checks, `true`].join("; "), {
+        quiet: true, display: "pre-flight checks",
+      });
       if (pre.output.includes("NO_TMUX")) {
         ctx.print("tmux isn't installed on the remote. Install it with: sudo apt install tmux", "error");
         return;
       }
-      const attach = async () => {
-        await ctx.interactive(
-          "Showing the download. Detach with Ctrl+b, then d (it keeps going).",
-          "ssh",
-          [...sshBase(ctx.cfg), "-tt", target(ctx.cfg), `tmux attach -t ${session}`],
-        );
-        ctx.print("Detached. Press w again to check on the download.", "info");
-      };
-      if (pre.output.includes("DOWNLOADING")) {
-        ctx.print("A VizWiz download is running.", "info");
-        if (pre.output.includes("SESSION")) await attach();
-        else ctx.print("It isn't in the 'vizwiz' tmux session, so it can't be shown here. Check on it with Get VizWiz → Check what's there.", "warn");
-        return;
-      }
-      const what = await ctx.choose("Get VizWiz: what should it do?", [
-        { label: "Everything", value: "all", hint: "train, val, test + annotations; skips what's already there" },
-        { label: "Val and test only", value: "val test", hint: "7.5 GB; for when train is already there" },
-        { label: "Check what's there", value: "status", hint: "images per split, free disk, end of the log; downloads nothing" },
-      ]);
-      if (what === null) return;
-      if (what === "status") {
-        await ctx.remote("bash scripts/download_vizwiz.sh --status");
-        return;
-      }
-      if (pre.output.includes("SESSION")) {
-        // An earlier download's window, kept open so its outcome could be read. Show that outcome, then replace it.
-        ctx.print("An earlier download has ended. Where it got to:", "info");
-        await ctx.remote("bash scripts/download_vizwiz.sh --status", { display: "download status" });
-        const k = await ctx.remote(`tmux kill-session -t ${session}`, { quiet: true });
-        if (k.code !== 0) return;
-      }
-      const args = what === "all" ? "" : ` ${what}`;
-      const launch = `bash scripts/download_vizwiz.sh${args}; echo; echo 'Type exit to close this window.'; exec bash`;
-      const r = await ctx.remote(`tmux new-session -d -s ${session} -c "$PWD" ${q(launch)}`, {
-        display: `tmux new-session -d -s ${session} 'bash scripts/download_vizwiz.sh${args}'`,
-      });
-      if (r.code !== 0) return;
-      await attach();
+      const flag = (what: string, d: Dataset) => pre.output.split(/\s+/).includes(`${what}:${d.id}`);
+      const id = await ctx.choose(
+        "Datasets: which one?",
+        DATASETS.map((d) => ({ label: d.name, value: d.id, hint: flag("DOWNLOADING", d) ? `downloading now · ${d.hint}` : d.hint })),
+      );
+      const ds = DATASETS.find((d) => d.id === id);
+      if (!ds) return;
+      await runDownload(ctx, ds, flag("SESSION", ds), flag("DOWNLOADING", ds));
     },
   },
   {
@@ -707,18 +740,6 @@ export const ACTIONS: Action[] = [
     help: ["Edit the connection settings. Saved in .camaware-remote.json (git-ignored, per person)."],
     async run(ctx) {
       ctx.editSettings();
-    },
-  },
-  {
-    id: "disconnect", key: "d", label: "Disconnect", needsConnection: true,
-    summary: "Close the shared SSH connection",
-    help: [
-      "Closes the shared connection. Not needed normally: it closes by itself after 8 idle",
-      "hours. Doesn't affect a full run, which runs independently in tmux.",
-    ],
-    async run(ctx) {
-      const r = await ctx.exec("ssh -O exit", "ssh", disconnectArgs(ctx.cfg), { quiet: true, hint: false });
-      ctx.print(r.code === 0 ? "Disconnected." : "Wasn't connected.", "info");
     },
   },
 ];

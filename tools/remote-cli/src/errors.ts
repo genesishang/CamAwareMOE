@@ -60,7 +60,7 @@ const HINTS: Array<[RegExp, Hint]> = [
   }],
   [/CUDA out of memory|OutOfMemoryError/i, {
     title: "The GPU ran out of memory",
-    fix: ["Lower batch_size in the generation config, Sync code, and start again (it resumes).", "Check nothing else is using the GPU (Check machine shows memory in use)."],
+    fix: ["Lower batch_size in the generation config, Sync code, and start again (it resumes).", "Check nothing else is using the GPU (Connection → Check machine shows memory in use)."],
   }],
   [/exists and differs from the current config/i, {
     title: "The manifest on the remote doesn't match the current config",
@@ -72,7 +72,7 @@ const HINTS: Array<[RegExp, Hint]> = [
   }],
   [/CUDA is not available|no CUDA-capable device|NVIDIA driver/i, {
     title: "PyTorch can't use the GPU",
-    fix: ["Check machine: the driver's CUDA version must be 13.2 or newer for this PyTorch build.", "See the README's setup section for older drivers."],
+    fix: ["Connection → Check machine: the driver's CUDA version must be 13.2 or newer for this PyTorch build.", "See the README's setup section for older drivers."],
   }],
   [/gated repo|401 Client Error|Access to model .* is restricted|Cannot access gated repo/i, {
     title: "Hugging Face refused the model download",

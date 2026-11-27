@@ -332,7 +332,7 @@ function HelpScreen() {
         This UI runs the image-generation pipeline on the remote GPU machine. The usual order is:
       </Text>
       <Text color="cyan">
-        {"  "}c Connect → y Sync code → e Setup env → r Sample run (check quality) → f Full run → t Status → l Filter → g Download
+        {"  "}c Connection → y Sync code → e Setup env → r Sample run (check quality) → f Full run → t Status → l Filter → g Download
       </Text>
       <Text dimColor>
         The full run lives in tmux on the remote: quitting this UI, sleeping your laptop or losing Wi-Fi doesn't stop it.

@@ -56,29 +56,35 @@ test("actions needing a connection explain how to connect instead of failing", a
   const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
   await tick();
   assert.match(ui.lastFrame()!, /not connected/);
-  ui.stdin.write("i");
+  ui.stdin.write("e"); // Setup env
   await tick();
   assert.match(ui.lastFrame()!, /needs a connection\. Press c/);
   assert.equal(calls.length, 0);
 });
 
-test("Check machine runs remotely and shows the output", async (t) => {
+test("Connection → Check machine runs remotely and shows the output", async (t) => {
   const { runner, calls } = fakeRunner(true, () => ({ code: 0, output: "host:        gpu-box\ngpu:         NVIDIA GeForce RTX 5090, 580.1\ndriver:      CUDA Version: 13.2\n" }));
   const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
   await tick();
-  ui.stdin.write("i");
+  ui.stdin.write("c");
+  await tick();
+  assert.match(ui.lastFrame()!, /Check machine/);
+  ui.stdin.write("1");
   await tick(200);
   const frame = ui.lastFrame()!;
   assert.match(frame, /RTX 5090/);
   assert.match(frame, /Check complete/);
   assert.match(calls[0].remote, /nvidia-smi/);
+  assert.match(calls[0].remote, /download_vizwi\[z\]\.sh.*download_imagenet_e\[s\]\.sh/s); // running downloads too
 });
 
 test("an old driver gets a warning", async (t) => {
   const { runner } = fakeRunner(true, () => ({ code: 0, output: "driver:      CUDA Version: 12.8\n" }));
   const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
   await tick();
-  ui.stdin.write("i");
+  ui.stdin.write("c");
+  await tick();
+  ui.stdin.write("1");
   await tick(200);
   assert.match(ui.lastFrame()!, /needs 13\.2\+/);
 });
@@ -205,65 +211,125 @@ test("Download warns when the filter hasn't been applied", async (t) => {
   assert.equal(calls.filter((c) => c.cmd === "rsync").length, 0);
 });
 
-/** Get VizWiz: the fake remote answers the pre-flight check with `pre`; attaches are recorded. */
-function vizwizRunner(pre: string) {
+/** Datasets: the fake remote answers the pre-flight check with `pre`; attaches are recorded. */
+function datasetsRunner(pre: string) {
   const attached: string[] = [];
   const { runner, calls } = fakeRunner(true, (c) => ({ code: 0, output: c.remote.includes("pgrep") ? pre : "" }));
   runner.interactive = (_cmd, args) => (attached.push(args[args.length - 1]), 0);
   return { runner, calls, attached };
 }
 
-test("Get VizWiz downloads only val and test when chosen, then attaches", async (t) => {
-  const { runner, calls, attached } = vizwizRunner("");
+/** Press w, pick a dataset (1 = VizWiz, 2 = ImageNet-ES), then an option, if given. */
+async function datasets(ui: ReturnType<typeof render>, dataset: string, option?: string) {
+  ui.stdin.write("w");
+  await tick(200);
+  ui.stdin.write(dataset);
+  await tick(200);
+  if (option) {
+    ui.stdin.write(option);
+    await tick(300);
+  }
+}
+
+test("Datasets asks which dataset, marking one that is downloading", async (t) => {
+  const { runner, calls } = datasetsRunner("SESSION:imagenet-es\nDOWNLOADING:imagenet-es\n");
   const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
   await tick();
   ui.stdin.write("w");
   await tick(200);
+  const frame = ui.lastFrame()!;
+  assert.match(frame, /which one/);
+  assert.match(frame, /VizWiz/);
+  assert.match(frame, /ImageNet-ES\s+downloading now/);
+  assert.match(calls[0].remote, /pgrep -f 'download_vizwi\[z\]\.sh'.*pgrep -f 'download_imagenet_e\[s\]\.sh'/);
+});
+
+test("Datasets → VizWiz downloads only val and test when chosen, then attaches", async (t) => {
+  const { runner, calls, attached } = datasetsRunner("");
+  const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
+  await tick();
+  await datasets(ui, "1");
   assert.match(ui.lastFrame()!, /Val and test only/);
   ui.stdin.write("2");
   await tick(300);
   const launch = calls.find((c) => c.remote.includes("tmux new-session"));
   assert.ok(launch, "a download was launched");
-  assert.match(launch.remote, /download_vizwiz\.sh val test;/);
+  assert.match(launch.remote, /-s vizwiz .*download_vizwiz\.sh val test;/);
   assert.ok(!calls.some((c) => c.remote.includes("kill-session")), "nothing to replace");
   assert.deepEqual(attached, ["tmux attach -t vizwiz"]);
 });
 
-test("Get VizWiz re-attaches to a download that is still running", async (t) => {
-  const { runner, calls, attached } = vizwizRunner("SESSION\nDOWNLOADING\n");
+test("Datasets re-attaches to a download that is still running", async (t) => {
+  const { runner, calls, attached } = datasetsRunner("SESSION:vizwiz\nDOWNLOADING:vizwiz\n");
   const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
   await tick();
-  ui.stdin.write("w");
-  await tick(300);
-  assert.equal(calls.length, 1); // pre-flight only: no menu, nothing launched
+  await datasets(ui, "1");
+  await tick(200);
+  assert.equal(calls.length, 1); // pre-flight only: no options menu, nothing launched
   assert.deepEqual(attached, ["tmux attach -t vizwiz"]);
 });
 
-test("Get VizWiz replaces an ended download's window instead of re-attaching to it", async (t) => {
-  const { runner, calls } = vizwizRunner("SESSION\n");
+test("Datasets replaces an ended download's window instead of re-attaching to it", async (t) => {
+  const { runner, calls } = datasetsRunner("SESSION:vizwiz\n");
   const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
   await tick();
-  ui.stdin.write("w");
+  await datasets(ui, "1", "1"); // VizWiz → everything
   await tick(200);
-  ui.stdin.write("1"); // everything
-  await tick(400);
   const order = calls.map((c) => c.remote);
-  const status = order.findIndex((r) => r.includes("--status"));
+  const status = order.findIndex((r) => r.includes("download_vizwiz.sh --status"));
   const kill = order.findIndex((r) => r.includes("tmux kill-session -t vizwiz"));
   const launch = order.findIndex((r) => r.includes("tmux new-session"));
   assert.ok(status > 0 && kill > status && launch > kill, order.join("\n"));
   assert.match(order[launch], /download_vizwiz\.sh;/); // no split names = everything
 });
 
-test("Get VizWiz can just report what's there", async (t) => {
-  const { runner, calls, attached } = vizwizRunner("");
+test("Datasets can just report what's there", async (t) => {
+  const { runner, calls, attached } = datasetsRunner("");
   const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
   await tick();
-  ui.stdin.write("w");
-  await tick(200);
-  ui.stdin.write("3");
-  await tick(300);
+  await datasets(ui, "1", "3");
   assert.ok(calls.some((c) => c.remote.includes("download_vizwiz.sh --status")));
   assert.ok(!calls.some((c) => c.remote.includes("tmux new-session")));
   assert.deepEqual(attached, []);
+});
+
+test("Datasets → ImageNet-ES downloads in its own tmux session", async (t) => {
+  const { runner, calls, attached } = datasetsRunner("SESSION:vizwiz\nDOWNLOADING:vizwiz\n"); // VizWiz busy doesn't matter
+  const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
+  await tick();
+  await datasets(ui, "2");
+  assert.match(ui.lastFrame()!, /Download es-val and es-test/);
+  ui.stdin.write("1");
+  await tick(300);
+  const launch = calls.find((c) => c.remote.includes("tmux new-session"));
+  assert.ok(launch);
+  assert.match(launch.remote, /-s imagenet-es .*download_imagenet_es\.sh;/);
+  assert.deepEqual(attached, ["tmux attach -t imagenet-es"]);
+});
+
+test("Connection connects when not connected, then checks the machine", async (t) => {
+  const { runner, calls } = fakeRunner(false, () => ({ code: 0, output: "host:        gpu-box\n" }));
+  const opened: string[][] = [];
+  runner.interactive = (cmd, args) => (opened.push([cmd, ...args]), 0);
+  const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
+  await tick();
+  ui.stdin.write("c");
+  await tick(200);
+  assert.equal(opened.length, 1); // the password prompt, no menu first
+  assert.equal(opened[0][0], "ssh");
+  assert.ok(calls.some((c) => /nvidia-smi/.test(c.remote)), "machine checked after connecting");
+  assert.match(ui.lastFrame()!, /Connected to/);
+});
+
+test("Connection → Disconnect closes the shared connection", async (t) => {
+  const { runner, calls } = fakeRunner(true, () => ({ code: 0, output: "" }));
+  const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
+  await tick();
+  ui.stdin.write("c");
+  await tick();
+  ui.stdin.write("2");
+  await tick(200);
+  assert.equal(calls.length, 1); // one local `ssh -O exit`, nothing run on the remote
+  assert.equal(calls[0].cmd, "ssh");
+  assert.match(ui.lastFrame()!, /Disconnected\./);
 });
