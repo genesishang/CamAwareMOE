@@ -77,3 +77,19 @@ def test_v2_manifest(tmp_path):
     assert len(rows) == 115000 and len({r["id"] for r in rows}) == 115000
     assert all(r["prompt_parts"]["version"] == 2 for r in rows[:500])
     assert {r["class"] for r in build_manifest(cfg, pilot=True)} == set(cfg["pilot"]["classes"])
+
+
+def test_v3_settings_fit_the_class():
+    """Only a bee sits on a flower; clothing and guitars aren't put on a bedside table."""
+    from camawaremoe.generation.prompts import build_prompt_v3
+
+    for cls in load_classes():
+        rng = random.Random(cls["imagenet_idx"])
+        settings = {build_prompt_v3(cls, rng)[1]["setting"] for _ in range(300)}
+        if cls["name"] != "bee":
+            assert "on a flower in a garden" not in settings, cls["name"]
+        if cls["category"] == "clothing" or "guitar" in cls["name"]:
+            assert "on a bedside table" not in settings, cls["name"]
+    bee = next(c for c in load_classes() if c["name"] == "bee")
+    rng = random.Random(0)
+    assert any(build_prompt_v3(bee, rng)[1]["setting"] == "on a flower in a garden" for _ in range(300))

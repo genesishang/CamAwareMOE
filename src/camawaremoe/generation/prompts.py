@@ -286,14 +286,14 @@ def _detail(cls, rng):
     return d, cls["settings"]
 
 
-def _setting(keys, rng, kind):
+def _setting(keys, rng, kind, settings=SETTINGS):
     """(phrase, outdoor?) for one of the given setting keys; kind is "room" or "surface"."""
     key = rng.choice(keys)
-    options = SETTINGS[key]
+    options = settings[key]
     return rng.choice(options.get(kind) or options["room"]), key in OUTDOOR_SETTINGS
 
 
-def _subject_v2(cls, rng):
+def _subject_v2(cls, rng, settings=SETTINGS):
     """(subject, components) for one image of `cls`: the v2 prompt without its photo-style ending.
 
     Camera and lighting are drawn here too, in v2's original order, so v2 prompts stay identical.
@@ -310,19 +310,19 @@ def _subject_v2(cls, rng):
         comp = rng.choice(options)
         # Large household things and footwear "on the floor" need a room; the rest sit on surfaces.
         kind = "room" if cat == "household" or idx in FOOTWEAR else "surface"
-        setting, outdoor = _setting(keys, rng, kind)
+        setting, outdoor = _setting(keys, rng, kind, settings)
         subject = f"{detail}, clearly visible, {comp}, {setting}"
     elif cat == "animal":
         form, _, on_surface = _weighted(rng, ANIMAL_FORMS_V2)
         comp = form
         if form == "real":
-            setting, outdoor = _setting(keys, rng, "room" if idx != 308 else "surface")
+            setting, outdoor = _setting(keys, rng, "room" if idx != 308 else "surface", settings)
             outdoor = outdoor and idx != 308  # houseflies are indoors
             subject = f"{detail}, clearly visible, {setting}"
         else:
             subject = form.format(label=cls["clip_label"])
             if on_surface:
-                setting, outdoor = _setting(TOY_SURFACES, rng, "surface")
+                setting, outdoor = _setting(TOY_SURFACES, rng, "surface", settings)
                 subject += f", {setting}"
     elif cat == "scene":
         indoor = idx in SCENE_INDOOR
@@ -333,19 +333,19 @@ def _subject_v2(cls, rng):
             comp = rng.choice(SCENE_VIEWS_V2)
             subject = f"{detail}, {comp}"
             if keys:
-                setting, outdoor = _setting(keys, rng, "room")
+                setting, outdoor = _setting(keys, rng, "room", settings)
                 subject += f", {setting}"
             else:
                 outdoor = not indoor
     elif cat == "vehicle":
         if idx in VEHICLE_TOY_OK and rng.random() < 0.1:
             comp = "toy model"
-            setting, outdoor = _setting(TOY_SURFACES, rng, "surface")
+            setting, outdoor = _setting(TOY_SURFACES, rng, "surface", settings)
             subject = f"A toy model of {detail[0].lower() + detail[1:]}, {setting}"
         else:
             comp = rng.choice(["seen from the side", "seen from the front", "at an angle"]
                               if idx in VEHICLE_TOY_OK else ["close-up", "seen from standing next to the car"])
-            setting, outdoor = _setting(keys, rng, "room")
+            setting, outdoor = _setting(keys, rng, "room", settings)
             subject = f"{detail}, clearly visible, {comp}, {setting}"
             outdoor = outdoor or idx in VEHICLE_TOY_OK
     elif cat == "person":
@@ -377,9 +377,24 @@ def build_prompt_v2(cls, rng):
 # ---------------------------------------------------------------------------------------------
 
 
+BEE = 309
+GUITARS = {402, 546}  # acoustic, electric
+
+
+def _settings_v3(cls):
+    """v2's setting phrases, minus the ones that don't fit this class (v2 itself is frozen):
+    only a bee sits "on a flower"; clothing and guitars go on the bed, not on a bedside table."""
+    settings = {k: dict(v) for k, v in SETTINGS.items()}
+    if cls["imagenet_idx"] != BEE:
+        settings["garden"]["room"] = ["in a garden"]
+    if cls["category"] == "clothing" or cls["imagenet_idx"] in GUITARS:
+        settings["bedroom"]["surface"] = ["on a bed"]
+    return settings
+
+
 def build_prompt_v3(cls, rng):
     """Return (prompt, components) for one img2img image of `cls` (prompt version 3)."""
-    subject, parts = _subject_v2(cls, rng)
+    subject, parts = _subject_v2(cls, rng, _settings_v3(cls))
     return f"{subject}.", {**parts, "version": 3, "camera": None, "lighting": None}
 
 
