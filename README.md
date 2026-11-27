@@ -1,5 +1,7 @@
 # CamAwareMOE
 
+CS 534 Final Project.
+
 Camera-aware mixture-of-experts image classification for
 [VizWiz-Classification](https://vizwiz.org/tasks-and-datasets/image-classification): photos
 taken by blind people, labelled with 200 ImageNet classes. The goal is to beat a ResNet-50
