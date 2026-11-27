@@ -89,6 +89,7 @@ export function App({ initialConfig, runner, saveConfig, openFile = defaultOpen 
       const controller = new AbortController();
       abort.current = controller;
       const result = await runner.run(cmd, args, (chunk) => {
+        opts.onData?.(chunk);
         if (!opts.quiet) {
           buffer.current.write(chunk);
           refresh();
@@ -115,6 +116,10 @@ export function App({ initialConfig, runner, saveConfig, openFile = defaultOpen 
       isConnected: () => runner.isConnected(cfg),
       print,
       exec,
+      progress: (text) => {
+        buffer.current.write(`\r${text}`);
+        refresh();
+      },
       remote: (cmd, opts = {}) =>
         exec(opts.display ?? `remote$ ${cmd.split("\n")[0]}`, "ssh", remoteArgs(cfg, cmd, opts), opts),
       confirm: (question) => new Promise((resolve) => setPrompt({ kind: "confirm", question, resolve })),
@@ -327,7 +332,7 @@ function HelpScreen() {
         This UI runs the image-generation pipeline on the remote GPU machine. The usual order is:
       </Text>
       <Text color="cyan">
-        {"  "}c Connect → y Sync code → e Setup env → r Sample run (check quality) → f Full run → t Status → l Filter
+        {"  "}c Connect → y Sync code → e Setup env → r Sample run (check quality) → f Full run → t Status → l Filter → g Download
       </Text>
       <Text dimColor>
         The full run lives in tmux on the remote: quitting this UI, sleeping your laptop or losing Wi-Fi doesn't stop it.

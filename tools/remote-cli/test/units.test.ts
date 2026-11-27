@@ -85,3 +85,28 @@ test("status snapshot parsing and plain-language state", () => {
   assert.match(describeState(parseSnapshot("2026-11-26T10:00:00\n@@--@@\n\n@@--@@\nnone\n@@--@@\n\n@@--@@\n"), false).text, /No full run yet/);
   assert.match(statusCommand("/data/x y"), /cat '\/data\/x y'\/progress\.json/);
 });
+
+test("download arguments: resumable, per-file output, filters, file vs folder", async () => {
+  const { downloadArgs, countFiles } = await import("../src/ssh.js");
+  const dir = downloadArgs(cfg, "/data/run/images/", "/local/images", { dryRun: true });
+  assert.ok(dir.includes("--partial") && dir.includes("--out-format=%n") && dir.includes("-n"));
+  assert.deepEqual(dir.slice(-2), ["robel@10.0.0.5:/data/run/images/", "/local/images/"]);
+  const reports = downloadArgs(cfg, "/data/run", "/local/run", { include: ["/*.csv", "/*.log"] });
+  assert.deepEqual(reports.slice(reports.indexOf("--include"), reports.indexOf("-e")), ["--include", "/*.csv", "--include", "/*.log", "--exclude", "*"]);
+  assert.ok(!reports.includes("-n"));
+  const file = downloadArgs(cfg, "/data/run/counts.csv", "/local", { isDir: false });
+  assert.equal(file[file.length - 2], "robel@10.0.0.5:/data/run/counts.csv");
+  assert.equal(countFiles("./\na/\na/1.jpg\na/2.jpg\n"), 2);
+});
+
+test("download helpers: sizes, bar, local folder mirrors the remote layout", async () => {
+  const { humanBytes, progressBar, localRunDir } = await import("../src/actions.js");
+  assert.equal(humanBytes(512), "512 B");
+  assert.equal(humanBytes(9.1 * 1024 ** 3), "9.1 GB");
+  assert.match(progressBar(50, 200, 10), /^Downloading ██▌?░+ 50\/200 files 25%$|^Downloading ███░{7} 50\/200 files 25%$/);
+  const prev = process.env.CAMAWAREMOE_DATA_ROOT;
+  process.env.CAMAWAREMOE_DATA_ROOT = "/tmp/dr";
+  assert.equal(localRunDir("/home/robel/diffusion/data", "/home/robel/diffusion/data/synthetic/schnell_v1"), "/tmp/dr/synthetic/schnell_v1");
+  assert.equal(localRunDir("/home/robel/diffusion/data", "/scratch/elsewhere/run7"), "/tmp/dr/synthetic/run7");
+  if (prev === undefined) delete process.env.CAMAWAREMOE_DATA_ROOT; else process.env.CAMAWAREMOE_DATA_ROOT = prev;
+});

@@ -4,7 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import { REPO_ROOT, label, target, type RemoteConfig } from "./config.js";
 import type { Tone } from "./output.js";
-import { connectArgs, disconnectArgs, fetchArgs, q, remoteDirExpr, sshBase, syncArgs, type Result } from "./ssh.js";
+import {
+  connectArgs, countFiles, disconnectArgs, downloadArgs, fetchArgs, q, remoteDirExpr, sshBase, syncArgs, type Result,
+} from "./ssh.js";
 
 export type Choice = { label: string; value: string; hint?: string };
 
@@ -14,7 +16,14 @@ export interface Ctx {
   isConnected(): boolean;
   print(text: string, tone?: Tone): void;
   /** Run a local program, streaming its output into the panel. */
-  exec(display: string, cmd: string, args: string[], opts?: { quiet?: boolean; hint?: boolean }): Promise<Result>;
+  exec(
+    display: string,
+    cmd: string,
+    args: string[],
+    opts?: { quiet?: boolean; hint?: boolean; onData?(chunk: string): void },
+  ): Promise<Result>;
+  /** Show or update a single live line (e.g. a progress bar) in the output panel. */
+  progress(text: string): void;
   /** Run a shell command on the remote, in the project folder unless cd is false. */
   remote(cmd: string, opts?: { tty?: boolean; cd?: boolean; quiet?: boolean; display?: string; hint?: boolean }): Promise<Result>;
   confirm(question: string): Promise<boolean>;
@@ -65,6 +74,92 @@ async function buildManifest(ctx: Ctx, pilot: boolean): Promise<boolean> {
     }
   }
   return false;
+}
+
+/** Top-level files of a run folder worth having locally (not images, not the CLIP cache). */
+export const REPORT_FILES = ["/*.jsonl", "/*.csv", "/*.log", "/*.json", "/contact_sheet*.jpg"];
+
+export function humanBytes(n: number): string {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0;
+  while (n >= 1024 && i < units.length - 1) {
+    n /= 1024;
+    i++;
+  }
+  return `${Number(n.toFixed(n >= 10 || i === 0 ? 0 : 1))} ${units[i]}`;
+}
+
+export function progressBar(done: number, total: number, width = 30): string {
+  const f = total ? Math.min(1, done / total) : 1;
+  const full = Math.round(f * width);
+  return `Downloading ${"█".repeat(full)}${"░".repeat(width - full)} ${done.toLocaleString()}/${total.toLocaleString()} files ${Math.round(f * 100)}%`;
+}
+
+/** Local data folder: $CAMAWAREMOE_DATA_ROOT on this machine, else <repo>/data. */
+export function localDataRoot(): string {
+  const env = process.env.CAMAWAREMOE_DATA_ROOT;
+  if (!env) return path.join(REPO_ROOT, "data");
+  return env.startsWith("~/") ? path.join(os.homedir(), env.slice(2)) : path.resolve(REPO_ROOT, env);
+}
+
+/** Where a remote run folder goes locally: the same path relative to the data folder. */
+export function localRunDir(remoteDataRoot: string, remoteRunDir: string): string {
+  const rel = path.posix.relative(remoteDataRoot, remoteRunDir);
+  const safe = rel && !rel.startsWith("..") && !path.posix.isAbsolute(rel) ? rel : path.posix.join("synthetic", path.posix.basename(remoteRunDir));
+  return path.join(localDataRoot(), ...safe.split("/"));
+}
+
+/** A local path for display: relative inside the repo, otherwise absolute with ~ for home. */
+export function displayPath(p: string): string {
+  const rel = path.relative(REPO_ROOT, p);
+  if (rel === "") return ".";
+  if (!rel.startsWith("..") && !path.isAbsolute(rel)) return rel;
+  const home = os.homedir();
+  return p.startsWith(home + path.sep) ? "~" + p.slice(home.length) : p;
+}
+
+function freeBytes(dir: string): number | null {
+  let d = dir;
+  while (!fs.existsSync(d) && path.dirname(d) !== d) d = path.dirname(d);
+  try {
+    const s = fs.statfsSync(d);
+    return s.bavail * s.bsize;
+  } catch {
+    return null;
+  }
+}
+
+type RemotePaths = { project: string; dataRoot: string; full: string; pilot: string };
+
+async function remotePaths(ctx: Ctx): Promise<RemotePaths | null> {
+  const py =
+    `.venv/bin/python -c 'import json, os; ` +
+    `from camawaremoe.generation.common import load_generation_config as L, run_dir; ` +
+    `from camawaremoe.utils.paths import data_root; c = L(${JSON.stringify(ctx.cfg.genConfig)}); ` +
+    `print(json.dumps({"project": os.getcwd(), "dataRoot": str(data_root()), "full": str(run_dir(c, False)), "pilot": str(run_dir(c, True))}))'`;
+  const r = await ctx.remote(py, { quiet: true, display: "find the output folders on the remote" });
+  if (r.code !== 0) return null;
+  try {
+    return JSON.parse(r.output.trim().split("\n").pop()!);
+  } catch {
+    ctx.print("Couldn't read the output folders from the remote.", "error");
+    return null;
+  }
+}
+
+/** Count and size what's at a remote path (optionally only report files). */
+function measureCommand(remotePath: string, reportsOnly: boolean): string {
+  const p = q(remotePath);
+  const names = REPORT_FILES.map((f) => `-name ${q(f.slice(1))}`).join(" -o ");
+  const find = reportsOnly ? `find ${p} -maxdepth 1 -type f \\( ${names} \\)` : `find ${p} -type f`;
+  return [
+    `if [ -d ${p} ]; then echo KIND=dir; elif [ -f ${p} ]; then echo KIND=file; else echo KIND=missing; fi`,
+    `${find} -printf '%s\\n' 2>/dev/null | awk '{s+=$1; n++} END {print "COUNT=" n+0; print "BYTES=" s+0}'`,
+  ].join("; ");
+}
+
+function field(output: string, name: string): string | undefined {
+  return output.match(new RegExp(`^${name}=(.*)$`, "m"))?.[1]?.trim();
 }
 
 export async function checkMachine(ctx: Ctx): Promise<void> {
@@ -370,6 +465,116 @@ export const ACTIONS: Action[] = [
       const flags = mode === "apply" ? "" : mode === "pilot" ? "--pilot --no-move" : "--no-move";
       const r = await ctx.remote(gen(ctx, "filter", flags), { tty: true });
       if (r.code === 0) ctx.print("Filter finished.", "ok");
+    },
+  },
+  {
+    id: "download", key: "g", label: "Download", needsConnection: true,
+    summary: "Copy reports, images or any file back to your Mac",
+    help: [
+      "Copies results from the remote to your Mac. Reports: counts, metadata, manifest, logs,",
+      "contact sheets (small). Training set: the kept images. Also rejected images, the pilot,",
+      "or any file/folder you name. Runs go into your local data folder (data/, or",
+      "$CAMAWAREMOE_DATA_ROOT) at the same path as on the server, so training code finds them",
+      "unchanged. Shows the size and asks first. Resumable: running it again skips files you",
+      "already have. Never deletes anything on either side. Esc cancels.",
+    ],
+    async run(ctx) {
+      const what = await ctx.choose("What do you want to copy to your Mac?", [
+        { label: "Reports", value: "reports", hint: "counts.csv, metadata, manifest, logs, contact sheets" },
+        { label: "Training set", value: "images", hint: "kept images (~9–10 GB for the full run)" },
+        { label: "Rejected images", value: "rejected", hint: "images the filter moved out" },
+        { label: "Pilot", value: "pilot", hint: "everything from the pilot run" },
+        { label: "Custom path", value: "custom", hint: "any file or folder on the remote" },
+      ]);
+      if (!what) return;
+      const paths = await remotePaths(ctx);
+      if (!paths) return;
+
+      const fullLocal = localRunDir(paths.dataRoot, paths.full);
+      let remote: string, local: string, reportsOnly = false;
+      if (what === "reports") [remote, local, reportsOnly] = [paths.full, fullLocal, true];
+      else if (what === "images") [remote, local] = [`${paths.full}/images`, path.join(fullLocal, "images")];
+      else if (what === "rejected") [remote, local] = [`${paths.full}/rejected`, path.join(fullLocal, "rejected")];
+      else if (what === "pilot") [remote, local] = [paths.pilot, localRunDir(paths.dataRoot, paths.pilot)];
+      else {
+        const answer = await ctx.ask("Remote path (relative to the project folder, or absolute):", "");
+        if (!answer) return;
+        if (!/^[\w./@+-]+$/.test(answer) || answer.split("/").includes("..")) {
+          ctx.print("Use a path relative to the project folder, or an absolute one: letters, digits, . _ - / (no spaces, ~ or ..).", "error");
+          return;
+        }
+        remote = answer.startsWith("/") ? answer : `${paths.project}/${answer.replace(/^\.\//, "")}`;
+        const dest = await ctx.ask("Save into (folder on your Mac, relative to the repo):", path.posix.join("outputs", "remote"));
+        if (!dest) return;
+        local = path.resolve(REPO_ROOT, dest);
+      }
+
+      const m = await ctx.remote(measureCommand(remote, reportsOnly), { cd: false, quiet: true, display: `measure ${remote}` });
+      if (m.code !== 0) return;
+      const kind = field(m.output, "KIND");
+      const count = Number(field(m.output, "COUNT") ?? 0);
+      const bytes = Number(field(m.output, "BYTES") ?? 0);
+      if (kind === "missing" || count === 0) {
+        ctx.print(`Nothing to copy: ${remote} ${kind === "missing" ? "doesn't exist" : "has no files"} on the remote yet.`, "warn");
+        return;
+      }
+
+      if (what === "images") {
+        const facts = await ctx.remote(
+          `grep -o '"state": "[a-z]*"' ${q(paths.full)}/progress.json 2>/dev/null; [ -f ${q(paths.full)}/metadata.jsonl ] && echo FILTERED; true`,
+          { cd: false, quiet: true, hint: false, display: "check run and filter state" },
+        );
+        const notes: string[] = [];
+        if (facts.output.includes('"running"')) notes.push("Generation is still running: you'll get the images made so far.");
+        if (!facts.output.includes("FILTERED")) notes.push("The filter hasn't been applied, so images/ still has every generated image, not the best 500/class. For the final training set, run Filter → apply first.");
+        if (notes.length) {
+          for (const n of notes) ctx.print(n, "warn");
+          if (!(await ctx.confirm("Download anyway?"))) return;
+        }
+      }
+
+      fs.mkdirSync(local, { recursive: true });
+      const isDir = kind === "dir";
+      const opts = { isDir, include: reportsOnly ? REPORT_FILES : undefined };
+      const dry = await ctx.exec("check what's already on your Mac", "rsync", downloadArgs(ctx.cfg, remote, local, { ...opts, dryRun: true }), { quiet: true });
+      if (dry.code !== 0) return;
+      const toCopy = countFiles(dry.output);
+      const rel = displayPath(local);
+      if (toCopy === 0) {
+        ctx.print(`Already up to date: all ${count.toLocaleString()} file(s) are in ${rel}.`, "ok");
+        return;
+      }
+      const estimate = Math.round((bytes * toCopy) / count);
+      const free = freeBytes(local);
+      if (free !== null && estimate > free * 0.95) {
+        ctx.print(`Not enough space on your Mac: needs ~${humanBytes(estimate)}, ${humanBytes(free)} free.`, "error");
+        return;
+      }
+      const already = count - toCopy;
+      if (!(await ctx.confirm(
+        `Download ${toCopy.toLocaleString()} file(s) (~${humanBytes(estimate)}) to ${rel}?` +
+          (already > 0 ? ` (${already.toLocaleString()} already there)` : ""),
+      ))) return;
+
+      let done = 0, partial = "";
+      ctx.progress(progressBar(0, toCopy));
+      const r = await ctx.exec(`rsync ← ${remote}`, "rsync", downloadArgs(ctx.cfg, remote, local, opts), {
+        quiet: true,
+        onData(chunk) {
+          const lines = (partial + chunk).split("\n");
+          partial = lines.pop() ?? "";
+          done += countFiles(lines.join("\n"));
+          ctx.progress(progressBar(done, toCopy));
+        },
+      });
+      if (r.code === 130) {
+        ctx.print(`Stopped after ${done.toLocaleString()} file(s). Run Download again to continue.`, "warn");
+        return;
+      }
+      if (r.code !== 0) return;
+      ctx.progress(progressBar(toCopy, toCopy));
+      ctx.print(`Downloaded ${toCopy.toLocaleString()} file(s) to ${rel}.`, "ok");
+      if (await ctx.confirm("Open the folder?")) ctx.openFile(local);
     },
   },
   {

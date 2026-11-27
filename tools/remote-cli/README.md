@@ -23,6 +23,7 @@ On first launch it asks for your user, host, port and remote folder, and saves t
 | `t` | Status | Live progress bar, img/h, ETA, peak VRAM, GPU use, last log lines (refreshes every 5 s; `p` = pilot) |
 | `a` | Attach | Opens the run's tmux window. Detach with Ctrl+b then d (Ctrl+c there stops the run) |
 | `l` | Filter | CLIP filter: report pass rates, or apply (keep best 500/class, move the rest to `rejected/`) |
+| `g` | Download | Copies results to your Mac: reports, the training set, rejected images, the pilot, or any path. Runs land in your local data folder at the same path as on the server. Shows size first, checks free disk, resumable |
 | `x` | Stop run | Stops the full run cleanly; finished images are kept and Full run resumes |
 | `k` | SSH key setup | Creates a key and installs it on the remote so you never type the password again |
 | `s` | Settings | Edit user/host/port/folder/generation config |
@@ -38,6 +39,9 @@ GPU out of memory, manifest mismatch, …).
 - **The full run lives on the remote.** `scripts/remote_full_run.sh` runs inside tmux: it builds
   the manifest (refusing to change an existing one), then generates. The UI only starts,
   watches and stops it.
+- **Downloads mirror the server.** A run at `<data root>/synthetic/schnell_v1/` on the remote lands at
+  `data/synthetic/schnell_v1/` locally (or under `$CAMAWAREMOE_DATA_ROOT`), so training code uses the same
+  relative paths everywhere. rsync skips files you already have, so a stopped download just continues.
 - **Status reads files the generator writes:** `progress.json` (updated every batch),
   `generate.log`, plus `tmux` and `nvidia-smi`.
 

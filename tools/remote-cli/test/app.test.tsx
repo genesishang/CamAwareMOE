@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { render } from "ink-testing-library";
+import type { TestContext } from "node:test";
 import React from "react";
 import { App } from "../src/app.js";
 import type { RemoteConfig } from "../src/config.js";
@@ -9,6 +10,13 @@ import type { Result, Runner } from "../src/ssh.js";
 
 const cfg: RemoteConfig = { user: "robel", host: "10.0.0.5", port: 8092, remoteDir: "diffusion", genConfig: "configs/generate/schnell.yaml" };
 const tick = (ms = 120) => new Promise((r) => setTimeout(r, ms));
+
+/** Render and always unmount, even if the test fails (a mounted UI keeps the process alive). */
+function mount(t: TestContext, el: React.ReactElement) {
+  const ui = render(el);
+  t.after(() => ui.unmount());
+  return ui;
+}
 
 type Call = { cmd: string; remote: string };
 
@@ -28,10 +36,10 @@ function fakeRunner(connected: boolean, respond: (c: Call) => Result) {
   return { runner, calls };
 }
 
-test("first launch shows the settings form and saves the entered config", async () => {
+test("first launch shows the settings form and saves the entered config", async (t) => {
   let saved: RemoteConfig | null = null;
   const { runner } = fakeRunner(false, () => ({ code: 0, output: "" }));
-  const ui = render(<App initialConfig={null} runner={runner} saveConfig={(c) => (saved = c)} />);
+  const ui = mount(t, <App initialConfig={null} runner={runner} saveConfig={(c) => (saved = c)} />);
   await tick();
   assert.match(ui.lastFrame()!, /Where is the GPU machine/);
   for (const ch of "robel") ui.stdin.write(ch);
@@ -41,24 +49,22 @@ test("first launch shows the settings form and saves the entered config", async 
   for (let i = 0; i < 4; i++) { ui.stdin.write("\r"); await tick(); } // keep defaults for port, folder, config
   assert.deepEqual(saved, cfg);
   assert.match(ui.lastFrame()!, /CamAwareMOE remote/);
-  ui.unmount();
 });
 
-test("actions needing a connection explain how to connect instead of failing", async () => {
+test("actions needing a connection explain how to connect instead of failing", async (t) => {
   const { runner, calls } = fakeRunner(false, () => ({ code: 0, output: "" }));
-  const ui = render(<App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
+  const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
   await tick();
   assert.match(ui.lastFrame()!, /not connected/);
   ui.stdin.write("i");
   await tick();
   assert.match(ui.lastFrame()!, /needs a connection\. Press c/);
   assert.equal(calls.length, 0);
-  ui.unmount();
 });
 
-test("Check machine runs remotely and shows the output", async () => {
+test("Check machine runs remotely and shows the output", async (t) => {
   const { runner, calls } = fakeRunner(true, () => ({ code: 0, output: "host:        gpu-box\ngpu:         NVIDIA GeForce RTX 5090, 580.1\ndriver:      CUDA Version: 13.2\n" }));
-  const ui = render(<App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
+  const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
   await tick();
   ui.stdin.write("i");
   await tick(200);
@@ -66,22 +72,20 @@ test("Check machine runs remotely and shows the output", async () => {
   assert.match(frame, /RTX 5090/);
   assert.match(frame, /Check complete/);
   assert.match(calls[0].remote, /nvidia-smi/);
-  ui.unmount();
 });
 
-test("an old driver gets a warning", async () => {
+test("an old driver gets a warning", async (t) => {
   const { runner } = fakeRunner(true, () => ({ code: 0, output: "driver:      CUDA Version: 12.8\n" }));
-  const ui = render(<App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
+  const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
   await tick();
   ui.stdin.write("i");
   await tick(200);
   assert.match(ui.lastFrame()!, /needs 13\.2\+/);
-  ui.unmount();
 });
 
-test("failures show a hint", async () => {
+test("failures show a hint", async (t) => {
   const { runner } = fakeRunner(true, () => ({ code: 1, output: "bash: line 1: uv: command not found\n" }));
-  const ui = render(<App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
+  const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
   await tick();
   ui.stdin.write("m"); // Manifest → choose
   await tick();
@@ -91,13 +95,12 @@ test("failures show a hint", async () => {
   const frame = ui.lastFrame()!;
   assert.match(frame, /Failed \(exit code 1\)/);
   assert.match(frame, /uv isn't installed/);
-  ui.unmount();
 });
 
-test("Sync previews changes and copies only after confirmation", async () => {
+test("Sync previews changes and copies only after confirmation", async (t) => {
   const preview = "<f+++++++++ src/camawaremoe/new.py\n<f.st...... README.md\n";
   const { runner, calls } = fakeRunner(true, () => ({ code: 0, output: preview }));
-  const ui = render(<App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
+  const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
   await tick();
   ui.stdin.write("y");
   await tick(200);
@@ -113,23 +116,21 @@ test("Sync previews changes and copies only after confirmation", async () => {
   assert.match(frame, /Copied 2 file\(s\)/);
   assert.equal(calls.length, 2);
   assert.doesNotMatch(calls[1].remote, / -n /);
-  ui.unmount();
 });
 
-test("Full run refuses to start a second run", async () => {
+test("Full run refuses to start a second run", async (t) => {
   const { runner, calls } = fakeRunner(true, () => ({ code: 0, output: "SESSION_RUNNING\n" }));
-  const ui = render(<App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
+  const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
   await tick();
   ui.stdin.write("f");
   await tick(200);
   assert.match(ui.lastFrame()!, /already active/);
   assert.equal(calls.length, 1); // pre-flight only, nothing launched
-  ui.unmount();
 });
 
-test("help screen opens and closes", async () => {
+test("help screen opens and closes", async (t) => {
   const { runner } = fakeRunner(true, () => ({ code: 0, output: "" }));
-  const ui = render(<App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
+  const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
   await tick();
   ui.stdin.write("?");
   await tick();
@@ -137,5 +138,69 @@ test("help screen opens and closes", async () => {
   ui.stdin.write("?");
   await tick();
   assert.doesNotMatch(ui.lastFrame()!, /How this works/);
-  ui.unmount();
+});
+
+test("Download previews, confirms, copies with a progress bar and offers to open the folder", async (t) => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const localRoot = fs.mkdtempSync(path.join(os.tmpdir(), "camaware-dl-"));
+  process.env.CAMAWAREMOE_DATA_ROOT = localRoot;
+  const remoteRun = "/home/robel/diffusion/data/synthetic/schnell_v1";
+  const { runner, calls } = fakeRunner(true, (c) => {
+    if (c.remote.includes("data_root")) {
+      return { code: 0, output: JSON.stringify({ project: "/home/robel/diffusion", dataRoot: "/home/robel/diffusion/data", full: remoteRun, pilot: `${remoteRun}/pilot` }) + "\n" };
+    }
+    if (c.remote.includes("KIND=")) return { code: 0, output: "KIND=dir\nCOUNT=4\nBYTES=4096\n" };
+    if (c.remote.includes("progress.json")) return { code: 0, output: '"state": "finished"\nFILTERED\n' };
+    if (c.cmd === "rsync") return { code: 0, output: "./\n898_water_bottle/\n898_water_bottle/a.jpg\n898_water_bottle/b.jpg\n898_water_bottle/c.jpg\n" };
+    return { code: 0, output: "" };
+  });
+  let opened: string | null = null;
+  const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} openFile={(f) => (opened = f)} />);
+  await tick();
+  ui.stdin.write("g");
+  await tick();
+  assert.match(ui.lastFrame()!, /What do you want to copy/);
+  ui.stdin.write("2"); // Training set
+  await tick(250);
+  let frame = ui.lastFrame()!;
+  assert.match(frame, /Download 3 file\(s\) \(~3 KB\) to .*images\? .*\(1 already there\)/s);
+  const rsyncCalls = () => calls.filter((c) => c.cmd === "rsync");
+  assert.equal(rsyncCalls().length, 1); // dry run only
+  assert.match(rsyncCalls()[0].remote, /-n .*robel@10\.0\.0\.5:\/home\/robel\/diffusion\/data\/synthetic\/schnell_v1\/images\//);
+  ui.stdin.write("y");
+  await tick(250);
+  frame = ui.lastFrame()!;
+  assert.match(frame, /Downloading █+ 3\/3 files 100%/);
+  assert.match(frame, /Downloaded 3 file\(s\)/);
+  assert.equal(rsyncCalls().length, 2);
+  ui.stdin.write("y"); // open the folder
+  await tick();
+  assert.equal(opened, path.join(localRoot, "synthetic", "schnell_v1", "images"));
+  assert.ok(fs.existsSync(opened!));
+  delete process.env.CAMAWAREMOE_DATA_ROOT;
+  fs.rmSync(localRoot, { recursive: true, force: true });
+});
+
+test("Download warns when the filter hasn't been applied", async (t) => {
+  const { runner, calls } = fakeRunner(true, (c) => {
+    if (c.remote.includes("data_root")) return { code: 0, output: '{"project":"/p","dataRoot":"/p/data","full":"/p/data/synthetic/schnell_v1","pilot":"/p/data/synthetic/schnell_v1/pilot"}\n' };
+    if (c.remote.includes("KIND=")) return { code: 0, output: "KIND=dir\nCOUNT=115000\nBYTES=10000000000\n" };
+    if (c.remote.includes("progress.json")) return { code: 0, output: '"state": "running"\n' };
+    return { code: 0, output: "" };
+  });
+  const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} openFile={() => {}} />);
+  await tick();
+  ui.stdin.write("g");
+  await tick();
+  ui.stdin.write("2");
+  await tick(250);
+  const frame = ui.lastFrame()!;
+  assert.match(frame, /still running/);
+  assert.match(frame, /filter hasn't been applied/);
+  assert.match(frame, /Download anyway\?/);
+  ui.stdin.write("n");
+  await tick();
+  assert.equal(calls.filter((c) => c.cmd === "rsync").length, 0);
 });

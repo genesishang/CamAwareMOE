@@ -79,6 +79,34 @@ export function fetchArgs(cfg: RemoteConfig, remotePath: string, localPath: stri
   return ["-az", "-e", rsyncShell(cfg), `${target(cfg)}:${remotePath}`, localPath];
 }
 
+/**
+ * rsync arguments to copy from the remote into a local folder. Resumable (--partial; files
+ * already here are skipped) and prints one line per transferred file (--out-format=%n), which
+ * the UI counts for its progress bar. `include` limits a folder copy to matching top-level
+ * files (e.g. reports); `isDir: false` copies a single file.
+ */
+export function downloadArgs(
+  cfg: RemoteConfig,
+  remotePath: string,
+  localDir: string,
+  opts: { isDir?: boolean; include?: string[]; dryRun?: boolean } = {},
+): string[] {
+  const isDir = opts.isDir ?? true;
+  const filters = opts.include ? [...opts.include.flatMap((p) => ["--include", p]), "--exclude", "*"] : [];
+  const source = isDir ? `${remotePath.replace(/\/+$/, "")}/` : remotePath;
+  return [
+    "-az", "--partial", "--out-format=%n", ...(opts.dryRun ? ["-n"] : []), ...filters,
+    "-e", rsyncShell(cfg),
+    `${target(cfg)}:${source}`,
+    `${localDir.replace(/\/+$/, "")}/`,
+  ];
+}
+
+/** Files (not folders) in rsync --out-format=%n output. */
+export function countFiles(output: string): number {
+  return output.split("\n").filter((l) => l.trim() && !l.trim().endsWith("/")).length;
+}
+
 export const systemRunner: Runner = {
   isConnected(cfg) {
     return spawnSync("ssh", [...sshBase(cfg), "-O", "check", target(cfg)], { stdio: "ignore" }).status === 0;

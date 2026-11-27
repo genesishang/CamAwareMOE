@@ -9,7 +9,7 @@
   },
   "scripts": {
     "start": "tsx src/cli.tsx",
-    "test": "tsx --test test/*.test.ts test/*.test.tsx",
+    "test": "tsx --test --test-timeout=20000 test/*.test.ts test/*.test.tsx",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
