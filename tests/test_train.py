@@ -64,8 +64,9 @@ def test_training_with_degraded_images(fake_data):
     run(cfg, 0, run_dir, CPU, limit_batches=2, log=lambda s: None)
     assert epochs_logged(run_dir) == [1] and (run_dir / "done").exists()
     clean = json.loads((run_dir / "metrics/fake_t2i.json").read_text())
-    degraded = json.loads((run_dir / "metrics/fake_t2i_degraded.json").read_text())
-    assert clean["n"] == degraded["n"] > 0 and degraded["dataset"] == "fake_t2i_degraded"
+    name = "fake_t2i_degraded_phone_v2_vizwiz_v1"   # named after its damage, so recipes never share a name
+    degraded = json.loads((run_dir / f"metrics/{name}.json").read_text())
+    assert clean["n"] == degraded["n"] > 0 and degraded["dataset"] == name
 
 
 def test_loss_over_covered_classes_leaves_the_other_head_rows_alone(fake_data):
@@ -123,3 +124,58 @@ def test_schedule_warms_up_then_decays_to_zero():
         optimizer.step()
         scheduler.step()
     assert lrs[0] == 0.5 and lrs[1] == 1.0 and lrs[-1] < 0.05
+
+
+def test_a_changed_config_is_refused_not_resumed(fake_data):
+    import pytest
+
+    from camawaremoe.train.loop import ConfigChanged
+
+    run_dir = fake_data["root"] / "runs/smoke/seed0"
+    run(experiment(1, [VIZWIZ]), 0, run_dir, CPU, limit_batches=1, log=lambda s: None)
+    changed = experiment(1, [VIZWIZ])
+    changed["model"] = {**changed["model"], "optimizer": {**changed["model"]["optimizer"], "lr": 0.5}}
+    with pytest.raises(ConfigChanged, match="model changed"):
+        run(changed, 0, run_dir, CPU, limit_batches=1, log=lambda s: None)
+    assert "lr: 0.01" in (run_dir / "config.yaml").read_text()   # the record of what ran is kept
+    # More epochs and other test sets are fine: they don't change what was trained.
+    run(experiment(2, [VIZWIZ, T2I]), 0, run_dir, CPU, limit_batches=1, log=lambda s: None)
+    assert epochs_logged(run_dir) == [1, 2]
+
+
+def test_a_finished_run_is_scored_on_a_new_test_set_without_retraining(fake_data):
+    run_dir = fake_data["root"] / "runs/smoke/seed0"
+    run(experiment(0, [VIZWIZ]), 0, run_dir, CPU, log=lambda s: None)
+    assert (run_dir / "done").exists()
+    logs = []
+    run(experiment(0, [VIZWIZ, T2I]), 0, run_dir, CPU, log=logs.append)
+    assert (run_dir / "metrics/fake_t2i.json").exists() and (run_dir / "done").exists()
+    assert not any(line.startswith("Already done") for line in logs)
+
+
+def test_the_best_epoch_is_kept(fake_data, monkeypatch):
+    from camawaremoe.train import loop
+
+    scores = iter([0.5, 0.3])
+    monkeypatch.setattr(loop, "validate", lambda *a, **k: next(scores))
+    run_dir = fake_data["root"] / "runs/smoke/seed0"
+    run_dir.mkdir(parents=True)
+    cfg = experiment(2, [VIZWIZ])
+    model = build_model(cfg["model"])
+    loop.fit(model, cfg, run_dir, CPU, 1, lambda s: None)
+    best = torch.load(run_dir / "best.pt")
+    last = torch.load(run_dir / "last.pt")
+    assert last["epoch"] == 2 and last["best"] == 0.5
+    assert not torch.equal(best["fc.bias"], last["model"]["fc.bias"])   # epoch 1's weights, not epoch 2's
+    assert torch.equal(model.fc.bias, best["fc.bias"])                  # and the model is left at them
+
+
+def test_camera_sim_only_recipe_trains(fake_data):
+    from camawaremoe.utils.config import load_piece
+
+    cfg = experiment(1, [])
+    cfg["train"] = {**cfg["train"], "camera_sim": load_piece("sim", "phone_v2")}
+    run_dir = fake_data["root"] / "runs/camsim/seed0"
+    run(cfg, 0, run_dir, CPU, limit_batches=1, log=lambda s: None)
+    assert (run_dir / "metrics/fake_t2i_degraded_phone_v2.json").exists() and (run_dir / "done").exists()
+

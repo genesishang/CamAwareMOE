@@ -12,7 +12,7 @@ import json
 import statistics
 from collections import defaultdict
 
-from ..utils.paths import REPO_ROOT, resolve_data_path
+from ..utils.paths import REPO_ROOT, resolve_data_path, resolve_repo_path
 
 
 def summarize(runs_root):
@@ -46,7 +46,7 @@ def write_report(runs_root, out=DEFAULT_OUT, log=print):
     if not rows:
         log(f"No results under {runs_root} yet.")
         return rows
-    out = resolve_data_path(out)
+    out = resolve_repo_path(out)   # a relative --out is relative to the repo, like the default
     out.parent.mkdir(parents=True, exist_ok=True)
     with open(out, "w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=list(rows[0]))

@@ -39,8 +39,8 @@ def test_check_names_missing_data_once(fake_data):
 
 def test_check_only_and_missing_data_stop_before_training(fake_data, monkeypatch):
     use(monkeypatch, experiment("ok", 1), experiment("gap", 1, MISSING))
-    assert run_all.main(["--check"]) == 1
-    assert run_all.main(["--device", "cpu"]) == 1
+    assert run_all.main(["--check"]) == run_all.MISSING_DATA
+    assert run_all.main(["--device", "cpu"]) == run_all.MISSING_DATA
     assert not (fake_data["root"] / "runs/ok").exists()  # nothing trained
 
 
@@ -55,9 +55,10 @@ def test_skip_missing_runs_the_rest_and_writes_the_report(fake_data, monkeypatch
     torch.manual_seed(0)
     use(monkeypatch, experiment("asis", 0), experiment("ft", 1), experiment("gap", 1, MISSING))
     out = fake_data["root"] / "summary.csv"
-    code = run_all.main(["--skip-missing", "--device", "cpu", "--limit-batches", "1", "--out", str(out)])
-    assert code == 0
     runs = fake_data["root"] / "runs"
+    code = run_all.main(["--skip-missing", "--device", "cpu", "--limit-batches", "1", "--runs", str(runs),
+                         "--out", str(out)])
+    assert code == 0
     assert (runs / "asis/seed0/done").exists() and (runs / "ft/seed0/done").exists()
     assert not (runs / "gap").exists()
     text = out.read_text()
@@ -65,5 +66,64 @@ def test_skip_missing_runs_the_rest_and_writes_the_report(fake_data, monkeypatch
     log = (runs / "run_all.log").read_text()
     assert "Skipped (missing data): gap" in log and "VizWiz top-1" in log
     # A second batch skips the finished runs.
-    assert run_all.main(["--skip-missing", "--device", "cpu", "--out", str(out)]) == 0
+    assert run_all.main(["--skip-missing", "--device", "cpu", "--runs", str(runs), "--out", str(out)]) == 0
     assert "Already done" in (runs / "run_all.log").read_text()
+
+
+def test_quick_checks_never_touch_the_real_runs_or_report(fake_data, monkeypatch):
+    use(monkeypatch, experiment("asis", 0))
+    assert run_all.main(["--device", "cpu", "--limit-batches", "1"]) == 0
+    quick = fake_data["root"] / "runs_quick"
+    assert (quick / "asis/seed0/done").exists() and (quick / "summary.csv").exists()
+    assert not (fake_data["root"] / "runs").exists()
+
+
+def test_a_failing_run_doesnt_end_the_batch(fake_data, monkeypatch):
+    from camawaremoe.train import loop
+
+    real_run = loop.run
+
+    def flaky(cfg, *args, **kwargs):
+        if cfg["experiment"] == "bad":
+            raise OSError("image file is truncated")
+        return real_run(cfg, *args, **kwargs)
+
+    monkeypatch.setattr(loop, "run", flaky)
+    use(monkeypatch, experiment("bad", 0), experiment("good", 0))
+    out = fake_data["root"] / "summary.csv"
+    assert run_all.main(["--device", "cpu", "--out", str(out)]) == 1   # not everything finished
+    runs = fake_data["root"] / "runs"
+    assert (runs / "good/seed0/done").exists() and out.exists()
+    log = (runs / "run_all.log").read_text()
+    assert "bad seed 0 failed: OSError" in log and "Not finished (re-run to resume): bad seed 0" in log
+
+
+def test_force_deletes_and_redoes_only_the_chosen_experiments(fake_data, monkeypatch):
+    use(monkeypatch, experiment("asis", 0))
+    out = fake_data["root"] / "summary.csv"
+    assert run_all.main(["--device", "cpu", "--out", str(out)]) == 0
+    marker = fake_data["root"] / "runs/asis/seed0/metrics/vizwiz_cls.json"
+    first = marker.stat().st_mtime_ns
+    assert run_all.main(["--device", "cpu", "--out", str(out), "--force"]) == 0
+    assert marker.stat().st_mtime_ns != first   # scored again from scratch
+
+
+def test_finished_experiments_skip_the_data_check(fake_data, monkeypatch, capsys):
+    use(monkeypatch, experiment("asis", 0))
+    out = fake_data["root"] / "summary.csv"
+    assert run_all.main(["--device", "cpu", "--out", str(out)]) == 0
+    (fake_data["root"] / "vizwiz/classification/ground_truth.json").unlink()   # data gone since
+    assert run_all.main(["--check"]) == 0
+    assert "1 already finished" in capsys.readouterr().out
+
+
+def test_unknown_experiment_names_are_refused():
+    import pytest
+
+    with pytest.raises(SystemExit, match="Unknown experiment.*r50_asis"):
+        run_all.load_all(["r50_asiss"])
+
+
+def test_order_names_real_experiments():
+    available = {p.stem for p in run_all.EXPERIMENTS_DIR.glob("*.yaml")}
+    assert set(run_all.ORDER) <= available   # a typo would silently move an experiment to the end

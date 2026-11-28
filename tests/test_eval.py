@@ -37,3 +37,30 @@ def test_report_averages_seeds(tmp_path):
                                     "dataset": "vizwiz_cls", "seed": seed, "n": 10, "top1": top1, "top5": 0.9}))
     [row] = summarize(tmp_path)
     assert row["seeds"] == 2 and row["top1"] == pytest.approx(0.5) and row["top1_std"] == pytest.approx(0.1414)
+
+
+def metric(root, experiment, seed, dataset, n=10, top1=0.5):
+    path = root / f"{experiment}/seed{seed}/metrics/{dataset}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"experiment": experiment, "model": "resnet50", "train_data": None, "dataset": dataset,
+                                "seed": seed, "n": n, "top1": top1, "top5": 0.9}))
+
+
+def test_report_counts_seeds_per_dataset_and_leaves_out_empty_ones(tmp_path):
+    metric(tmp_path, "exp", 0, "a", top1=0.4)
+    metric(tmp_path, "exp", 1, "a", top1=0.6)
+    metric(tmp_path, "exp", 0, "b")                       # one seed so far
+    metric(tmp_path, "exp", 0, "es_val_train", n=0, top1=None)   # no test slice
+    rows = {r["dataset"]: r for r in summarize(tmp_path)}
+    assert set(rows) == {"a", "b"}
+    assert rows["a"]["seeds"] == 2 and rows["b"]["seeds"] == 1 and rows["b"]["top1_std"] is None
+
+
+def test_write_report_with_no_results_writes_nothing(tmp_path):
+    from camawaremoe.eval.report import write_report
+
+    out = tmp_path / "summary.csv"
+    assert write_report(tmp_path, out, log=lambda s: None) == [] and not out.exists()
+    metric(tmp_path, "exp", 0, "a")
+    assert len(write_report(tmp_path, out, log=lambda s: None)) == 1 and out.exists()
+

@@ -25,7 +25,7 @@ its training images contain (ImageNet-ES alone covers 55 of 200; see train/loop.
 import hashlib
 import json
 from dataclasses import dataclass, field
-from functools import cache
+from functools import cache, lru_cache
 from pathlib import Path
 
 from PIL import Image
@@ -59,13 +59,23 @@ class ImageDataset(Dataset):
     def __getitem__(self, i):
         item = self.items[i]
         image = Image.open(item.path).convert("RGB")
-        if getattr(self.transform, "takes_index", False):   # a Degrade: fixed damage needs the index
-            out = self.transform(image, i, damage=not item.meta.get("real_camera"))
+        if getattr(self.transform, "per_item", False):   # a Degrade: needs to know which image this is
+            out = self.transform(image, key=item_key(item), damage=not item.meta.get("real_camera"),
+                                 source_flaws=item.meta.get("source_flaws", ()))
         else:
             out = self.transform(image)
         if isinstance(out, tuple):
             return out[0], item.labels[0], i, out[1]
         return out, item.labels[0], i
+
+
+def item_key(item):
+    """A stable name for an item's image: its path under the data root (the same on every machine),
+    or the full path for images elsewhere. Fixed damage is seeded from it, not from list position."""
+    try:
+        return item.path.resolve().relative_to(resolve_data_path(".").resolve()).as_posix()
+    except ValueError:
+        return item.path.as_posix()
 
 
 def class_names():
@@ -139,17 +149,16 @@ def shutter_label(seconds):
 def imagenet_es_items(cfg, split):
     """es-test: the whole split, for split "test" only. es-val: split by source photo, minus any
     source photo es-test also has, so nothing trained on is ever tested on."""
-    from .imagenet_es import scan
-
     splits = tuple(cfg["splits"])
     if "es-test" in splits and (split != "test" or len(splits) > 1):
         raise ValueError("ImageNet-ES es-test is a test set only: train on es-val (configs/data/es_val_train.yaml)")
     root = resolve_data_path(cfg["root"])
-    rows = [r for r in scan(root, splits=splits, ours_only=True) if r["mode"] in cfg["modes"]]
+    rows = [r for r in _scan(str(root), splits) if r["mode"] in cfg["modes"]]
     if not rows:
-        raise FileNotFoundError(f"No ImageNet-ES images in {root}: run scripts/download_imagenet_es.sh first.")
+        raise FileNotFoundError(f"No ImageNet-ES images for {', '.join(splits)} in {root}: "
+                                "run scripts/download_imagenet_es.sh first.")
     if splits == ("es-val",):
-        in_test = {r["source_image"] for r in scan(root, splits=("es-test",))}
+        in_test = es_test_photos(root)
         rows = [r for r in rows if r["source_image"] not in in_test
                 and split_of(f"es:{r['source_image']}", cfg.get("val_frac", 0.1), cfg.get("test_frac", 0.0)) == split]
     items = []
@@ -159,6 +168,29 @@ def imagenet_es_items(cfg, split):
                 "real_camera": True}
         items.append(Item(root / r["path"], [r["label"]], meta))
     return items
+
+
+@lru_cache(maxsize=8)
+def _scan(root, splits):
+    """ImageNet-ES rows of our classes, read once per process (a scan walks ~200k files)."""
+    from .imagenet_es import scan
+
+    return tuple(scan(root, splits=splits, ours_only=True))
+
+
+@lru_cache(maxsize=8)
+def es_test_photos(root):
+    """Source photo names of es-test, from its folder of originals (~1k files), so es-val training
+    can leave them out. Refuses unless es-test is fully downloaded: with it missing or half-extracted
+    nothing would be left out, and test photos would end up in training."""
+    from .imagenet_es import REFERENCE_DIRS
+
+    es_test = root / "es-test"
+    if not (es_test / ".complete").exists():
+        raise FileNotFoundError(f"{es_test} isn't fully downloaded (no .complete marker). Training on es-val "
+                                "needs es-test's photo list to keep test photos out: run "
+                                "scripts/download_imagenet_es.sh to finish it.")
+    return frozenset(p.stem for p in (es_test / REFERENCE_DIRS["es-test"]).rglob("*.JPEG"))
 
 
 def mix_items(cfg, split):

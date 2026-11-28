@@ -17,11 +17,20 @@ then tensor and normalisation.
                                                          random crop + flip, except framed images, which
                                                          are only resized (the framing already cropped)
     build_degraded_eval(model, recipe, seed)             validation / degraded test: each image's damage
-                                                         fixed by (seed, its index), so it is the same in
-                                                         every epoch, run seed and experiment
+                                                         fixed by (seed, the image's path), so it is the
+                                                         same in every epoch and run seed, and doesn't
+                                                         move when images are added or reordered
     build_transform(model, train=False)                  clean evaluation
+
+Labels. "flaws" is multi-hot over QUALITY_FLAWS: 1 = present, 0 = absent, NaN = unknown.
+  - FRM is 1 when the framing corruption was applied, or when the training crop kept no more of the
+    photo than framing does (FRM_AREA): a crop that tight is framed too, whatever made it.
+  - FRM, OBS and ROT are NaN when the image's img2img source photo had that flaw (source_flaws):
+    the generated image may keep it, so "absent" would be a guess.
+  - Real camera photos (ImageNet-ES) are cropped only, never damaged, and all their labels are NaN.
 """
 
+import hashlib
 import math
 
 import numpy as np
@@ -32,7 +41,10 @@ from .corruptions import Corruptions
 
 NORMALIZE = {"imagenet": ([0.485, 0.456, 0.406], [0.229, 0.224, 0.225])}
 QUALITY_FLAWS = ("BLR", "DRK", "BRT", "FRM", "OBS", "ROT")   # order of the multi-hot "flaws" label
-EVAL_SEED = 0   # the fixed damage of degraded validation and test sets
+SOURCE_LAYOUT_FLAWS = ("FRM", "OBS", "ROT")   # source photo flaws an img2img image may keep
+EVAL_SEED = 0       # the fixed damage of degraded validation and test sets
+TRAIN_SCALE = (0.35, 1.0)   # random crop: share of the photo's area kept
+FRM_AREA = 0.6      # a crop keeping at most this share counts as framed (the framing corruption's maximum)
 
 
 def degrades(recipe):
@@ -47,18 +59,14 @@ def build_transform(model_cfg, train, degrade=None):
     size = model_cfg.get("input_size", 224)
     if not train:
         return T.Compose([*_eval_crop(model_cfg), *_finish(model_cfg)])
-    crop = [T.RandomResizedCrop(size, scale=(0.35, 1.0)), T.RandomHorizontalFlip()]
     if not degrades(degrade):
-        return T.Compose([*crop, *_finish(model_cfg)])
-    framed = T.Compose([T.Resize(size), T.CenterCrop(size), T.RandomHorizontalFlip()])
-    return Degrade(degrade, T.Compose(crop), T.Compose(_finish(model_cfg)), framed_crop=framed)
+        return T.Compose([T.RandomResizedCrop(size, scale=TRAIN_SCALE), T.RandomHorizontalFlip(), *_finish(model_cfg)])
+    return Degrade(degrade, model_cfg, train=True)
 
 
 def build_degraded_eval(model_cfg, degrade, seed=EVAL_SEED):
-    """Evaluation crop with the recipe's damage, fixed per image by (seed, index)."""
-    from torchvision import transforms as T
-
-    return Degrade(degrade, T.Compose(_eval_crop(model_cfg)), T.Compose(_finish(model_cfg)), seed=seed)
+    """Evaluation crop with the recipe's damage, fixed per image by (seed, image path)."""
+    return Degrade(degrade, model_cfg, train=False, seed=seed)
 
 
 def _eval_crop(model_cfg):
@@ -75,45 +83,77 @@ def _finish(model_cfg):
     return [T.ToTensor(), T.Normalize(mean, std)]
 
 
+def stable_hash(text):
+    """A 64-bit number from a string, the same in every process and on every machine."""
+    return int(hashlib.sha1(text.encode()).hexdigest()[:16], 16)
+
+
 class Degrade:
     """A transform with degradation. Returns (tensor, quality), where quality is
-    {"camera": [log2 ISO, log2 shutter, ev] (NaN without a camera sim), "flaws": multi-hot over
-    QUALITY_FLAWS}: the labels the MoE's router and settings head learn from.
+    {"camera": [log2 ISO, log2 shutter, ev] (NaN without a camera sim), "flaws": over QUALITY_FLAWS
+    (see the module docstring)}: the labels the MoE's router and settings head learn from.
 
-    With a seed, the damage is fixed per image: call it as transform(image, index).
-    damage=False (real camera shots, e.g. ImageNet-ES) only crops: no corruptions, no camera sim,
-    and both labels NaN, since the photo's flaws aren't known (not "no flaws")."""
+    Called by ImageDataset as transform(image, key=..., damage=..., source_flaws=...). With a seed,
+    the damage is fixed by (seed, key); without one it is drawn afresh each time."""
 
-    takes_index = True
+    per_item = True
 
-    def __init__(self, recipe, crop, finish, framed_crop=None, seed=None):
+    def __init__(self, recipe, model_cfg, train, seed=None):
+        from torchvision import transforms as T
+
         corrupt_cfg, sim_cfg = recipe.get("corruptions"), recipe.get("camera_sim")
         self.corruptions = Corruptions(corrupt_cfg) if corrupt_cfg else None
         self.sim = CameraSim(sim_cfg) if sim_cfg else None
-        self.crop, self.finish, self.framed_crop, self.seed = crop, finish, framed_crop, seed
+        self.train, self.seed = train, seed
+        self.size = model_cfg.get("input_size", 224)
+        self.eval_crop = T.Compose(_eval_crop(model_cfg))
+        self.framed_crop = T.Compose([T.Resize(self.size), T.CenterCrop(self.size)])
+        self.finish = T.Compose(_finish(model_cfg))
 
-    def __call__(self, image, index=None, damage=True):
+    def __call__(self, image, key=None, damage=True, source_flaws=()):
         if not damage:
+            image, _ = self._crop(image, framed=False)
             unknown = {"camera": torch.full((3,), math.nan), "flaws": torch.full((len(QUALITY_FLAWS),), math.nan)}
-            return self.finish(self.crop(image)), unknown
+            return self.finish(image), unknown
         if self.seed is None:
             rng = fresh_rng()
         else:
-            if index is None:
-                raise ValueError("a fixed-seed Degrade needs the image's index")
-            rng = np.random.default_rng([self.seed, index])
-        flaws = []
+            if key is None:
+                raise ValueError("a fixed-seed Degrade needs the image's key (its path)")
+            rng = np.random.default_rng([self.seed, stable_hash(key)])
+        flaws = set()
         if self.corruptions:
             image, applied = self.corruptions(image, rng)
-            flaws += applied
-        # A framed photo is already cropped: zooming in again could leave none of the object.
-        crop = self.framed_crop if self.framed_crop and "FRM" in flaws else self.crop
-        image = crop(image)
+            flaws.update(applied)
+        image, kept = self._crop(image, framed="FRM" in flaws)
+        if kept <= FRM_AREA:
+            flaws.add("FRM")
         camera = [math.nan] * 3
         if self.sim:
             image, cam = self.sim(image, rng)
             camera = cam.vector()
-            flaws += self.sim.flaws(cam)
+            flaws.update(self.sim.flaws(cam))
+        unknown = {f for f in source_flaws if f in SOURCE_LAYOUT_FLAWS}
+        labels = [math.nan if f in unknown else float(f in flaws) for f in QUALITY_FLAWS]
         quality = {"camera": torch.tensor(camera, dtype=torch.float32),
-                   "flaws": torch.tensor([f in flaws for f in QUALITY_FLAWS], dtype=torch.float32)}
+                   "flaws": torch.tensor(labels, dtype=torch.float32)}
         return self.finish(image), quality
+
+    def _crop(self, image, framed):
+        """(image at model size, share of the photo's area it kept). Evaluation: resize + centre crop.
+        Training: a framed photo is only resized (it is already cropped; zooming in again could
+        leave none of the object), anything else gets the random crop. Both are flipped half the time."""
+        from torchvision.transforms import RandomResizedCrop
+        from torchvision.transforms import functional as F
+
+        if not self.train:
+            return self.eval_crop(image), 1.0
+        if framed:
+            image, kept = self.framed_crop(image), 1.0
+        else:
+            top, left, h, w = RandomResizedCrop.get_params(image, scale=TRAIN_SCALE, ratio=(3 / 4, 4 / 3))
+            kept = h * w / (image.width * image.height)
+            image = F.resized_crop(image, top, left, h, w, [self.size, self.size])
+        if torch.rand(1).item() < 0.5:
+            image = F.hflip(image)
+        return image, kept

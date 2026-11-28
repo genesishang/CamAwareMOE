@@ -7,8 +7,15 @@ Everything goes to the run folder, <data root>/runs/<experiment>/seed<k>/:
     last.pt            model + optimizer state after the latest epoch (to resume)
     best.pt            model weights from the epoch with the best synthetic-val top-1 (degraded val
                        when the recipe degrades images)
-    metrics/<dataset>.json   (a degrading recipe also writes metrics/<data>_degraded.json)
-    done               written once every eval dataset is scored; a finished run is skipped
+    metrics/<dataset>.json   (a degrading recipe also writes metrics/<data>_degraded_<pieces>.json)
+    done               written once every eval dataset is scored
+
+A run is skipped only when it is finished: done, trained for every configured epoch, and a metrics
+file for every dataset it should score (so a run finished before a new test set existed gets scored
+on it without retraining, and raising epochs continues it).
+A run folder whose config.yaml differs from the experiment as configured now is refused, not
+resumed (ConfigChanged): changing epochs, num_workers or the test sets is allowed, anything else
+needs a new experiment name or --force.
 """
 
 import json
@@ -31,10 +38,53 @@ from ..utils.device import autocast
 from ..utils.paths import REPO_ROOT
 
 
+class ConfigChanged(ValueError):
+    """The run folder was made with different settings than the experiment has now."""
+
+
+# Settings that may change between a run and its resume without changing what it trains: more
+# epochs continue the run, workers only change speed, and test sets are scored after training.
+RESUMABLE = {("train", "epochs"), ("train", "num_workers")}
+
+
+def comparable(cfg):
+    """The config without the settings a resume may change, as plain data (YAML round trip)."""
+    plain = yaml.safe_load(yaml.safe_dump(cfg))
+    plain.pop("eval", None)
+    for section, key in RESUMABLE:
+        (plain.get(section) or {}).pop(key, None)
+    return plain
+
+
+def check_config(cfg, seed, run_dir):
+    """Raise ConfigChanged if run_dir holds a run of different settings."""
+    path = run_dir / "config.yaml"
+    if not path.exists():
+        return
+    old, new = comparable(yaml.safe_load(path.read_text())), comparable({**cfg, "seed": seed})
+    if old != new:
+        changed = sorted(k for k in set(old) | set(new) if old.get(k) != new.get(k))
+        raise ConfigChanged(f"{run_dir} was run with different settings ({', '.join(changed)} changed). "
+                            "Use a new experiment name, or --force to delete this run and start over.")
+
+
+def finished(cfg, run_dir):
+    """Done, trained for every configured epoch (more epochs may have been added since), and every
+    dataset the run should score has a metrics file."""
+    if not (run_dir / "done").exists():
+        return False
+    log = run_dir / "train_log.jsonl"
+    epochs = len(log.read_text().splitlines()) if log.exists() else 0
+    return epochs >= cfg["train"]["epochs"] and all(
+        (run_dir / "metrics" / f"{name}.json").exists() for name in scored_names(cfg))
+
+
 def run(cfg, seed, run_dir, device, limit_batches=None, log=print):
-    if (run_dir / "done").exists():
+    check_config(cfg, seed, run_dir)
+    if finished(cfg, run_dir):
         log(f"Already done: {run_dir} (use --force to redo it)")
         return
+    (run_dir / "done").unlink(missing_ok=True)   # done before a new test set existed: score it now
     run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / "config.yaml").write_text(yaml.safe_dump({**cfg, "seed": seed}, sort_keys=False))
     set_seed(seed)
@@ -91,7 +141,8 @@ def fit(model, cfg, run_dir, device, limit_batches, log):
 def train_one_epoch(model, loader, steps, loss_fn, optimizer, scheduler, device, covered=None):
     """Returns the mean training loss. covered: class indices the loss is limited to (None = all).
     The other classes' scores are left out of the loss, not set to -inf, so label smoothing stays
-    finite and their head rows get no gradient."""
+    finite and their head rows get no gradient from the loss (weight decay still shrinks them
+    slightly, under 1% over a 10-epoch run)."""
     model.train()
     remap = None
     if covered is not None:
@@ -174,17 +225,35 @@ def log_epoch(run_dir, log, epoch, epochs, loss, val_top1, lr, seconds):
 
 # --- evaluation -------------------------------------------------------------------------------
 
-def evaluate_all(model, cfg, seed, run_dir, device, log):
-    """Score on each eval dataset, plus the training data's own test split (and, with a degrading
-    recipe, a degraded copy of it as "<data>_degraded"). True if none was missing."""
+def degraded_name(cfg):
+    """Name of the degraded test copy: the data plus the damage pieces, e.g.
+    synth_i2i_v1_degraded_phone_v2_vizwiz_v1, so copies made with different damage never share a name."""
+    pieces = [cfg["train"][k]["name"] for k in ("camera_sim", "corruptions") if cfg["train"].get(k)]
+    return "_".join([cfg["data"]["name"], "degraded", *pieces])
+
+
+def scored_sets(cfg):
+    """(data cfg, transform) for every dataset a run scores: the eval sets, the training data's own
+    test split, and with a degrading recipe a degraded copy of that split."""
     clean = build_transform(cfg["model"], train=False)
     datasets = [(d, clean) for d in cfg["eval"]]
     trained = cfg["train"]["epochs"] > 0
     if trained and cfg["data"]["name"] not in [d["name"] for d in cfg["eval"]]:
         datasets.append((cfg["data"], clean))
     if trained and degrades(cfg["train"]):
-        datasets.append(({**cfg["data"], "name": f"{cfg['data']['name']}_degraded"},
-                         build_degraded_eval(cfg["model"], cfg["train"])))
+        datasets.append(({**cfg["data"], "name": degraded_name(cfg)}, build_degraded_eval(cfg["model"], cfg["train"])))
+    return datasets
+
+
+def scored_names(cfg):
+    return [d["name"] for d, _ in scored_sets(cfg)]
+
+
+def evaluate_all(model, cfg, seed, run_dir, device, log):
+    """Score every dataset in scored_sets. True if none was missing. An empty one (es-val has no
+    test slice) gets a metrics file with n = 0, which the report leaves out."""
+    datasets = scored_sets(cfg)
+    trained = cfg["train"]["epochs"] > 0
     context = {"experiment": cfg["experiment"], "seed": seed, "model": cfg["model"]["name"],
                "train_data": cfg["data"]["name"] if trained else None,
                "git_commit": git_commit(), "created": datetime.now().isoformat(timespec="seconds")}
@@ -197,12 +266,13 @@ def evaluate_all(model, cfg, seed, run_dir, device, log):
             log(f"Skipping {data_cfg['name']}: {e}")
             complete = False
             continue
-        if not len(dataset):   # e.g. ImageNet-ES es-val has no test slice: es-test is its test
-            log(f"{data_cfg['name']}: no test images, nothing to score")
-            continue
-        metrics = evaluate(model, dataset, data_cfg, device, cfg["model"]["batch_size"], cfg["train"]["num_workers"])
         path = run_dir / "metrics" / f"{data_cfg['name']}.json"
         path.parent.mkdir(exist_ok=True)
+        if not len(dataset):   # e.g. ImageNet-ES es-val has no test slice: es-test is its test
+            log(f"{data_cfg['name']}: no test images, nothing to score")
+            path.write_text(json.dumps({**context, "dataset": data_cfg["name"], "n": 0, "top1": None, "top5": None}))
+            continue
+        metrics = evaluate(model, dataset, data_cfg, device, cfg["model"]["batch_size"], cfg["train"]["num_workers"])
         path.write_text(json.dumps({**context, "dataset": data_cfg["name"], **metrics}, indent=1))
         log(f"{data_cfg['name']}: top-1 {percent(metrics['top1'])}, top-5 {percent(metrics['top5'])} "
             f"({metrics['n']} images)")
