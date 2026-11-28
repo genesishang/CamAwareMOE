@@ -6,7 +6,9 @@ parameters (64 settings in es-val, 27 in es-test). The originals are in a refere
 the 55 classes that are also ours get a label; the rest have label None.
 
 param_control images also get their camera values, read from the settings tables copied from the
-ImageNet-ES repo into imagenet_es_settings/: iso, shutter_s, aperture (f-number), and
+ImageNet-ES repo. They sit next to the images, in <data root>/imagenet_es/settings/ (in git, with
+the rest of data/ ignored; download_imagenet_es.sh copies them there for a data root elsewhere),
+falling back to the repo's data/imagenet_es/settings/: iso, shutter_s, aperture (f-number), and
 log2_exposure = log2(shutter_s * iso / aperture**2), which grows with image brightness. es-val
 and es-test use different grids, so no es-test setting appears in es-val. auto_exposure and
 reference images have None for all four.
@@ -26,14 +28,24 @@ from functools import cache
 from pathlib import Path
 
 from ..classes import load_classes, wordnet_index
-from ..utils.paths import resolve_data_path
+from ..utils.paths import REPO_ROOT, resolve_data_path
 
 DEFAULT_ROOT = "imagenet_es"
 SPLITS = ("es-val", "es-test")
 REFERENCE_DIRS = {"es-val": "sampled_tin_no_resize", "es-test": "sampled_tin_no_resize2"}
 _PARAM = re.compile(r"param_(\d+)$")
-SETTINGS_DIR = Path(__file__).resolve().parent / "imagenet_es_settings"
 SETTINGS_FILES = {"es-val": "grid-options-4x4x4.csv", "es-test": "grid-options-3x3x3.csv"}
+REPO_SETTINGS = REPO_ROOT / "data" / DEFAULT_ROOT / "settings"   # the copy in git
+
+
+def settings_dir(root=None):
+    """Where the settings tables are: next to the images (<root>/settings), else the repo's copy."""
+    here = resolve_data_path(root or DEFAULT_ROOT) / "settings"
+    for folder in (here, REPO_SETTINGS):
+        if all((folder / name).exists() for name in SETTINGS_FILES.values()):
+            return folder
+    raise FileNotFoundError(f"ImageNet-ES settings tables ({', '.join(SETTINGS_FILES.values())}) not found in {here} "
+                            f"or {REPO_SETTINGS}: restore data/imagenet_es/settings/ from git.")
 NO_CAMERA = {"iso": None, "shutter_s": None, "aperture": None, "log2_exposure": None}
 
 
@@ -46,11 +58,15 @@ def _shutter_seconds(text):
     return float(f"{whole}.{frac}" if frac else whole)
 
 
-@cache
-def camera_settings(split):
+def camera_settings(split, root=None):
     """{param number: {iso, shutter_s, aperture, log2_exposure}} for a split's param_control grid."""
+    return _read_settings(str(settings_dir(root) / SETTINGS_FILES[split]))
+
+
+@cache
+def _read_settings(path):
     out = {}
-    with open(SETTINGS_DIR / SETTINGS_FILES[split], newline="") as f:
+    with open(path, newline="") as f:
         for row in csv.DictReader(f):
             iso, shutter, aperture = int(row["iso"]), _shutter_seconds(row["ss"]), float(row["aperture"].lstrip("f"))
             out[int(float(row["idx"]))] = {"iso": iso, "shutter_s": shutter, "aperture": aperture,
@@ -58,7 +74,7 @@ def camera_settings(split):
     return out
 
 
-def parse(rel):
+def parse(rel, root=None):
     """One image's fields from its path relative to the ImageNet-ES root, or None if not an image.
 
     es-val/param_control/l1/param_20/n02843684/ILSVRC2012_val_00026344.JPEG
@@ -76,7 +92,7 @@ def parse(rel):
         return None
     camera = NO_CAMERA
     if mode == "param_control":
-        grid = camera_settings(split)
+        grid = camera_settings(split, root)
         if param not in grid:
             raise ValueError(f"{rel}: param_{param} isn't in the {split} settings table ({len(grid)} settings)")
         camera = grid[param]
@@ -94,7 +110,7 @@ def scan(root=None, splits=SPLITS, ours_only=False):
     rows = []
     for split in splits:
         for path in sorted((root / split).rglob("*.JPEG")):
-            row = parse(path.relative_to(root))
+            row = parse(path.relative_to(root), root)
             if row is None:
                 continue
             label = index.get(row["wnid"])

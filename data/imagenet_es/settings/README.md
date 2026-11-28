@@ -1,8 +1,9 @@
 # ImageNet-ES camera settings
 
 Verbatim copies of the settings grids from the ImageNet-ES repository
-(https://github.com/Edw2n/ImageNet-ES/tree/main/settings), kept here for reference and read by
-`camawaremoe.data.imagenet_es`. ImageNet-ES: Baek et al., "Unexplored Faces of Robustness and
+(https://github.com/Edw2n/ImageNet-ES/tree/main/settings), kept next to the downloaded images
+and read by `camawaremoe.data.imagenet_es` (in git, unlike the rest of data/; for a data root
+elsewhere, `scripts/download_imagenet_es.sh` copies them over). ImageNet-ES: Baek et al., "Unexplored Faces of Robustness and
 Out-of-Distribution: Covariate Shifts in Environment and Sensor Domains", CVPR 2024; the dataset
 is CC BY 4.0 (https://huggingface.co/datasets/edw2n/ImageNet-ES).
 

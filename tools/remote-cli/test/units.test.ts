@@ -61,7 +61,13 @@ test("ssh and rsync arguments use the shared connection and the right target", (
   const sync = syncArgs(cfg, true);
   assert.ok(sync.includes("-n") && sync.includes("src") && sync.includes("uv.lock"));
   assert.equal(sync[sync.length - 1], "robel@10.0.0.5:diffusion/");
-  assert.ok(!sync.includes(".venv") && !sync.includes("data"));
+  assert.ok(!sync.includes(".venv"));
+  // data/ is synced only for its READMEs: anchored rules, includes before the catch-all exclude.
+  const rules = sync.flatMap((a, i) => (sync[i - 1] === "--include" || sync[i - 1] === "--exclude" ? [`${sync[i - 1]} ${a}`] : []));
+  assert.ok(rules.includes("--include /data/**/README.md"));
+  assert.ok(rules.indexOf("--include /data/**/README.md") < rules.indexOf("--exclude /data/**"));
+  assert.ok(rules.every((r) => !r.includes("data") || r.includes("/data")), "unanchored data rules would hit src/camawaremoe/data");
+  assert.ok(sync[0].includes("m"), "-m: don't create empty data folders on the remote");
 });
 
 test("status snapshot parsing and plain-language state", () => {

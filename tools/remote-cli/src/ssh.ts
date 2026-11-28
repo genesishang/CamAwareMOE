@@ -21,7 +21,14 @@ export interface Runner {
 }
 
 /** Files and folders copied to the remote. Data, .venv and node_modules never are. */
-export const SYNC_PATHS = ["pyproject.toml", "uv.lock", ".python-version", "README.md", "src", "generation", "configs", "scripts", "tests"];
+export const SYNC_PATHS = ["pyproject.toml", "uv.lock", ".python-version", "README.md", "src", "generation", "configs", "scripts", "tests", "data"];
+/** From data/, only what's in git is copied: the folder READMEs and ImageNet-ES's settings tables,
+ * never the data itself. The rules are anchored (/data) so they can't touch src/camawaremoe/data/;
+ * -m skips folders left empty. */
+export const DATA_FILTERS = [
+  "--include", "/data/", "--include", "/data/**/", "--include", "/data/**/README.md",
+  "--include", "/data/imagenet_es/settings/*.csv", "--exclude", "/data/**",
+];
 
 // %C is a hash of user/host/port: short (Unix socket paths are length-limited) and unique.
 const controlPath = () => path.join(os.homedir(), ".ssh", "camaware-%C");
@@ -67,8 +74,8 @@ function rsyncShell(cfg: RemoteConfig): string {
 
 export function syncArgs(cfg: RemoteConfig, dryRun: boolean): string[] {
   return [
-    "-az", "--itemize-changes", ...(dryRun ? ["-n"] : []),
-    "--exclude", "__pycache__", "--exclude", ".DS_Store",
+    "-azm", "--itemize-changes", ...(dryRun ? ["-n"] : []),
+    "--exclude", "__pycache__", "--exclude", ".DS_Store", ...DATA_FILTERS,
     "-e", rsyncShell(cfg),
     ...SYNC_PATHS,
     `${target(cfg)}:${cfg.remoteDir.replace(/\/+$/, "")}/`,

@@ -29,6 +29,12 @@ SPLITS=(
 
 ROOT=$(uv run --quiet python -c 'from camawaremoe.utils.paths import data_root; print(data_root())')
 E="$ROOT/imagenet_es"
+# The camera settings tables live next to the images. They're in git under the repo's data/; with a
+# data root elsewhere, copy them over (never overwriting).
+mkdir -p "$E/settings"
+for f in data/imagenet_es/settings/*; do
+  [ -e "$E/settings/$(basename "$f")" ] || cp "$f" "$E/settings/"
+done
 LOG="$E/download.log"
 ZIP="$E/downloads/ImageNet-ES.zip"
 mkdir -p "$E/downloads"

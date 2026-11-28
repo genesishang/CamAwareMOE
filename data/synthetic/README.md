@@ -1,0 +1,27 @@
+# data/synthetic/: generated training images
+
+One folder per generation run, named by the generation config's `output_dir`. A run's folder is
+created when it starts (Full run in the remote UI, or `python -m generation.generate`).
+
+| Folder | Made by | Read by (configs/data/) |
+|---|---|---|
+| `schnell_v1/` | `configs/generate/schnell.yaml` (text-to-image, prompt v1) | none yet |
+| `schnell_v2/` | `configs/generate/schnell_v2.yaml` (text-to-image, prompt v2) | `synth_t2i_v2`, `synth_t2i_i2i` |
+| `schnell_i2i_v1/` | `configs/generate/schnell_i2i.yaml` (img2img from real VizWiz photos) | `synth_i2i_v1`, `synth_t2i_i2i`, `synth_i2i_es` |
+| `dev_v1/` | `configs/generate/dev.yaml` (FLUX.1-dev, slower) | none |
+
+Inside a run folder:
+
+```
+images/<idx>_<class>/    kept images: the training set (after Filter → apply)
+rejected/<idx>_<class>/  images the filter moved out (never deleted)
+sources/                 img2img only: the prepared source photos (generation.sources)
+manifest.jsonl           every planned image: class, prompt, seed, settings
+metadata.jsonl           manifest + CLIP score and kept / reject reason (written by the filter;
+                         training needs it)
+counts.csv, progress.json, generate.log, generation_config.json, ...
+pilot/                   the pilot run (Sample run), same layout
+```
+
+Steps: sources (img2img) → manifest → generate → filter. A new prompt style or setting gets a new
+config with a new `output_dir`, never a rerun into an existing folder (CONTRIBUTING.md).

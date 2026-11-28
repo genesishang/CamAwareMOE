@@ -36,6 +36,8 @@ scripts/                  remote (terminal UI launcher), remote_full_run.sh, rem
                           sync_to_remote.sh, download_*.sh
 tools/remote-cli/         terminal UI for running generation and experiments on the remote GPU machine (Node)
 notebooks/                exploration only; no code other modules depend on
+data/                     datasets and runs (not in git): each folder has a README saying what goes
+                          there and which command fills it; start at data/README.md
 ```
 
 **Data is never in git.** Everything large (generated images, datasets, checkpoints, run

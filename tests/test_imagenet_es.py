@@ -89,3 +89,22 @@ def test_camera_grids_are_complete_and_disjoint():
 def test_unknown_param_is_an_error():
     with pytest.raises(ValueError, match="param_99"):
         imagenet_es.parse("es-test/param_control/l1/param_99/n02843684/x.JPEG")
+
+
+def test_settings_live_next_to_the_images_or_fall_back_to_the_repo_copy(tmp_path, monkeypatch):
+    monkeypatch.setenv("CAMAWAREMOE_DATA_ROOT", str(tmp_path))
+    assert imagenet_es.settings_dir() == imagenet_es.REPO_SETTINGS   # none in this data root: the copy in git
+    assert imagenet_es.REPO_SETTINGS == imagenet_es.REPO_ROOT / "data/imagenet_es/settings"
+    here = tmp_path / "imagenet_es/settings"
+    here.mkdir(parents=True)
+    for name in imagenet_es.SETTINGS_FILES.values():
+        (here / name).write_text((imagenet_es.REPO_SETTINGS / name).read_text())
+    assert imagenet_es.settings_dir() == here   # next to the downloaded images wins
+
+
+def test_missing_settings_tables_explain_how_to_restore_them(tmp_path, monkeypatch):
+    monkeypatch.setenv("CAMAWAREMOE_DATA_ROOT", str(tmp_path))
+    monkeypatch.setattr(imagenet_es, "REPO_SETTINGS", tmp_path / "nowhere")
+    with pytest.raises(FileNotFoundError, match="restore data/imagenet_es/settings"):
+        imagenet_es.camera_settings("es-val")
+

@@ -9,7 +9,10 @@ dist/
 build/
 
 # Data and outputs: never in git (see README: CAMAWAREMOE_DATA_ROOT)
-/data/
+/data/**
+!/data/**/
+!/data/**/README.md
+!/data/imagenet_es/settings/*.csv
 /outputs/
 /runs/
 /synthetic_vizwiz/
