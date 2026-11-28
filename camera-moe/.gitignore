@@ -1,0 +1,36 @@
+# Data: never in git
+dataset/
+dataset_small/
+data/
+*.zip
+*.tar
+*.tar.gz
+
+# Training outputs
+runs/
+logs/*.out
+*.pt
+*.pth
+*.ckpt
+tests/dummy/
+
+# Generated images (anywhere in the repo)
+synth_*/
+*.jpg
+*.jpeg
+*.JPEG
+
+# Python environments and caches
+.venv/
+venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# Secrets and local settings
+.env
+
+# OS and editor files
+.DS_Store
+.vscode/
+.idea/
