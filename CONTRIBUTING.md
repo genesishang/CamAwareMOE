@@ -1,5 +1,8 @@
 # Contributing
 
+How to add a model, a generation option or an experiment, and the rules that keep everyone's
+results comparable. Why the existing experiments are set up as they are: `EXPERIMENT_CHOICES.md`.
+
 ## Add a model in 3 steps
 
 Every model trains on the same data and is scored by the same code, so results compare fairly.
@@ -63,6 +66,82 @@ uv run python -m camawaremoe.eval.report      # -> results/summary.csv
 the same command again resumes a stopped run and skips finished ones; `--force` starts over. A
 quick check that it all runs: add `--limit-batches 2 --seeds 0 --runs runs_scratch`.
 
+## Add a generation option
+
+New synthetic images (another prompt style, img2img strength, image size, step count, model)
+become a new dataset next to the existing ones, never a change to one.
+
+**1. A generation config**: copy one in `configs/generate/` to a new name and change it there.
+Give it a **new `output_dir`** (e.g. `synthetic/schnell_i2i_v2`), so it can't overwrite an existing
+dataset. `schnell.yaml` (text-to-image) and `schnell_i2i.yaml` (img2img from real VizWiz photos)
+explain each field.
+
+**2. Only for a new prompt style**: add `build_prompt_vN` in `generation/prompts.py`, register it
+in `PROMPT_BUILDERS`, and set `prompt_version: N`. Don't change an existing version: every manifest
+built with it would change (`manifest` refuses to overwrite a different one).
+
+**3. Only for a different diffusion model or mode** (not FLUX, not text2img/img2img): that needs
+code in `generation/generate.py`. Talk to the team first; it's the one part that isn't config.
+
+**4. Pilot, then the full run**, from the remote UI (`./scripts/remote`):
+
+| Key | Step |
+|---|---|
+| `s` | Settings: set the generation config to yours (it applies to Sample run, Full run and Filter, so set it back afterwards) |
+| `r` | Sample run: a few images per pilot class and a contact sheet. Look at it before going on |
+| `f` | Full run: the whole dataset in tmux (~12 h for 115k images) |
+| `l` | Filter → apply: keeps the best images per class, moves the rest to `rejected/` |
+
+Or by hand: `python -m generation.{sources,manifest,generate,filter} --config <yours>`.
+
+**5. A data config** so experiments can train on it: `configs/data/<name>.yaml`.
+
+```yaml
+kind: synthetic
+runs: [synthetic/schnell_i2i_v2]   # one or more filtered runs
+val_frac: 0.05
+test_frac: 0.05
+breakdowns: [origin, source_flaws]
+```
+
+To train on it together with other data, stack them with a mix:
+
+```yaml
+kind: mix
+parts: [synth_i2i_v2, es_val_train]   # data configs, by name
+breakdowns: [origin]
+```
+
+## Add an experiment
+
+**1. An experiment file**: `configs/experiments/<name>.yaml` (see step 3 of adding a model). It
+names a model, training data, a training recipe and the test sets. Always score on
+`[vizwiz_cls, imagenet_es_test]` so it compares with everything else.
+
+**2. Only if you need different settings**, copy the piece to a new name and change the copy:
+
+| Folder | What it sets |
+|---|---|
+| `configs/model/` | architecture, weights, batch size, optimizer |
+| `configs/train/` | epochs, warmup, label smoothing; optional `camera_sim:` and `corruptions:` to damage training images |
+| `configs/sim/` | camera simulator: exposure, motion blur, noise, JPEG (DRK, BRT, BLR) |
+| `configs/corrupt/` | corruptions: framing, finger occlusion, rotation (FRM, OBS, ROT) |
+| `configs/data/` | training data (above); `loss_classes: covered` for data that has only some of our classes |
+
+Preview damage before training on it: `python -m camawaremoe.data.camera_sim --preview photo.jpg
+--sim <name>` and `python -m camawaremoe.data.corruptions --preview photo.jpg --corrupt <name>`.
+
+**3. Run it**: one experiment with `python -m camawaremoe.train --config <file>`, or every
+experiment with `python -m camawaremoe.train.run_all` (remote UI: **Experiments**, `p`). The batch
+skips finished runs, so it only trains what's new. Use `--experiments <name> ...` (or **Run what's
+ready** in the UI) so a teammate's experiment that is still missing data doesn't block yours.
+
+**4. Write down why**: add a section to `EXPERIMENT_CHOICES.md` saying what the experiment tests,
+what it's compared against, and what you rejected. Add it to the table in section 7.
+
+**5. Share the results**: **Experiments → Report only** (or `python -m camawaremoe.eval.report`)
+rewrites `results/summary.csv` from every run; commit it.
+
 ## What's shared (don't change it per model)
 
 - **Data**: `configs/data/` + `camawaremoe.data.datasets`. Splits are fixed by hashing, labels are
@@ -80,7 +159,10 @@ quick check that it all runs: add `--limit-batches 2 --seeds 0 --runs runs_scrat
 - Work on a branch and merge to `main` through a pull request. Keep `main` working.
 - `uv run pytest` and `uv run ruff check src tests` pass before merging. New code comes with a
   CPU test on tiny fake data (see `tests/conftest.py`: `fake_data`).
-- Never edit a config after a run used it: copy it to a new name. Results stay traceable.
+- Never edit a config after a run used it: copy it to a new name. Results stay traceable. The same
+  goes for datasets: a new generation run gets a new `output_dir`.
+- `results/summary.csv` is generated: on a merge conflict, don't merge it by hand. Take either
+  side, then regenerate it (`python -m camawaremoe.eval.report` or Experiments → Report only).
 - Dependencies change only through `uv add` + the committed `uv.lock`.
 - The 5090 runs one big job at a time. Say in the team chat before starting a run, and check
   `nvidia-smi` first. Run long jobs in tmux so they survive a dropped connection.
