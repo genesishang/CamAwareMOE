@@ -11,3 +11,8 @@ cd "$(dirname "$0")/.."
 rsync -av $3 -e 'ssh -p 8092' --exclude '__pycache__' --exclude '.DS_Store' \
   pyproject.toml uv.lock .python-version README.md src generation configs scripts tests \
   "$1@$2:diffusion/"
+# rsync never deletes, so code that moved leaves an old copy behind; remove it (not on a dry run).
+# src/camawaremoe/generation moved to generation/ and would otherwise still run the old code.
+if [ "$3" != "-n" ]; then
+  ssh -p 8092 "$1@$2" 'rm -rf diffusion/src/camawaremoe/generation'
+fi

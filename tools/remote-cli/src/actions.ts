@@ -63,11 +63,53 @@ async function sessionRunning(ctx: Ctx): Promise<boolean> {
 
 const EXP_SESSION = "exp";
 const RUN_ALL = "uv run python -m camawaremoe.train.run_all";
+const MISSING_DATA = 3; // run_all's exit code when data is missing
+// pgrep patterns for the jobs themselves. The [x] keeps pgrep from matching the shell running it.
+const GEN_PATTERN = "[g]eneration\\.(sources|manifest|generate)";
+const EXP_PATTERN = "[c]amawaremoe\\.train\\.run_all";
 
-async function expRunning(ctx: Ctx): Promise<boolean> {
-  const r = await ctx.remote(`tmux has-session -t ${EXP_SESSION} 2>/dev/null && echo RUNNING || true`, { cd: false, quiet: true, hint: false });
-  return r.output.includes("RUNNING");
+/** What's on the remote: the tmux windows (they stay open after their job ends, so the outcome can
+ * be read) and whether the jobs in them are actually still running. */
+export type Jobs = { genSession: boolean; genActive: boolean; expSession: boolean; expActive: boolean };
+
+async function jobs(ctx: Ctx): Promise<Jobs> {
+  const r = await ctx.remote(
+    [
+      `tmux has-session -t ${SESSION} 2>/dev/null && echo GEN_SESSION`,
+      `pgrep -f '${GEN_PATTERN}' >/dev/null && echo GEN_ACTIVE`,
+      `tmux has-session -t ${EXP_SESSION} 2>/dev/null && echo EXP_SESSION`,
+      `pgrep -f '${EXP_PATTERN}' >/dev/null && echo EXP_ACTIVE`,
+      `true`,
+    ].join("; "),
+    { cd: false, quiet: true, hint: false },
+  );
+  const has = (flag: string) => r.output.split(/\s+/).includes(flag);
+  return { genSession: has("GEN_SESSION"), genActive: has("GEN_ACTIVE"), expSession: has("EXP_SESSION"), expActive: has("EXP_ACTIVE") };
 }
+
+/** Confirm before starting GPU work while another GPU job is running. */
+async function gpuFree(ctx: Ctx, other: "generation" | "experiments", starting: string): Promise<boolean> {
+  const j = await jobs(ctx);
+  if (!(other === "generation" ? j.genActive : j.expActive)) return true;
+  const what = other === "generation" ? "A generation run" : "An experiment batch";
+  ctx.print(`${what} is using the GPU. ${starting} now would compete for GPU memory.`, "warn");
+  return ctx.confirm(`${starting} anyway?`);
+}
+
+/** Code that moved, so syncing (which never deletes) leaves an old copy behind on the remote.
+ * Left there, `python -m camawaremoe.generation.generate` would still run the old code. */
+export const STALE_PATHS = ["src/camawaremoe/generation"];
+
+async function removeStaleCode(ctx: Ctx): Promise<void> {
+  const cmd = STALE_PATHS.map((p) => `[ -e ${p} ] && rm -rf ${p} && echo "REMOVED ${p}"`).join("; ") + "; true";
+  const r = await ctx.remote(cmd, { quiet: true, display: "remove moved code" });
+  for (const line of r.output.split("\n").filter((l) => l.startsWith("REMOVED "))) {
+    ctx.print(`Removed the old ${line.slice(8)}/ (that code moved; see the README).`, "info");
+  }
+}
+
+/** Where Report only puts results/summary.csv on this Mac (tests point it elsewhere). */
+const resultsDir = () => process.env.CAMAWARE_RESULTS_DIR || path.join(REPO_ROOT, "results");
 
 async function attachExperiments(ctx: Ctx): Promise<void> {
   await ctx.interactive(
@@ -81,12 +123,17 @@ async function attachExperiments(ctx: Ctx): Promise<void> {
 /** Rebuild results/summary.csv on the remote and copy it into this repo's results/. */
 async function fetchReport(ctx: Ctx): Promise<void> {
   const r = await ctx.remote("uv run python -m camawaremoe.eval.report");
-  const remotePath = r.output.match(/Wrote (\S+summary\.csv)/)?.[1];
-  if (r.code !== 0 || !remotePath) {
-    if (r.code !== 0) ctx.print("No results yet: run some experiments first.", "warn");
+  if (r.code !== 0) {
+    if (r.output.includes("No results under")) ctx.print("No results yet: run some experiments first.", "warn");
+    else ctx.print("The report failed (above). Sync code (y) and Setup env (e), then try again.", "error");
     return;
   }
-  const local = path.join(REPO_ROOT, "results", "summary.csv");
+  const remotePath = r.output.match(/^Wrote (.+summary\.csv)\s*$/m)?.[1];
+  if (!remotePath) {
+    ctx.print("The report ran, but its output didn't say where it wrote summary.csv.", "error");
+    return;
+  }
+  const local = path.join(resultsDir(), "summary.csv");
   fs.mkdirSync(path.dirname(local), { recursive: true });
   const f = await ctx.exec("copy the report to your Mac", "rsync", fetchArgs(ctx.cfg, remotePath, local), { quiet: true });
   if (f.code !== 0) {
@@ -213,7 +260,8 @@ export async function checkMachine(ctx: Ctx): Promise<void> {
     `command -v tmux >/dev/null && echo "tmux:        ok" || echo "tmux:        MISSING (needed for Full run)"`,
     `if [ -d ${D} ]; then echo "project:     present"; else echo "project:     missing (run Sync code)"; fi`,
     `if [ -x ${D}/.venv/bin/python ]; then echo "venv:        $(${D}/.venv/bin/python --version 2>&1)"; else echo "venv:        missing (run Setup env)"; fi`,
-    `if tmux has-session -t ${SESSION} 2>/dev/null; then echo "full run:    running (tmux session '${SESSION}')"; else echo "full run:    not running"; fi`,
+    `if pgrep -f '${GEN_PATTERN}' >/dev/null; then echo "full run:    running (tmux session '${SESSION}')"; elif tmux has-session -t ${SESSION} 2>/dev/null; then echo "full run:    finished (window '${SESSION}' still open)"; else echo "full run:    not running"; fi`,
+    `if pgrep -f '${EXP_PATTERN}' >/dev/null; then echo "experiments: running (tmux session '${EXP_SESSION}')"; elif tmux has-session -t ${EXP_SESSION} 2>/dev/null; then echo "experiments: finished (window '${EXP_SESSION}' still open)"; else echo "experiments: not running"; fi`,
     ...DATASETS.map((d) => `pgrep -f '${scriptPattern(d.script)}' >/dev/null && echo "download:    ${d.name} running (tmux session '${d.session}')"`),
     `[ -d ${D}/synthetic_vizwiz ] && echo "WARNING:     old output folder synthetic_vizwiz/ found (see Full run help)"`,
     `true`,
@@ -364,8 +412,12 @@ export const ACTIONS: Action[] = [
       if (files.length > 15) ctx.print(`  … and ${files.length - 15} more`, "out");
       if (!(await ctx.confirm(`Copy ${files.length} new/changed file(s) to ${ctx.cfg.remoteDir}?`))) return;
       const r = await ctx.exec("rsync", "rsync", syncArgs(ctx.cfg, false), { quiet: true });
-      if (r.code === 0) ctx.print(`Copied ${files.length} file(s).`, "ok");
-      else ctx.print(r.output.trim(), "error");
+      if (r.code !== 0) {
+        ctx.print(r.output.trim(), "error");
+        return;
+      }
+      ctx.print(`Copied ${files.length} file(s).`, "ok");
+      await removeStaleCode(ctx);
     },
   },
   {
@@ -386,9 +438,12 @@ export const ACTIONS: Action[] = [
       ]);
       if (!mode) return;
       if (mode === "rebuild" && !(await ctx.confirm("Delete the remote .venv and rebuild it?"))) return;
-      if (mode === "rebuild" && (await sessionRunning(ctx))) {
-        ctx.print("A full run is using this environment. Stop it first (x).", "error");
-        return;
+      if (mode === "rebuild") {
+        const j = await jobs(ctx);
+        if (j.genActive || j.expActive) {
+          ctx.print(`${j.genActive ? "A generation run" : "An experiment batch"} is using this environment. Stop it first.`, "error");
+          return;
+        }
       }
       const check =
         `.venv/bin/python -c 'import torch; ok = torch.cuda.is_available(); ` +
@@ -472,10 +527,8 @@ export const ACTIONS: Action[] = [
         ctx.print("Enter a whole number from 1 to 1000.", "error");
         return;
       }
-      if (await sessionRunning(ctx)) {
-        ctx.print("A full run is using the GPU. A sample run now would compete for GPU memory.", "warn");
-        if (!(await ctx.confirm("Run the sample anyway?"))) return;
-      }
+      if (!(await gpuFree(ctx, "generation", "A sample run"))) return;
+      if (!(await gpuFree(ctx, "experiments", "A sample run"))) return;
       if (!(await buildManifest(ctx, true))) return;
       const g = await ctx.remote(gen(ctx, "generate", `--pilot --limit ${n}`), { tty: true });
       if (g.code !== 0) return;
@@ -509,7 +562,9 @@ export const ACTIONS: Action[] = [
       const pre = await ctx.remote(
         [
           `command -v tmux >/dev/null || echo NO_TMUX`,
-          `tmux has-session -t ${SESSION} 2>/dev/null && echo SESSION_RUNNING`,
+          `tmux has-session -t ${SESSION} 2>/dev/null && echo SESSION_OPEN`,
+          `pgrep -f '${GEN_PATTERN}' >/dev/null && echo GEN_ACTIVE`,
+          `pgrep -f '${EXP_PATTERN}' >/dev/null && echo EXP_ACTIVE`,
           `[ -d synthetic_vizwiz ] && echo OLD_OUTPUT`,
           `[ -e data/synthetic/schnell_v1 ] && echo NEW_OUTPUT`,
           `true`,
@@ -524,9 +579,13 @@ export const ACTIONS: Action[] = [
         ctx.print("tmux isn't installed on the remote. Install it with: sudo apt install tmux", "error");
         return;
       }
-      if (pre.output.includes("SESSION_RUNNING")) {
+      if (pre.output.includes("GEN_ACTIVE")) {
         ctx.print(`A run is already active in tmux session '${SESSION}'. Use Status (t), Attach (a) or Stop run (x).`, "warn");
         return;
+      }
+      if (pre.output.includes("EXP_ACTIVE")) {
+        ctx.print("An experiment batch is using the GPU. A full run now would compete for GPU memory.", "warn");
+        if (!(await ctx.confirm("Start the full run anyway?"))) return;
       }
       if (pre.output.includes("OLD_OUTPUT")) {
         ctx.print("Found synthetic_vizwiz/ from the older code: images generated there would be ignored.", "warn");
@@ -540,6 +599,12 @@ export const ACTIONS: Action[] = [
         ctx.print("Moved. The run will resume from those images.", "ok");
       }
       if (!(await ctx.confirm(`Start the full run in tmux session '${SESSION}'? (~115k images, ~12 h)`))) return;
+      if (pre.output.includes("SESSION_OPEN")) {
+        // The last run's window, kept open so its outcome could be read.
+        const k = await ctx.remote(`tmux kill-session -t ${SESSION}`, { cd: false, quiet: true });
+        if (k.code !== 0) return;
+        ctx.print("Closed the finished run's window.", "info");
+      }
       const launch = `bash scripts/remote_full_run.sh ${q(ctx.cfg.genConfig)}`;
       const r = await ctx.remote(`tmux new-session -d -s ${SESSION} -c "$PWD" ${q(launch)} && sleep 3 && tmux has-session -t ${SESSION}`, {
         display: `tmux new-session -d -s ${SESSION} '${launch}'`,
@@ -610,10 +675,11 @@ export const ACTIONS: Action[] = [
         if (r.code === 0) ctx.print("ResNet-50 check finished (per-class results in resnet_check.csv; Download → Pilot copies it).", "ok");
         return;
       }
-      if (mode !== "pilot" && (await sessionRunning(ctx))) {
+      if (mode !== "pilot" && (await jobs(ctx)).genActive) {
         ctx.print("A full run is still generating. Filtering now uses extra GPU memory and only covers images so far.", "warn");
         if (!(await ctx.confirm("Filter anyway?"))) return;
       }
+      if (!(await gpuFree(ctx, "experiments", "Filtering"))) return;
       if (mode === "apply" && !(await ctx.confirm("Move images that don't make the cut into rejected/?"))) return;
       const flags = mode === "apply" ? "" : mode === "pilot" ? "--pilot --no-move" : "--no-move";
       const r = await ctx.remote(gen(ctx, "filter", flags), { tty: true });
@@ -629,49 +695,66 @@ export const ACTIONS: Action[] = [
       "(survives logout), then writes results/summary.csv. Expect a day or more for the full set.",
       "Re-running resumes: finished runs are skipped, a stopped one continues from its last epoch.",
       "Run what's ready: the same, skipping experiments whose data is missing.",
-      "Attach shows the batch (detach: Ctrl+b then d). Report only rebuilds the report from the runs",
-      "so far and copies results/summary.csv to your Mac. Stop ends the batch (progress is kept).",
+      "Attach shows the batch, or a finished batch's outcome (detach: Ctrl+b then d). Stop ends it",
+      "(progress is kept) or closes a finished batch's window. Report only rebuilds the report from",
+      "the runs so far and copies results/summary.csv to your Mac. The numbers never change meaning.",
     ],
     async run(ctx) {
-      const running = await expRunning(ctx);
-      const choice = await ctx.choose("Experiments: what should it do?", [
+      const j = await jobs(ctx);
+      const state = j.expActive ? "running" : j.expSession ? "finished, window open" : "not running";
+      const choice = await ctx.choose(`Experiments (batch: ${state}): what should it do?`, [
         { label: "Check data", value: "check", hint: "which experiments can run; changes nothing" },
-        ...(running
-          ? [
-            { label: "Attach", value: "attach", hint: "the batch is running: show it (detach: Ctrl+b, d)" },
-            { label: "Stop", value: "stop", hint: "end the batch; finished runs are kept" },
-          ]
-          : [
-            { label: "Run all", value: "all", hint: "check, train and score everything, report (tmux)" },
-            { label: "Run what's ready", value: "ready", hint: "the same, skipping experiments missing data" },
-          ]),
+        { label: "Run all", value: "all", hint: j.expActive ? "a batch is already running" : "check, train and score everything, report (tmux)" },
+        { label: "Run what's ready", value: "ready", hint: j.expActive ? "a batch is already running" : "the same, skipping experiments missing data" },
+        { label: "Attach", value: "attach", hint: j.expSession ? "show the batch window (detach: Ctrl+b, d)" : "no batch window" },
+        { label: "Stop", value: "stop", hint: j.expActive ? "end the batch; finished runs are kept" : j.expSession ? "close the finished batch's window" : "nothing running" },
         { label: "Report only", value: "report", hint: "rebuild results/summary.csv and copy it to your Mac" },
       ]);
       if (choice === null) return;
       if (choice === "check") {
         await ctx.remote(`${RUN_ALL} --check`, { tty: true });
       } else if (choice === "attach") {
-        await attachExperiments(ctx);
+        if (!j.expSession) ctx.print("No batch window. Start one with Run all.", "info");
+        else await attachExperiments(ctx);
       } else if (choice === "stop") {
-        if (!(await ctx.confirm("Stop the experiments? (Finished runs are kept; Run all resumes.)"))) return;
+        if (!j.expSession) {
+          ctx.print("No batch is running.", "info");
+          return;
+        }
+        const question = j.expActive
+          ? "Stop the experiments? (Finished runs are kept; Run all resumes.)"
+          : "The batch has finished. Close its window? (Attach first to read its outcome.)";
+        if (!(await ctx.confirm(question))) return;
         const r = await ctx.remote(
-          `tmux send-keys -t ${EXP_SESSION} C-c; sleep 5; tmux kill-session -t ${EXP_SESSION} 2>/dev/null; true`,
+          `tmux send-keys -t ${EXP_SESSION} C-c; sleep ${j.expActive ? 10 : 1}; tmux kill-session -t ${EXP_SESSION} 2>/dev/null; true`,
           { cd: false, display: `stop tmux session '${EXP_SESSION}'` },
         );
-        if (r.code === 0) ctx.print("Stopped.", "ok");
+        if (r.code === 0) ctx.print(j.expActive ? "Stopped." : "Closed.", "ok");
       } else if (choice === "report") {
         await fetchReport(ctx);
       } else {
-        if (await sessionRunning(ctx)) {
-          ctx.print("A generation run is using the GPU. Experiments now would compete for GPU memory.", "warn");
-          if (!(await ctx.confirm("Start anyway?"))) return;
+        if (j.expActive) {
+          ctx.print("A batch is already running. Attach (4) to watch it, or Stop (5) it first.", "warn");
+          return;
         }
+        if (!(await gpuFree(ctx, "generation", "Experiments"))) return;
         const check = await ctx.remote(`${RUN_ALL} --check`, { tty: true, display: "check the data" });
-        if (check.code !== 0 && choice === "all") {
+        if (check.code === 130) return; // cancelled with Esc
+        if (check.code === MISSING_DATA && choice === "all") {
           ctx.print("Some experiments are missing data (above). Get it via Datasets / Filter, or choose Run what's ready.", "warn");
           return;
         }
+        if (check.code !== 0 && check.code !== MISSING_DATA) {
+          ctx.print(`The data check failed (exit ${check.code}, above). Sync code (y) and Setup env (e), then try again.`, "error");
+          return;
+        }
         if (!(await ctx.confirm(`Start the experiments in tmux session '${EXP_SESSION}'? (can take a day or more)`))) return;
+        if (j.expSession) {
+          // The last batch's window, kept open so its outcome could be read.
+          const k = await ctx.remote(`tmux kill-session -t ${EXP_SESSION}`, { cd: false, quiet: true });
+          if (k.code !== 0) return;
+          ctx.print("Closed the finished batch's window.", "info");
+        }
         const launch = `bash scripts/remote_experiments.sh${choice === "ready" ? " --skip-missing" : ""}`;
         const r = await ctx.remote(`tmux new-session -d -s ${EXP_SESSION} -c "$PWD" ${q(launch)}`, {
           display: `tmux new-session -d -s ${EXP_SESSION} '${launch}'`,

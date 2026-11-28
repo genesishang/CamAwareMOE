@@ -120,18 +120,59 @@ test("Sync previews changes and copies only after confirmation", async (t) => {
   await tick(200);
   frame = ui.lastFrame()!;
   assert.match(frame, /Copied 2 file\(s\)/);
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 3);
   assert.doesNotMatch(calls[1].remote, / -n /);
+  assert.match(calls[2].remote, /rm -rf src\/camawaremoe\/generation/); // code that moved: old copy removed
+});
+
+test("Sync says when it removed code that moved", async (t) => {
+  const preview = "<f+++++++++ generation/new.py\n";
+  const { runner } = fakeRunner(true, (c) =>
+    c.remote.includes("rm -rf") ? { code: 0, output: "REMOVED src/camawaremoe/generation\n" } : { code: 0, output: preview });
+  const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
+  await tick();
+  ui.stdin.write("y");
+  await tick(200);
+  ui.stdin.write("y");
+  await tick(250);
+  assert.match(ui.lastFrame()!, /Removed the old src\/camawaremoe\/generation/);
 });
 
 test("Full run refuses to start a second run", async (t) => {
-  const { runner, calls } = fakeRunner(true, () => ({ code: 0, output: "SESSION_RUNNING\n" }));
+  const { runner, calls } = fakeRunner(true, () => ({ code: 0, output: "SESSION_OPEN\nGEN_ACTIVE\n" }));
   const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
   await tick();
   ui.stdin.write("f");
   await tick(200);
   assert.match(ui.lastFrame()!, /already active/);
   assert.equal(calls.length, 1); // pre-flight only, nothing launched
+});
+
+test("Full run closes a finished run's window instead of refusing", async (t) => {
+  const { runner, calls } = fakeRunner(true, (c) => (c.remote.includes("pre-flight") || c.remote.includes("SESSION_OPEN")
+    ? { code: 0, output: "SESSION_OPEN\n" } : { code: 0, output: "" }));
+  const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
+  await tick();
+  ui.stdin.write("f");
+  await tick(200);
+  assert.match(ui.lastFrame()!, /Start the full run/);
+  ui.stdin.write("y");
+  await tick(250);
+  const kill = calls.findIndex((c) => c.remote.includes("tmux kill-session -t gen"));
+  const launch = calls.findIndex((c) => c.remote.includes("tmux new-session -d -s gen"));
+  assert.ok(kill >= 0 && launch > kill);
+});
+
+test("Full run warns when an experiment batch is using the GPU", async (t) => {
+  const { runner, calls } = fakeRunner(true, () => ({ code: 0, output: "EXP_ACTIVE\n" }));
+  const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
+  await tick();
+  ui.stdin.write("f");
+  await tick(200);
+  assert.match(ui.lastFrame()!, /experiment batch is using the GPU/);
+  ui.stdin.write("n");
+  await tick(150);
+  assert.ok(!calls.some((c) => c.remote.includes("tmux new-session")));
 });
 
 test("help screen opens and closes", async (t) => {
@@ -349,77 +390,139 @@ test("Connection → Disconnect closes the shared connection", async (t) => {
   assert.match(ui.lastFrame()!, /Disconnected\./);
 });
 
-test("Experiments → Check data runs the data check", async (t) => {
-  const { runner, calls } = fakeRunner(true, (c) =>
-    c.remote.includes("--check") ? { code: 1, output: "  MISSING  r50_asis  needs: vizwiz_cls\n" } : { code: 0, output: "" });
+/** A fake remote for the Experiments menu: job state flags, and the data check's exit code. */
+function expRemote(flags: string, checkCode: number, extra?: (c: Call) => Result | undefined) {
+  return (c: Call): Result => {
+    const e = extra?.(c);
+    if (e) return e;
+    if (c.remote.includes("pgrep")) return { code: 0, output: flags };
+    if (c.remote.includes("run_all --check")) return { code: checkCode, output: checkCode ? "  MISSING  r50_asis\n" : "  ready  r50_asis\n" };
+    return { code: 0, output: "" };
+  };
+}
+
+async function openExperiments(t: TestContext, respond: (c: Call) => Result) {
+  const { runner, calls } = fakeRunner(true, respond);
   const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
   await tick();
   ui.stdin.write("p");
-  await tick();
-  assert.match(ui.lastFrame()!, /Experiments: what should it do/);
-  ui.stdin.write("1"); // Check data
+  await tick(200);
+  return { ui, calls, launched: () => calls.filter((c) => c.remote.includes("tmux new-session")) };
+}
+
+test("Experiments → Check data runs the data check and starts nothing", async (t) => {
+  const { ui, calls, launched } = await openExperiments(t, expRemote("", 3));
+  assert.match(ui.lastFrame()!, /Experiments \(batch: not running\)/);
+  ui.stdin.write("1");
   await tick(200);
   assert.ok(calls.some((c) => c.remote.includes("camawaremoe.train.run_all --check")));
   assert.match(ui.lastFrame()!, /MISSING/);
-  assert.ok(!calls.some((c) => c.remote.includes("tmux new-session")));
+  assert.equal(launched().length, 0);
+});
+
+test("Experiments → Run all starts the batch when the data is ready", async (t) => {
+  const { ui, launched } = await openExperiments(t, expRemote("", 0));
+  ui.stdin.write("2");
+  await tick(250);
+  ui.stdin.write("y");
+  await tick(250);
+  const [launch] = launched();
+  assert.ok(launch && launch.remote.includes("-s exp") && launch.remote.includes("remote_experiments.sh"));
+  assert.ok(!launch.remote.includes("--skip-missing"));
 });
 
 test("Experiments → Run all stops when data is missing", async (t) => {
-  const { runner, calls } = fakeRunner(true, (c) => (c.remote.includes("--check") ? { code: 1, output: "MISSING\n" } : { code: 0, output: "" }));
-  const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
-  await tick();
-  ui.stdin.write("p");
-  await tick();
-  ui.stdin.write("2"); // Run all
+  const { ui, launched } = await openExperiments(t, expRemote("", 3));
+  ui.stdin.write("2");
   await tick(250);
   assert.match(ui.lastFrame()!, /missing data/);
-  assert.ok(!calls.some((c) => c.remote.includes("tmux new-session")));
+  assert.equal(launched().length, 0);
 });
 
-test("Experiments → Run what's ready starts the batch in tmux with --skip-missing", async (t) => {
-  const { runner, calls } = fakeRunner(true, (c) => (c.remote.includes("--check") ? { code: 1, output: "MISSING\n" } : { code: 0, output: "" }));
-  const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
-  await tick();
-  ui.stdin.write("p");
-  await tick();
-  ui.stdin.write("3"); // Run what's ready
+test("Experiments → Run what's ready starts with --skip-missing when data is missing", async (t) => {
+  const { ui, launched } = await openExperiments(t, expRemote("", 3));
+  ui.stdin.write("3");
   await tick(250);
   assert.match(ui.lastFrame()!, /Start the experiments in tmux session 'exp'/);
   ui.stdin.write("y");
   await tick(250);
-  const launch = calls.find((c) => c.remote.includes("tmux new-session"));
-  assert.ok(launch && launch.remote.includes("-s exp") && launch.remote.includes("remote_experiments.sh --skip-missing"));
+  assert.ok(launched()[0]?.remote.includes("remote_experiments.sh --skip-missing"));
 });
 
-test("Experiments offers Attach and Stop while a batch is running", async (t) => {
-  const { runner, calls } = fakeRunner(true, (c) => (c.remote.includes(`has-session -t exp`) ? { code: 0, output: "RUNNING\n" } : { code: 0, output: "" }));
-  const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
-  await tick();
+test("Experiments → Run what's ready refuses when the data check crashed", async (t) => {
+  const { ui, launched } = await openExperiments(t, expRemote("", 1));
+  ui.stdin.write("3");
+  await tick(250);
+  assert.match(ui.lastFrame()!, /data check failed \(exit 1/);
+  assert.equal(launched().length, 0);
+});
+
+test("Experiments keeps its numbers while a batch runs: 2 starts nothing, 5 stops", async (t) => {
+  const { ui, calls, launched } = await openExperiments(t, expRemote("EXP_SESSION\nEXP_ACTIVE\n", 0));
+  assert.match(ui.lastFrame()!, /batch: running/);
+  ui.stdin.write("2"); // Run all
+  await tick(200);
+  assert.match(ui.lastFrame()!, /already running/);
+  assert.equal(launched().length, 0);
   ui.stdin.write("p");
   await tick(200);
-  const frame = ui.lastFrame()!;
-  assert.match(frame, /the batch is running: show it/); // Attach
-  assert.match(frame, /end the batch; finished runs are kept/); // Stop
-  assert.doesNotMatch(frame, /check, train and score everything/); // no Run all while running
-  ui.stdin.write("3"); // Stop
+  ui.stdin.write("5"); // Stop
+  await tick();
+  ui.stdin.write("n"); // decline: nothing is killed
+  await tick(150);
+  assert.ok(!calls.some((c) => c.remote.includes("kill-session")));
+  ui.stdin.write("p");
+  await tick(200);
+  ui.stdin.write("5");
   await tick();
   ui.stdin.write("y");
   await tick(200);
   assert.ok(calls.some((c) => c.remote.includes("tmux kill-session -t exp")));
 });
 
-test("Experiments → Report only rebuilds the report and copies it to the Mac", async (t) => {
-  const { runner, calls } = fakeRunner(true, (c) => {
-    if (c.remote.includes("camawaremoe.eval.report")) return { code: 0, output: "r50_asis vizwiz_cls 1 40.0%\nWrote /home/robel/diffusion/results/summary.csv\n" };
-    return { code: 0, output: "" };
-  });
-  const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
-  await tick();
-  ui.stdin.write("p");
-  await tick();
-  ui.stdin.write("4"); // Report only
+test("Experiments sees a finished batch whose window is still open", async (t) => {
+  const { ui, calls, launched } = await openExperiments(t, expRemote("EXP_SESSION\n", 0));
+  assert.match(ui.lastFrame()!, /batch: finished, window open/);
+  ui.stdin.write("2"); // Run all: the finished window is closed, then a new batch starts
+  await tick(250);
+  ui.stdin.write("y");
+  await tick(250);
+  const kill = calls.findIndex((c) => c.remote.includes("tmux kill-session -t exp"));
+  assert.ok(kill >= 0 && calls.indexOf(launched()[0]) > kill);
+});
+
+test("Experiments warns before training while a generation run is using the GPU", async (t) => {
+  const { ui, launched } = await openExperiments(t, expRemote("GEN_SESSION\nGEN_ACTIVE\n", 0));
+  ui.stdin.write("2");
+  await tick(200);
+  assert.match(ui.lastFrame()!, /generation run is using the GPU/);
+  ui.stdin.write("n");
+  await tick(150);
+  assert.equal(launched().length, 0);
+});
+
+test("Experiments → Report only copies the report into the results folder", async (t) => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "camaware-results-"));
+  process.env.CAMAWARE_RESULTS_DIR = dir;
+  t.after(() => delete process.env.CAMAWARE_RESULTS_DIR);
+  const { ui, calls } = await openExperiments(t, expRemote("", 0, (c) => (c.remote.includes("camawaremoe.eval.report")
+    ? { code: 0, output: "r50_asis vizwiz_cls 1 40.0%\n\nWrote /home/robel/my project/results/summary.csv\n" } : undefined)));
+  ui.stdin.write("6");
   await tick(250);
   const rsync = calls.find((c) => c.cmd === "rsync");
-  assert.ok(rsync && rsync.remote.includes("/home/robel/diffusion/results/summary.csv") && rsync.remote.includes("results/summary.csv"));
-  assert.match(ui.lastFrame()!, /Report: results\/summary\.csv/);
+  assert.ok(rsync, "rsync was called");
+  assert.ok(rsync.remote.includes(":/home/robel/my project/results/summary.csv")); // a path with a space
+  assert.ok(rsync.remote.endsWith(path.join(dir, "summary.csv"))); // into the results folder, not the repo
+});
+
+test("Experiments → Report only says when there are no results yet", async (t) => {
+  const { ui, calls } = await openExperiments(t, expRemote("", 0, (c) => (c.remote.includes("camawaremoe.eval.report")
+    ? { code: 1, output: "No results under /home/robel/diffusion/data/runs yet.\n" } : undefined)));
+  ui.stdin.write("6");
+  await tick(250);
+  assert.match(ui.lastFrame()!, /No results yet/);
+  assert.ok(!calls.some((c) => c.cmd === "rsync"));
 });
