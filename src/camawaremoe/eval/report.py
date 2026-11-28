@@ -37,26 +37,35 @@ def summarize(runs_root):
     return rows
 
 
-def main():
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--runs", default="runs", help="runs folder (default: <data root>/runs)")
-    p.add_argument("--out", default=str(REPO_ROOT / "results" / "summary.csv"))
-    args = p.parse_args()
+DEFAULT_OUT = REPO_ROOT / "results" / "summary.csv"
 
-    rows = summarize(resolve_data_path(args.runs))
+
+def write_report(runs_root, out=DEFAULT_OUT, log=print):
+    """Summarize the runs, write the CSV and print the table. Returns the rows ([] if no results)."""
+    rows = summarize(runs_root)
     if not rows:
-        raise SystemExit(f"No results under {resolve_data_path(args.runs)} yet.")
-    out = resolve_data_path(args.out)
+        log(f"No results under {runs_root} yet.")
+        return rows
+    out = resolve_data_path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     with open(out, "w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=list(rows[0]))
         writer.writeheader()
         writer.writerows(rows)
-
-    print(f"{'experiment':24s} {'dataset':24s} {'seeds':>5s} {'top-1':>7s} {'top-5':>7s}")
+    log(f"{'experiment':24s} {'dataset':24s} {'seeds':>5s} {'top-1':>7s} {'top-5':>7s}")
     for r in rows:
-        print(f"{r['experiment']:24s} {r['dataset']:24s} {r['seeds']:5d} {r['top1']:7.1%} {r['top5']:7.1%}")
-    print(f"\nWrote {out}")
+        log(f"{r['experiment']:24s} {r['dataset']:24s} {r['seeds']:5d} {r['top1']:7.1%} {r['top5']:7.1%}")
+    log(f"\nWrote {out}")
+    return rows
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--runs", default="runs", help="runs folder (default: <data root>/runs)")
+    p.add_argument("--out", default=str(DEFAULT_OUT))
+    args = p.parse_args()
+    if not write_report(resolve_data_path(args.runs), args.out):
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

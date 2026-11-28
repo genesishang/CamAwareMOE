@@ -202,6 +202,13 @@ uv run python -m camawaremoe.train --config configs/experiments/r50_ft_i2i.yaml 
 uv run python -m camawaremoe.eval.report                                       # compare everything
 ```
 
+To run **every** experiment in one go: `uv run python -m camawaremoe.train.run_all`. It first checks
+that each experiment's data is there (`--check` does only that) and stops if any is missing, saying
+how to get it (`--skip-missing` runs just the ready ones). It then trains and scores each experiment
+in turn, as-is baselines first, and writes `results/summary.csv`. Re-running resumes. On the remote,
+use **Experiments** (`p`) in the remote UI: it runs the batch in tmux (`scripts/remote_experiments.sh`)
+and **Report only** copies the report back to your Mac.
+
 The full set of experiments, and the question each one answers, is in `EXPERIMENT_CHOICES.md`
 (section 7). In short: as-is baselines; `r50_ft_i2i` (the fair baseline); `_camsim`, `_corrupt` and
 `_degraded` (which damage helps); `r50_ft_es`, `_i2i_es` and `_i2i_camsim_es` (real camera photos

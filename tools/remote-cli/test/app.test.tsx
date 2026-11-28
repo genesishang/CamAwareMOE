@@ -348,3 +348,78 @@ test("Connection → Disconnect closes the shared connection", async (t) => {
   assert.equal(calls[0].cmd, "ssh");
   assert.match(ui.lastFrame()!, /Disconnected\./);
 });
+
+test("Experiments → Check data runs the data check", async (t) => {
+  const { runner, calls } = fakeRunner(true, (c) =>
+    c.remote.includes("--check") ? { code: 1, output: "  MISSING  r50_asis  needs: vizwiz_cls\n" } : { code: 0, output: "" });
+  const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
+  await tick();
+  ui.stdin.write("p");
+  await tick();
+  assert.match(ui.lastFrame()!, /Experiments: what should it do/);
+  ui.stdin.write("1"); // Check data
+  await tick(200);
+  assert.ok(calls.some((c) => c.remote.includes("camawaremoe.train.run_all --check")));
+  assert.match(ui.lastFrame()!, /MISSING/);
+  assert.ok(!calls.some((c) => c.remote.includes("tmux new-session")));
+});
+
+test("Experiments → Run all stops when data is missing", async (t) => {
+  const { runner, calls } = fakeRunner(true, (c) => (c.remote.includes("--check") ? { code: 1, output: "MISSING\n" } : { code: 0, output: "" }));
+  const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
+  await tick();
+  ui.stdin.write("p");
+  await tick();
+  ui.stdin.write("2"); // Run all
+  await tick(250);
+  assert.match(ui.lastFrame()!, /missing data/);
+  assert.ok(!calls.some((c) => c.remote.includes("tmux new-session")));
+});
+
+test("Experiments → Run what's ready starts the batch in tmux with --skip-missing", async (t) => {
+  const { runner, calls } = fakeRunner(true, (c) => (c.remote.includes("--check") ? { code: 1, output: "MISSING\n" } : { code: 0, output: "" }));
+  const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
+  await tick();
+  ui.stdin.write("p");
+  await tick();
+  ui.stdin.write("3"); // Run what's ready
+  await tick(250);
+  assert.match(ui.lastFrame()!, /Start the experiments in tmux session 'exp'/);
+  ui.stdin.write("y");
+  await tick(250);
+  const launch = calls.find((c) => c.remote.includes("tmux new-session"));
+  assert.ok(launch && launch.remote.includes("-s exp") && launch.remote.includes("remote_experiments.sh --skip-missing"));
+});
+
+test("Experiments offers Attach and Stop while a batch is running", async (t) => {
+  const { runner, calls } = fakeRunner(true, (c) => (c.remote.includes(`has-session -t exp`) ? { code: 0, output: "RUNNING\n" } : { code: 0, output: "" }));
+  const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
+  await tick();
+  ui.stdin.write("p");
+  await tick(200);
+  const frame = ui.lastFrame()!;
+  assert.match(frame, /the batch is running: show it/); // Attach
+  assert.match(frame, /end the batch; finished runs are kept/); // Stop
+  assert.doesNotMatch(frame, /check, train and score everything/); // no Run all while running
+  ui.stdin.write("3"); // Stop
+  await tick();
+  ui.stdin.write("y");
+  await tick(200);
+  assert.ok(calls.some((c) => c.remote.includes("tmux kill-session -t exp")));
+});
+
+test("Experiments → Report only rebuilds the report and copies it to the Mac", async (t) => {
+  const { runner, calls } = fakeRunner(true, (c) => {
+    if (c.remote.includes("camawaremoe.eval.report")) return { code: 0, output: "r50_asis vizwiz_cls 1 40.0%\nWrote /home/robel/diffusion/results/summary.csv\n" };
+    return { code: 0, output: "" };
+  });
+  const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
+  await tick();
+  ui.stdin.write("p");
+  await tick();
+  ui.stdin.write("4"); // Report only
+  await tick(250);
+  const rsync = calls.find((c) => c.cmd === "rsync");
+  assert.ok(rsync && rsync.remote.includes("/home/robel/diffusion/results/summary.csv") && rsync.remote.includes("results/summary.csv"));
+  assert.match(ui.lastFrame()!, /Report: results\/summary\.csv/);
+});

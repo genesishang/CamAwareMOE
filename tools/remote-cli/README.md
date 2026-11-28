@@ -23,6 +23,7 @@ On first launch it asks for your user, host, port and remote folder, and saves t
 | `t` | Status | Live progress bar, img/h, ETA, peak VRAM, GPU use, last log lines (refreshes every 5 s; `p` = pilot) |
 | `a` | Attach | Opens the run's tmux window. Detach with Ctrl+b then d (Ctrl+c there stops the run) |
 | `l` | Filter | CLIP filter: report pass rates, or apply (keep best 500/class, move the rest to `rejected/`) |
+| `p` | Experiments | **Check data** (which experiments are ready, how to get missing data), **Run all** / **Run what's ready** (checks the data, then trains and scores every experiment in tmux session `exp` and writes `results/summary.csv`; resumable; a day or more), **Attach** / **Stop** while running, **Report only** (rebuilds the report and copies `results/summary.csv` to your Mac) |
 | `g` | Download | Copies results to your Mac: reports, the training set, rejected images, the pilot, or any path. Runs land in your local data folder at the same path as on the server. Shows size first, checks free disk, resumable |
 | `x` | Stop run | Stops the full run cleanly; finished images are kept and Full run resumes |
 | `k` | SSH key setup | Creates a key and installs it on the remote so you never type the password again |

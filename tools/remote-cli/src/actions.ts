@@ -61,6 +61,41 @@ async function sessionRunning(ctx: Ctx): Promise<boolean> {
   return r.output.includes("RUNNING");
 }
 
+const EXP_SESSION = "exp";
+const RUN_ALL = "uv run python -m camawaremoe.train.run_all";
+
+async function expRunning(ctx: Ctx): Promise<boolean> {
+  const r = await ctx.remote(`tmux has-session -t ${EXP_SESSION} 2>/dev/null && echo RUNNING || true`, { cd: false, quiet: true, hint: false });
+  return r.output.includes("RUNNING");
+}
+
+async function attachExperiments(ctx: Ctx): Promise<void> {
+  await ctx.interactive(
+    "Showing the experiments. Detach with Ctrl+b, then d (they keep going).",
+    "ssh",
+    [...sshBase(ctx.cfg), "-tt", target(ctx.cfg), `tmux attach -t ${EXP_SESSION}`],
+  );
+  ctx.print("Detached. Press p again to check on the experiments.", "info");
+}
+
+/** Rebuild results/summary.csv on the remote and copy it into this repo's results/. */
+async function fetchReport(ctx: Ctx): Promise<void> {
+  const r = await ctx.remote("uv run python -m camawaremoe.eval.report");
+  const remotePath = r.output.match(/Wrote (\S+summary\.csv)/)?.[1];
+  if (r.code !== 0 || !remotePath) {
+    if (r.code !== 0) ctx.print("No results yet: run some experiments first.", "warn");
+    return;
+  }
+  const local = path.join(REPO_ROOT, "results", "summary.csv");
+  fs.mkdirSync(path.dirname(local), { recursive: true });
+  const f = await ctx.exec("copy the report to your Mac", "rsync", fetchArgs(ctx.cfg, remotePath, local), { quiet: true });
+  if (f.code !== 0) {
+    ctx.print(f.output.trim(), "error");
+    return;
+  }
+  ctx.print(`Report: ${path.relative(REPO_ROOT, local)} (in git: commit it to share the results)`, "ok");
+}
+
 /** Build a manifest; if it conflicts with an existing pilot manifest, offer --force. */
 async function buildManifest(ctx: Ctx, pilot: boolean): Promise<boolean> {
   // img2img configs need their source photos prepared first (a no-op for text-to-image configs).
@@ -583,6 +618,68 @@ export const ACTIONS: Action[] = [
       const flags = mode === "apply" ? "" : mode === "pilot" ? "--pilot --no-move" : "--no-move";
       const r = await ctx.remote(gen(ctx, "filter", flags), { tty: true });
       if (r.code === 0) ctx.print("Filter finished.", "ok");
+    },
+  },
+  {
+    id: "experiments", key: "p", label: "Experiments", needsConnection: true,
+    summary: "Check the data, train and score every experiment, write the report",
+    help: [
+      "Check data: lists every experiment as ready or missing data, and how to get what's missing.",
+      `Run all: checks the data, then trains and scores every experiment in a tmux session named '${EXP_SESSION}'`,
+      "(survives logout), then writes results/summary.csv. Expect a day or more for the full set.",
+      "Re-running resumes: finished runs are skipped, a stopped one continues from its last epoch.",
+      "Run what's ready: the same, skipping experiments whose data is missing.",
+      "Attach shows the batch (detach: Ctrl+b then d). Report only rebuilds the report from the runs",
+      "so far and copies results/summary.csv to your Mac. Stop ends the batch (progress is kept).",
+    ],
+    async run(ctx) {
+      const running = await expRunning(ctx);
+      const choice = await ctx.choose("Experiments: what should it do?", [
+        { label: "Check data", value: "check", hint: "which experiments can run; changes nothing" },
+        ...(running
+          ? [
+            { label: "Attach", value: "attach", hint: "the batch is running: show it (detach: Ctrl+b, d)" },
+            { label: "Stop", value: "stop", hint: "end the batch; finished runs are kept" },
+          ]
+          : [
+            { label: "Run all", value: "all", hint: "check, train and score everything, report (tmux)" },
+            { label: "Run what's ready", value: "ready", hint: "the same, skipping experiments missing data" },
+          ]),
+        { label: "Report only", value: "report", hint: "rebuild results/summary.csv and copy it to your Mac" },
+      ]);
+      if (choice === null) return;
+      if (choice === "check") {
+        await ctx.remote(`${RUN_ALL} --check`, { tty: true });
+      } else if (choice === "attach") {
+        await attachExperiments(ctx);
+      } else if (choice === "stop") {
+        if (!(await ctx.confirm("Stop the experiments? (Finished runs are kept; Run all resumes.)"))) return;
+        const r = await ctx.remote(
+          `tmux send-keys -t ${EXP_SESSION} C-c; sleep 5; tmux kill-session -t ${EXP_SESSION} 2>/dev/null; true`,
+          { cd: false, display: `stop tmux session '${EXP_SESSION}'` },
+        );
+        if (r.code === 0) ctx.print("Stopped.", "ok");
+      } else if (choice === "report") {
+        await fetchReport(ctx);
+      } else {
+        if (await sessionRunning(ctx)) {
+          ctx.print("A generation run is using the GPU. Experiments now would compete for GPU memory.", "warn");
+          if (!(await ctx.confirm("Start anyway?"))) return;
+        }
+        const check = await ctx.remote(`${RUN_ALL} --check`, { tty: true, display: "check the data" });
+        if (check.code !== 0 && choice === "all") {
+          ctx.print("Some experiments are missing data (above). Get it via Datasets / Filter, or choose Run what's ready.", "warn");
+          return;
+        }
+        if (!(await ctx.confirm(`Start the experiments in tmux session '${EXP_SESSION}'? (can take a day or more)`))) return;
+        const launch = `bash scripts/remote_experiments.sh${choice === "ready" ? " --skip-missing" : ""}`;
+        const r = await ctx.remote(`tmux new-session -d -s ${EXP_SESSION} -c "$PWD" ${q(launch)}`, {
+          display: `tmux new-session -d -s ${EXP_SESSION} '${launch}'`,
+        });
+        if (r.code !== 0) return;
+        ctx.print("Started. You can quit this UI: the experiments keep going on the remote.", "ok");
+        await attachExperiments(ctx);
+      }
     },
   },
   {
