@@ -8,8 +8,18 @@ evaluation can break results down by. Meta values are plain values or lists of f
                        img2img images by source photo, so a photo never spans two splits.
                        meta: origin (run name), source_flaws (QualityIssues flags with >= 3 of 5 votes)
     kind: vizwiz_cls   VizWiz-Classification, test only. meta: flaws (its quality flags)
-    kind: imagenet_es  ImageNet-ES, our 55 overlapping classes, test only.
-                       meta: mode, light, iso, shutter ("1/60"), aperture
+    kind: imagenet_es  ImageNet-ES, our 55 overlapping classes. es-test is test only and used whole;
+                       es-val can be trained on: split by source photo with val_frac/test_frac,
+                       dropping any source photo that es-test also has.
+                       meta: origin, mode, light, iso, shutter ("1/60"), aperture, real_camera
+    kind: mix          several data configs stacked (parts: [name, ...], loaded by name). Each image
+                       keeps its part's meta, so "origin" tells the parts apart.
+
+Images with meta real_camera (ImageNet-ES) are real camera shots: a degrading train transform
+crops and flips them but never adds damage, and gives them unknown (NaN) quality labels.
+
+A data config can set loss_classes: covered, so training computes the loss only over the classes
+its training images contain (ImageNet-ES alone covers 55 of 200; see train/loop.py).
 """
 
 import hashlib
@@ -36,7 +46,9 @@ class Item:
 
 
 class ImageDataset(Dataset):
-    """Items as (image tensor, training target, index); look up dataset.items[index] for the rest."""
+    """Items as (image tensor, training target, index); look up dataset.items[index] for the rest.
+    With a degrading train transform (see transforms.py) each item also carries its quality labels:
+    (image tensor, training target, index, quality)."""
 
     def __init__(self, name, items, transform):
         self.name, self.items, self.transform = name, items, transform
@@ -47,7 +59,13 @@ class ImageDataset(Dataset):
     def __getitem__(self, i):
         item = self.items[i]
         image = Image.open(item.path).convert("RGB")
-        return self.transform(image), item.labels[0], i
+        if getattr(self.transform, "takes_index", False):   # a Degrade: fixed damage needs the index
+            out = self.transform(image, i, damage=not item.meta.get("real_camera"))
+        else:
+            out = self.transform(image)
+        if isinstance(out, tuple):
+            return out[0], item.labels[0], i, out[1]
+        return out, item.labels[0], i
 
 
 def class_names():
@@ -119,24 +137,46 @@ def shutter_label(seconds):
 
 
 def imagenet_es_items(cfg, split):
+    """es-test: the whole split, for split "test" only. es-val: split by source photo, minus any
+    source photo es-test also has, so nothing trained on is ever tested on."""
     from .imagenet_es import scan
 
-    if split != "test":
-        raise ValueError("ImageNet-ES is used as a test set only")
+    splits = tuple(cfg["splits"])
+    if "es-test" in splits and (split != "test" or len(splits) > 1):
+        raise ValueError("ImageNet-ES es-test is a test set only: train on es-val (configs/data/es_val_train.yaml)")
     root = resolve_data_path(cfg["root"])
-    items = []
-    for r in scan(root, splits=tuple(cfg["splits"]), ours_only=True):
-        if r["mode"] not in cfg["modes"]:
-            continue
-        meta = {"mode": r["mode"], "light": r["light"], "iso": r["iso"], "aperture": r["aperture"],
-                "shutter": shutter_label(r["shutter_s"]) if r["shutter_s"] else None}
-        items.append(Item(root / r["path"], [r["label"]], meta))
-    if not items:
+    rows = [r for r in scan(root, splits=splits, ours_only=True) if r["mode"] in cfg["modes"]]
+    if not rows:
         raise FileNotFoundError(f"No ImageNet-ES images in {root}: run scripts/download_imagenet_es.sh first.")
+    if splits == ("es-val",):
+        in_test = {r["source_image"] for r in scan(root, splits=("es-test",))}
+        rows = [r for r in rows if r["source_image"] not in in_test
+                and split_of(f"es:{r['source_image']}", cfg.get("val_frac", 0.1), cfg.get("test_frac", 0.0)) == split]
+    items = []
+    for r in rows:
+        meta = {"origin": "imagenet_es", "mode": r["mode"], "light": r["light"], "iso": r["iso"],
+                "aperture": r["aperture"], "shutter": shutter_label(r["shutter_s"]) if r["shutter_s"] else None,
+                "real_camera": True}
+        items.append(Item(root / r["path"], [r["label"]], meta))
     return items
 
 
-KINDS = {"synthetic": synthetic_items, "vizwiz_cls": vizwiz_cls_items, "imagenet_es": imagenet_es_items}
+def mix_items(cfg, split):
+    """The parts' items for this split, stacked. A part with nothing for a split (e.g. no test
+    slice) adds nothing."""
+    items = []
+    for part in cfg["parts"]:
+        items += KINDS[part["kind"]](part, split)
+    return items
+
+
+def covered_classes(dataset):
+    """Sorted labels the dataset's items train on (each item's first label)."""
+    return sorted({it.labels[0] for it in dataset.items})
+
+
+KINDS = {"synthetic": synthetic_items, "vizwiz_cls": vizwiz_cls_items, "imagenet_es": imagenet_es_items,
+         "mix": mix_items}
 
 
 def get_dataset(cfg, split, transform):

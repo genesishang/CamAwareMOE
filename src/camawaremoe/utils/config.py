@@ -6,6 +6,7 @@ Generation steps take one config file (configs/generate/*.yaml). Training takes 
     model: resnet50                        # configs/model/resnet50.yaml
     data: synth_i2i_v1                     # configs/data/synth_i2i_v1.yaml: training data
     train: finetune_short                  # configs/train/finetune_short.yaml
+                                           #   (may name camera_sim: configs/sim/, corruptions: configs/corrupt/)
     eval: [vizwiz_cls, imagenet_es_test]   # configs/data/...: test sets to score on
     seeds: [0, 1, 2]
 
@@ -37,6 +38,9 @@ def load_experiment(path):
     path = resolve_repo_path(path)
     exp = load_config(path)
     train = load_piece("train", exp["train"])
+    for key, folder in (("camera_sim", "sim"), ("corruptions", "corrupt")):   # degradation pieces, by name
+        if isinstance(train.get(key), str):
+            train[key] = load_piece(folder, train[key])
     if train["epochs"] > 0 and not exp.get("data"):
         raise ValueError(f"{path}: training needs 'data'")
     return {
@@ -44,6 +48,14 @@ def load_experiment(path):
         "seeds": exp.get("seeds", [0]),
         "model": load_piece("model", exp["model"]),
         "train": train,
-        "data": load_piece("data", exp["data"]) if exp.get("data") else None,
-        "eval": [load_piece("data", name) for name in exp.get("eval", [])],
+        "data": load_data(exp["data"]) if exp.get("data") else None,
+        "eval": [load_data(name) for name in exp.get("eval", [])],
     }
+
+
+def load_data(name):
+    """configs/data/<name>.yaml; a kind: mix config gets its parts loaded by name too."""
+    cfg = load_piece("data", name)
+    if cfg.get("kind") == "mix":
+        cfg["parts"] = [load_data(part) if isinstance(part, str) else part for part in cfg["parts"]]
+    return cfg

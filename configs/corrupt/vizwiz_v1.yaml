@@ -1,0 +1,16 @@
+# Corruptions (camawaremoe.data.corruptions): picture-taking mistakes the camera simulator can't
+# make, each labelled with its VizWiz flag. Applied to the full photo, before the crop to model size.
+# Dark, bright and motion blur come from the camera simulator (configs/sim/) instead.
+# The strengths below are first guesses. Never edit after a run has used it: copy to vizwiz_v2.yaml.
+
+framing:                # FRM: off-centre crop pushed against one side
+  p: 0.15
+  keep: [0.3, 0.6]      # share of the photo's area kept
+occlusion:              # OBS: finger-like shape reaching in from an edge
+  p: 0.15
+  width: [0.12, 0.3]    # finger width, as a share of the photo's shorter side
+  reach: [0.25, 0.6]    # how far it reaches in, same unit
+  blur: 0.25            # edge softness, as a share of the finger width (too close to focus)
+rotation:               # ROT: phone held sideways or upside down
+  p: 0.15
+  angles: [90, 180, 270]

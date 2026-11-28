@@ -53,9 +53,9 @@ def main():
         writer.writeheader()
         writer.writerows(rows)
 
-    print(f"{'experiment':24s} {'dataset':18s} {'seeds':>5s} {'top-1':>7s} {'top-5':>7s}")
+    print(f"{'experiment':24s} {'dataset':24s} {'seeds':>5s} {'top-1':>7s} {'top-5':>7s}")
     for r in rows:
-        print(f"{r['experiment']:24s} {r['dataset']:18s} {r['seeds']:5d} {r['top1']:7.1%} {r['top5']:7.1%}")
+        print(f"{r['experiment']:24s} {r['dataset']:24s} {r['seeds']:5d} {r['top1']:7.1%} {r['top5']:7.1%}")
     print(f"\nWrote {out}")
 
 

@@ -1,6 +1,7 @@
 """A real (tiny) training run on CPU: fake images, an untrained ResNet-18 at 32 px, a few batches."""
 
 import json
+import math
 
 import torch
 
@@ -51,6 +52,58 @@ def test_more_epochs_resume_and_a_finished_run_is_skipped(fake_data):
     assert epochs_logged(run_dir) == [1, 2] and "Resuming after epoch 1" in logs
     run(experiment(2, [VIZWIZ]), 0, run_dir, CPU, limit_batches=1, log=logs.append)
     assert logs[-1].startswith("Already done")
+
+
+def test_training_with_degraded_images(fake_data):
+    from camawaremoe.utils.config import load_piece
+
+    cfg = experiment(1, [])
+    cfg["train"] = {**cfg["train"], "camera_sim": load_piece("sim", "phone_v2"),
+                    "corruptions": load_piece("corrupt", "vizwiz_v1")}
+    run_dir = fake_data["root"] / "runs/degraded/seed0"
+    run(cfg, 0, run_dir, CPU, limit_batches=2, log=lambda s: None)
+    assert epochs_logged(run_dir) == [1] and (run_dir / "done").exists()
+    clean = json.loads((run_dir / "metrics/fake_t2i.json").read_text())
+    degraded = json.loads((run_dir / "metrics/fake_t2i_degraded.json").read_text())
+    assert clean["n"] == degraded["n"] > 0 and degraded["dataset"] == "fake_t2i_degraded"
+
+
+def test_loss_over_covered_classes_leaves_the_other_head_rows_alone(fake_data):
+    from camawaremoe.data.datasets import covered_classes, get_dataset
+    from camawaremoe.data.transforms import build_transform
+    from camawaremoe.train.loop import train_one_epoch
+
+    es_val = {"name": "es_val", "kind": "imagenet_es", "root": "imagenet_es", "splits": ["es-val"],
+              "modes": ["param_control", "auto_exposure"], "val_frac": 0.1, "test_frac": 0.0}
+    cfg = experiment(1, [])
+    model = build_model(cfg["model"])
+    dataset = get_dataset(es_val, "train", build_transform(cfg["model"], train=True))
+    covered = torch.tensor(covered_classes(dataset))
+    before = model.fc.bias.detach().clone()  # the fake photos are flat colours, so only biases get a gradient
+    loader = torch.utils.data.DataLoader(dataset, batch_size=8, shuffle=True)
+    loss_fn = torch.nn.CrossEntropyLoss(label_smoothing=0.1)
+    optimizer = torch.optim.SGD(model.parameters(), lr=0.1)
+    scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lambda step: 1.0)
+    loss = train_one_epoch(model, loader, 2, loss_fn, optimizer, scheduler, CPU, covered)
+    assert math.isfinite(loss)
+    changed = model.fc.bias.detach() != before
+    assert changed[covered].all() and changed.sum() == len(covered)  # only the covered rows learned
+
+
+def test_training_on_the_mix_and_on_es_val_alone(fake_data):
+    es_val = {"name": "es_val", "kind": "imagenet_es", "root": "imagenet_es", "splits": ["es-val"],
+              "modes": ["param_control", "auto_exposure"], "val_frac": 0.1, "test_frac": 0.0,
+              "loss_classes": "covered"}
+    logs = []
+    cfg = {**experiment(1, []), "experiment": "es_only", "data": es_val}
+    run(cfg, 0, fake_data["root"] / "runs/es_only/seed0", CPU, limit_batches=1, log=logs.append)
+    assert any("Loss over the 2 classes" in line for line in logs)
+    assert any("no test images" in line for line in logs)
+    assert (fake_data["root"] / "runs/es_only/seed0/done").exists()
+    mix = {"name": "mix", "kind": "mix", "parts": [T2I, es_val], "breakdowns": ["origin"]}
+    run({**experiment(1, []), "experiment": "mix", "data": mix}, 0, fake_data["root"] / "runs/mix/seed0", CPU,
+        limit_batches=1, log=lambda s: None)
+    assert json.loads((fake_data["root"] / "runs/mix/seed0/metrics/mix.json").read_text())["n"] > 0
 
 
 def test_head_learns_faster_than_backbone():

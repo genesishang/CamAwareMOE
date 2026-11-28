@@ -1,0 +1,12 @@
+# ImageNet-ES es-val as training data: real camera/lighting shifts on our 55 overlapping classes.
+# Split 90/10 by source photo (all ~70 shots of a photo stay together); no test slice, since es-test
+# (imagenet_es_test.yaml) is the ImageNet-ES test. Source photos es-test also has are dropped.
+# Real camera shots: a degrading recipe never adds damage to them. See EXPERIMENT_CHOICES.md 7.2.
+kind: imagenet_es
+root: imagenet_es
+splits: [es-val]
+modes: [param_control, auto_exposure]
+val_frac: 0.1
+test_frac: 0.0
+loss_classes: covered          # trained alone, the loss covers only its 55 classes (a mix ignores this)
+breakdowns: [mode, light, iso, shutter, aperture]

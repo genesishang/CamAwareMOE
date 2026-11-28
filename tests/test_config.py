@@ -33,3 +33,16 @@ def test_mistakes_are_explained(tmp_path):
         load_experiment(write(tmp_path, {"model": "resnet50", "train": "finetune_short"}))
     with pytest.raises(FileNotFoundError, match="Available in configs/model/: .*resnet50"):
         load_experiment(write(tmp_path, {"model": "resnet5", "train": "none"}))
+
+
+def test_degradation_pieces_are_loaded_by_name(tmp_path):
+    cfg = load_experiment(write(tmp_path, {"model": "resnet50", "data": "synth_i2i_v1", "train": "finetune_degraded"}))
+    assert cfg["train"]["camera_sim"]["name"] == "phone_v2" and "iso" in cfg["train"]["camera_sim"]
+    assert cfg["train"]["corruptions"]["name"] == "vizwiz_v1" and cfg["train"]["corruptions"]["rotation"]["p"] > 0
+
+
+def test_mix_parts_are_loaded_by_name(tmp_path):
+    cfg = load_experiment(write(tmp_path, {"model": "resnet50", "data": "synth_i2i_es", "train": "finetune_camsim"}))
+    assert [p["name"] for p in cfg["data"]["parts"]] == ["synth_i2i_v1", "es_val_train"]
+    assert cfg["data"]["parts"][1]["kind"] == "imagenet_es" and "loss_classes" not in cfg["data"]
+

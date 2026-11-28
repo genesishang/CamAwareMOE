@@ -18,3 +18,7 @@ shake_spread: 0.8           # log-normal spread of the shake speed between shots
 shot_noise: 2.0e-4          # light-dependent noise variance per unit signal, at ISO 50
 read_noise: 1.0e-7          # constant noise variance, at ISO 50 (both grow with ISO)
 jpeg_quality: [60, 95]
+
+# When a shot is labelled with a VizWiz flag (sim.flaws): motion blur longer than blur_px (at 224 px
+# across) is BLR, ev below dark_ev is DRK, above bright_ev is BRT. Added before any run used this file.
+flaw_thresholds: {blur_px: 3.0, dark_ev: -1.0, bright_ev: 1.0}

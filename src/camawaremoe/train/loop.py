@@ -5,8 +5,9 @@ Everything goes to the run folder, <data root>/runs/<experiment>/seed<k>/:
     config.yaml        the experiment as run (all pieces merged)
     train_log.jsonl    one line per epoch: loss, val top-1, learning rate, time
     last.pt            model + optimizer state after the latest epoch (to resume)
-    best.pt            model weights from the epoch with the best synthetic-val top-1
-    metrics/<dataset>.json
+    best.pt            model weights from the epoch with the best synthetic-val top-1 (degraded val
+                       when the recipe degrades images)
+    metrics/<dataset>.json   (a degrading recipe also writes metrics/<data>_degraded.json)
     done               written once every eval dataset is scored; a finished run is skipped
 """
 
@@ -22,8 +23,8 @@ import torch
 import yaml
 from torch.utils.data import DataLoader
 
-from ..data.datasets import get_dataset
-from ..data.transforms import build_transform
+from ..data.datasets import covered_classes, get_dataset
+from ..data.transforms import build_degraded_eval, build_transform, degrades
 from ..eval.evaluate import evaluate, predict_top5, score
 from ..models import build_model
 from ..utils.device import autocast
@@ -48,12 +49,17 @@ def run(cfg, seed, run_dir, device, limit_batches=None, log=print):
 # --- training ---------------------------------------------------------------------------------
 
 def fit(model, cfg, run_dir, device, limit_batches, log):
-    """Train for cfg["train"]["epochs"], resuming from last.pt; leaves the model at its best epoch."""
+    """Train for cfg["train"]["epochs"], resuming from last.pt; leaves the model at its best epoch.
+    The best epoch is picked on the training data's val split (synthetic val, plus es-val's 10% when
+    ImageNet-ES is in the data)."""
     model_cfg, train_cfg = cfg["model"], cfg["train"]
     epochs, batch_size, workers = train_cfg["epochs"], model_cfg["batch_size"], train_cfg["num_workers"]
 
-    train_set = get_dataset(cfg["data"], "train", build_transform(model_cfg, train=True))
-    val_set = get_dataset(cfg["data"], "val", build_transform(model_cfg, train=False))
+    train_set = get_dataset(cfg["data"], "train", build_transform(model_cfg, train=True, degrade=train_cfg))
+    # With a degrading recipe the best epoch is picked on degraded val, damaged the same way every epoch.
+    val_transform = (build_degraded_eval(model_cfg, train_cfg) if degrades(train_cfg)
+                     else build_transform(model_cfg, train=False))
+    val_set = get_dataset(cfg["data"], "val", val_transform)
     log(f"Training on {cfg['data']['name']}: {len(train_set)} train, {len(val_set)} val images")
     loader = DataLoader(train_set, batch_size=batch_size, shuffle=True, num_workers=workers, drop_last=True)
     steps = min(len(loader), limit_batches or len(loader))
@@ -61,13 +67,17 @@ def fit(model, cfg, run_dir, device, limit_batches, log):
     optimizer = make_optimizer(model, model_cfg["optimizer"])
     scheduler = make_scheduler(optimizer, epochs * steps, round(train_cfg["warmup_epochs"] * steps))
     loss_fn = torch.nn.CrossEntropyLoss(label_smoothing=train_cfg["label_smoothing"])
+    covered = None
+    if cfg["data"].get("loss_classes") == "covered":
+        covered = torch.tensor(covered_classes(train_set), device=device)
+        log(f"Loss over the {len(covered)} classes the training data covers (validation still scores all)")
     done_epochs, best = load_checkpoint(run_dir / "last.pt", model, optimizer, scheduler, device)
     if done_epochs:
         log(f"Resuming after epoch {done_epochs}")
 
     for epoch in range(done_epochs + 1, epochs + 1):
         start = time.time()
-        loss = train_one_epoch(model, loader, steps, loss_fn, optimizer, scheduler, device)
+        loss = train_one_epoch(model, loader, steps, loss_fn, optimizer, scheduler, device, covered)
         val_top1 = validate(model, val_set, device, batch_size, workers)
         log_epoch(run_dir, log, epoch, epochs, loss, val_top1, scheduler.get_last_lr()[-1], time.time() - start)
         if val_top1 >= best:
@@ -78,16 +88,25 @@ def fit(model, cfg, run_dir, device, limit_batches, log):
     model.load_state_dict(torch.load(run_dir / "best.pt", map_location=device))
 
 
-def train_one_epoch(model, loader, steps, loss_fn, optimizer, scheduler, device):
-    """Returns the mean training loss."""
+def train_one_epoch(model, loader, steps, loss_fn, optimizer, scheduler, device, covered=None):
+    """Returns the mean training loss. covered: class indices the loss is limited to (None = all).
+    The other classes' scores are left out of the loss, not set to -inf, so label smoothing stays
+    finite and their head rows get no gradient."""
     model.train()
+    remap = None
+    if covered is not None:
+        remap = torch.full((int(covered.max()) + 1,), -1, dtype=torch.long, device=device)
+        remap[covered] = torch.arange(len(covered), device=device)
     total, count = 0.0, 0
-    for step, (images, targets, _) in enumerate(loader):
+    for step, (images, targets, *_) in enumerate(loader):   # quality labels, if any, are for the MoE
         if step == steps:
             break
         images, targets = images.to(device), targets.to(device)
         with autocast(device):
-            loss = loss_fn(model(images), targets)
+            logits = model(images)
+            if remap is not None:
+                logits, targets = logits[:, covered], remap[targets]
+            loss = loss_fn(logits, targets)
         optimizer.zero_grad()
         loss.backward()
         optimizer.step()
@@ -156,22 +175,30 @@ def log_epoch(run_dir, log, epoch, epochs, loss, val_top1, lr, seconds):
 # --- evaluation -------------------------------------------------------------------------------
 
 def evaluate_all(model, cfg, seed, run_dir, device, log):
-    """Score on each eval dataset (plus the training data's own test split). True if none was missing."""
-    datasets = list(cfg["eval"])
-    if cfg["train"]["epochs"] > 0 and cfg["data"]["name"] not in [d["name"] for d in datasets]:
-        datasets.append(cfg["data"])
+    """Score on each eval dataset, plus the training data's own test split (and, with a degrading
+    recipe, a degraded copy of it as "<data>_degraded"). True if none was missing."""
+    clean = build_transform(cfg["model"], train=False)
+    datasets = [(d, clean) for d in cfg["eval"]]
+    trained = cfg["train"]["epochs"] > 0
+    if trained and cfg["data"]["name"] not in [d["name"] for d in cfg["eval"]]:
+        datasets.append((cfg["data"], clean))
+    if trained and degrades(cfg["train"]):
+        datasets.append(({**cfg["data"], "name": f"{cfg['data']['name']}_degraded"},
+                         build_degraded_eval(cfg["model"], cfg["train"])))
     context = {"experiment": cfg["experiment"], "seed": seed, "model": cfg["model"]["name"],
-               "train_data": cfg["data"]["name"] if cfg["train"]["epochs"] > 0 else None,
+               "train_data": cfg["data"]["name"] if trained else None,
                "git_commit": git_commit(), "created": datetime.now().isoformat(timespec="seconds")}
-    transform = build_transform(cfg["model"], train=False)
 
     complete = True
-    for data_cfg in datasets:
+    for data_cfg, transform in datasets:
         try:
             dataset = get_dataset(data_cfg, "test", transform)
         except FileNotFoundError as e:
             log(f"Skipping {data_cfg['name']}: {e}")
             complete = False
+            continue
+        if not len(dataset):   # e.g. ImageNet-ES es-val has no test slice: es-test is its test
+            log(f"{data_cfg['name']}: no test images, nothing to score")
             continue
         metrics = evaluate(model, dataset, data_cfg, device, cfg["model"]["batch_size"], cfg["train"]["num_workers"])
         path = run_dir / "metrics" / f"{data_cfg['name']}.json"

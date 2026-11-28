@@ -8,15 +8,19 @@ Settings come from a model of a phone's auto-exposure, so they go together the w
 photos: a scene brightness is drawn, then the phone keeps ISO low and the shutter at 1/30 s or
 faster while it can, raises ISO up to its limit, and only then slows the shutter further. When
 both are at their limits the photo comes out dark. A random metering error on top makes some shots
-too dark or too bright. A share of images (clean_fraction) is passed through untouched and labelled
-with the reference camera, so "a normal photo" is a setting too.
+too dark or too bright. An optional overexposed share (`overexposed:` in the config) stands for a
+brightly lit object, such as a label under a lamp, a screen or a patch of sun, metered against darker
+surroundings: those shots come out 1-2.5 stops too bright with blown highlights. A share of images
+(clean_fraction) is passed through untouched and labelled with the reference camera, so "a normal
+photo" is a setting too.
 
 The photo is rendered in linear light: brightness x 2^ev, motion blur as long as shake speed x
 shutter time (random direction), grain whose strength grows with ISO (light-dependent shot noise
 plus constant read noise), then back to sRGB and JPEG. Run it after cropping, at the size the model
 sees, so blur and grain have the size the model will meet.
 
-The label is (log2 ISO, log2 shutter seconds, ev): the settings the simulator chose. The strengths
+The label is (log2 ISO, log2 shutter seconds, ev): the settings the simulator chose. sim.flaws(camera)
+turns them into VizWiz flags (BLR, DRK, BRT) by the thresholds in FLAW_THRESHOLDS. The strengths
 in the config are first guesses until tuned against real ImageNet-ES photos.
 
 Preview a photo under a range of scene brightnesses:
@@ -34,6 +38,8 @@ import torch
 from PIL import Image, ImageDraw, ImageFont
 
 LABELS = ("log2_iso", "log2_shutter", "ev")
+# Defaults for when a shot counts as blurred/dark/bright; a config can override them.
+FLAW_THRESHOLDS = {"blur_px": 3.0, "dark_ev": -1.0, "bright_ev": 1.0}
 
 
 @dataclass(frozen=True)
@@ -80,6 +86,9 @@ class CameraSim:
             scene_ev = rng.uniform(*c["scene_ev"])
         iso, shutter, ev = self.auto_exposure(scene_ev)
         ev = min(ev + rng.normal(0, c["metering_error_ev"]), 2.0)
+        over = c.get("overexposed")   # only drawn when configured, so older configs give the same shots
+        if over and rng.random() < over["p"]:
+            ev = rng.uniform(*over["ev"])
         shake = c["shake_px_per_s"] * math.exp(rng.normal(0, c["shake_spread"]))
         return Camera(iso=iso, shutter_s=shutter, ev=ev, blur_px=shake * shutter,
                       blur_angle=rng.uniform(0, math.pi), jpeg_quality=int(rng.integers(*c["jpeg_quality"], endpoint=True)))
@@ -93,6 +102,20 @@ class CameraSim:
         iso = min(max(need / t, iso_min), iso_max)
         t = min(max(need / iso, t_min), t_max)
         return iso, t, math.log2(t * iso / need)
+
+    def flaws(self, camera):
+        """The VizWiz flags a shot with these settings deserves: DRK, BRT, BLR (a clean shot: none)."""
+        if camera.clean:
+            return []
+        t = {**FLAW_THRESHOLDS, **self.cfg.get("flaw_thresholds", {})}
+        flaws = []
+        if camera.blur_px > t["blur_px"]:
+            flaws.append("BLR")
+        if camera.ev < t["dark_ev"]:
+            flaws.append("DRK")
+        if camera.ev > t["bright_ev"]:
+            flaws.append("BRT")
+        return flaws
 
     # --- rendering --------------------------------------------------------------------------
 

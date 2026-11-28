@@ -39,7 +39,7 @@ def predict_top5(model, dataset, device, batch_size, num_workers):
     model.eval()
     top5 = []
     with torch.no_grad(), autocast(device):
-        for images, _, _ in loader:
+        for images, *_ in loader:
             top5 += model(images.to(device)).topk(5, dim=1).indices.tolist()
     return top5
 

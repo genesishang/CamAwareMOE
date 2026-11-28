@@ -1,0 +1,6 @@
+# ResNet-50 on img2img images with the camera simulator only: does the camera sim help? (vs r50_ft_i2i)
+model: resnet50
+data: synth_i2i_v1
+train: finetune_camsim
+eval: [vizwiz_cls, imagenet_es_test]   # plus the training data's own test split
+seeds: [0, 1, 2]

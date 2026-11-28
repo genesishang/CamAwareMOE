@@ -1,5 +1,4 @@
 import pytest
-
 from generation.common import load_generation_config
 
 
@@ -18,7 +17,9 @@ def fake_data(tmp_path, monkeypatch):
     synthetic/fake_t2i   3 classes x 40 kept images (+ 1 rejected), like a filtered generation run
     synthetic/fake_i2i   3 classes x 20 kept images from 12 source photos
     vizwiz/              6 VizWiz-Classification images across train/val/test, 1-2 labels each
-    imagenet_es/         4 es-test images, 2 of them in our classes
+    imagenet_es/         4 es-test images, 2 of them in our classes; es-val: 40 source photos of 2 of
+                         our classes x 3 shots, plus 1 photo es-test also has (to be dropped) and 1
+                         photo of a class that isn't ours
     """
     import json
 
@@ -62,4 +63,9 @@ def fake_data(tmp_path, monkeypatch):
                 f"es-test/auto_exposure/l1/param_2/{ours}/ILSVRC2012_val_1.JPEG",
                 "es-test/param_control/l1/param_1/n99999999/ILSVRC2012_val_2.JPEG"]:
         img(tmp_path / "imagenet_es" / rel, 50)
+    val_photos = [(classes[k % 2]["wordnet_id"], f"ILSVRC2012_val_{100 + k}") for k in range(40)]
+    val_photos += [(ours, "ILSVRC2012_val_1"), ("n99999999", "ILSVRC2012_val_3")]
+    for wnid, name in val_photos:
+        for shot in ("param_control/l1/param_1", "param_control/l5/param_64", "auto_exposure/l1/param_2"):
+            img(tmp_path / "imagenet_es/es-val" / shot / wnid / f"{name}.JPEG", 90)
     return {"root": tmp_path, "classes": classes}

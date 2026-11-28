@@ -100,3 +100,25 @@ def test_sampled_settings_stay_within_the_phone_limits(sim):
         assert cam.ev <= 2.0
         assert c["jpeg_quality"][0] <= cam.jpeg_quality <= c["jpeg_quality"][1]
         assert len(cam.vector()) == 3
+
+
+def test_flaws_follow_the_settings(sim):
+    assert sim.flaws(sim.reference) == []
+    assert sim.flaws(at(sim)) == []
+    assert sim.flaws(at(sim, ev=-2.0)) == ["DRK"]
+    assert sim.flaws(at(sim, ev=1.5, blur_px=8.0)) == ["BLR", "BRT"]
+
+
+def test_v2_adds_overexposed_shots_and_v1_is_unchanged(sim):
+    v2 = CameraSim(load_piece("sim", "phone_v2"))
+    rng = np.random.default_rng(0)
+    shots = [v2.sample(rng) for _ in range(4000)]
+    dirty = [c for c in shots if not c.clean]
+    bright = sum("BRT" in v2.flaws(c) for c in dirty) / len(dirty)
+    assert bright == pytest.approx(v2.cfg["overexposed"]["p"], abs=0.025)
+    assert max(c.ev for c in dirty) <= v2.cfg["overexposed"]["ev"][1]
+    # v1 has no overexposed key, so it draws exactly the shots it always did.
+    a, b = np.random.default_rng(5), np.random.default_rng(5)
+    v1_again = CameraSim({k: v for k, v in v2.cfg.items() if k != "overexposed"})
+    assert [sim.sample(a) for _ in range(50)] == [v1_again.sample(b) for _ in range(50)]
+
