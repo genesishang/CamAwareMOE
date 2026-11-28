@@ -9,5 +9,5 @@ if [ -z "$1" ] || [ -z "$2" ]; then
 fi
 cd "$(dirname "$0")/.."
 rsync -av $3 -e 'ssh -p 8092' --exclude '__pycache__' --exclude '.DS_Store' \
-  pyproject.toml uv.lock .python-version README.md src configs scripts tests \
+  pyproject.toml uv.lock .python-version README.md src generation configs scripts tests \
   "$1@$2:diffusion/"

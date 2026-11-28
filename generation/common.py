@@ -2,8 +2,8 @@
 
 from pathlib import Path
 
-from ..utils.config import load_config
-from ..utils.paths import resolve_data_path
+from camawaremoe.utils.config import load_config
+from camawaremoe.utils.paths import resolve_data_path
 
 DEFAULT_CONFIG = "configs/generate/schnell.yaml"
 

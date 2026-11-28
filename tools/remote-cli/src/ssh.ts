@@ -21,7 +21,7 @@ export interface Runner {
 }
 
 /** Files and folders copied to the remote. Data, .venv and node_modules never are. */
-export const SYNC_PATHS = ["pyproject.toml", "uv.lock", ".python-version", "README.md", "src", "configs", "scripts", "tests"];
+export const SYNC_PATHS = ["pyproject.toml", "uv.lock", ".python-version", "README.md", "src", "generation", "configs", "scripts", "tests"];
 
 // %C is a hash of user/host/port: short (Unix socket paths are length-limited) and unique.
 const controlPath = () => path.join(os.homedir(), ".ssh", "camaware-%C");

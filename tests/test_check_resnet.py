@@ -1,6 +1,5 @@
 import numpy as np
-
-from camawaremoe.generation.check_resnet import summarize, true_class_ranks
+from generation.check_resnet import summarize, true_class_ranks
 
 
 def test_true_class_ranks():

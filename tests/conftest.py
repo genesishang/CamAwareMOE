@@ -1,6 +1,6 @@
 import pytest
 
-from camawaremoe.generation.common import load_generation_config
+from generation.common import load_generation_config
 
 
 @pytest.fixture

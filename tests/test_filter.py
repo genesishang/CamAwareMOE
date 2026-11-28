@@ -1,6 +1,5 @@
 import numpy as np
-
-from camawaremoe.generation.filter import select
+from generation.filter import select
 
 
 def unit(*x):

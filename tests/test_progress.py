@@ -2,8 +2,7 @@ import json
 import logging
 
 import pytest
-
-from camawaremoe.generation.progress import ConsoleFilter, Progress
+from generation.progress import ConsoleFilter, Progress
 
 
 class Collect(logging.Handler):

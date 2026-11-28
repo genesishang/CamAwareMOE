@@ -8,8 +8,8 @@ cosine above the threshold), until kept_per_class is reached.
 Idempotent: it re-scores everything in images/ and rejected/ (embeddings are cached) and
 moves files to match the latest decision, so it can be re-run any time, including mid-run.
 
-    python -m camawaremoe.generation.filter --pilot --no-move    # report pass rates only
-    python -m camawaremoe.generation.filter                       # full run: decide and move files
+    python -m generation.filter --pilot --no-move    # report pass rates only
+    python -m generation.filter                       # full run: decide and move files
 """
 
 import argparse
@@ -22,8 +22,9 @@ from pathlib import Path
 import numpy as np
 from tqdm import tqdm
 
-from ..classes import load_classes
-from ..utils.io import read_jsonl, write_jsonl
+from camawaremoe.classes import load_classes
+from camawaremoe.utils.io import read_jsonl, write_jsonl
+
 from .common import load_generation_config, locate, run_dir
 
 TEMPLATES = ["a photo of a {}.", "a phone photo of a {}.", "a close-up photo of a {}."]

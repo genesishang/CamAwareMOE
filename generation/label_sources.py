@@ -18,7 +18,7 @@ Writes, next to sources.jsonl:
 Nothing else is changed: manifests keep reading sources.jsonl. Image embeddings are cached in
 clip_cache.npz, so a re-run (e.g. with other cut-offs) only redoes the counting.
 
-    python -m camawaremoe.generation.label_sources --config configs/generate/schnell_i2i.yaml
+    python -m generation.label_sources --config configs/generate/schnell_i2i.yaml
 """
 
 import argparse
@@ -27,8 +27,9 @@ import sys
 
 import numpy as np
 
-from ..classes import load_classes
-from ..utils.io import read_jsonl, write_jsonl
+from camawaremoe.classes import load_classes
+from camawaremoe.utils.io import read_jsonl, write_jsonl
+
 from .common import load_generation_config, sources_dir
 
 LOGIT_SCALE = 100.0  # CLIP's own temperature: probabilities = softmax(100 x cosine similarity)
@@ -120,7 +121,7 @@ def main():
     rows = read_jsonl(folder / "sources.jsonl")
     if not rows:
         sys.exit(f"No sources at {folder / 'sources.jsonl'}: prepare them first "
-                 f"(python -m camawaremoe.generation.sources --config {args.config}).")
+                 f"(python -m generation.sources --config {args.config}).")
     found = [(r, folder / r["file"]) for r in rows]
     missing = [r["file"] for r, path in found if not path.exists()]
     if missing:

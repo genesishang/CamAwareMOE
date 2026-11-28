@@ -46,7 +46,7 @@ export type Action = {
   run(ctx: Ctx): Promise<void>;
 };
 
-const PY = "uv run python -m camawaremoe.generation";
+const PY = "uv run python -m generation";
 const SESSION = "gen";
 const gen = (ctx: Ctx, step: string, flags = "") =>
   `${PY}.${step} --config ${q(ctx.cfg.genConfig)}${flags ? " " + flags : ""}`;
@@ -137,7 +137,7 @@ type RemotePaths = { project: string; dataRoot: string; full: string; pilot: str
 async function remotePaths(ctx: Ctx): Promise<RemotePaths | null> {
   const py =
     `.venv/bin/python -c 'import json, os; ` +
-    `from camawaremoe.generation.common import load_generation_config as L, run_dir; ` +
+    `from generation.common import load_generation_config as L, run_dir; ` +
     `from camawaremoe.utils.paths import data_root; c = L(${JSON.stringify(ctx.cfg.genConfig)}); ` +
     `print(json.dumps({"project": os.getcwd(), "dataRoot": str(data_root()), "full": str(run_dir(c, False)), "pilot": str(run_dir(c, True))}))'`;
   const r = await ctx.remote(py, { quiet: true, display: "find the output folders on the remote" });
@@ -307,7 +307,7 @@ export const ACTIONS: Action[] = [
     id: "sync", key: "y", label: "Sync code", needsConnection: true,
     summary: "Copy the code to the remote (preview first)",
     help: [
-      "Copies pyproject.toml, uv.lock, src/, configs/, scripts/, tests/ and the README to the",
+      "Copies pyproject.toml, uv.lock, src/, generation/, configs/, scripts/, tests/ and the README to the",
       "remote project folder. Data, .venv and node_modules are never copied.",
       "Shows what would change and asks before copying. Only changed files are sent.",
       "It never deletes files on the remote. Safe to run during a full run: the run keeps",

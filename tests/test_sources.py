@@ -5,11 +5,11 @@ from collections import Counter
 import numpy as np
 import pytest
 import yaml
+from generation import sources
+from generation.common import load_generation_config, sources_dir
+from generation.manifest import build_manifest
 from PIL import Image
 
-from camawaremoe.generation import sources
-from camawaremoe.generation.common import load_generation_config, sources_dir
-from camawaremoe.generation.manifest import build_manifest
 from camawaremoe.utils.io import read_jsonl
 
 
@@ -141,7 +141,7 @@ def test_img2img_manifest(vizwiz, monkeypatch):
 
 def test_manifest_without_sources_explains(vizwiz):
     cfg, _, _ = vizwiz
-    with pytest.raises(SystemExit, match="Run: python -m camawaremoe.generation.sources"):
+    with pytest.raises(SystemExit, match="Run: python -m generation.sources"):
         build_manifest(cfg, pilot=True)
 
 

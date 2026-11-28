@@ -1,6 +1,6 @@
-from camawaremoe.generation.common import locate, run_dir
-from camawaremoe.generation.generate import batches, pending
-from camawaremoe.generation.manifest import build_manifest
+from generation.common import locate, run_dir
+from generation.generate import batches, pending
+from generation.manifest import build_manifest
 
 
 def test_batches_split_on_size_and_settings():

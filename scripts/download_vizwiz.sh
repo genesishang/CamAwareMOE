@@ -142,4 +142,4 @@ done
 rmdir "$V/downloads" 2>/dev/null || true
 say ""
 say "VizWiz is ready in $V."
-say "Next: uv run python -m camawaremoe.generation.sources --config configs/generate/schnell_i2i.yaml"
+say "Next: uv run python -m generation.sources --config configs/generate/schnell_i2i.yaml"

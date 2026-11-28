@@ -4,11 +4,11 @@ import random
 from collections import Counter
 
 import pytest
+from generation.common import load_generation_config
+from generation.manifest import build_manifest
+from generation.prompts import SETTINGS, build_prompt_v2
 
 from camawaremoe.classes import load_classes
-from camawaremoe.generation.common import load_generation_config
-from camawaremoe.generation.manifest import build_manifest
-from camawaremoe.generation.prompts import SETTINGS, build_prompt_v2
 
 # Fingerprints of the v1 manifests (configs/generate/schnell.yaml) used by the run that is already
 # generating. If these change, that run can no longer resume: v1 prompts must never change.
@@ -81,7 +81,7 @@ def test_v2_manifest(tmp_path):
 
 def test_v3_settings_fit_the_class():
     """Only a bee sits on a flower; clothing and guitars aren't put on a bedside table."""
-    from camawaremoe.generation.prompts import build_prompt_v3
+    from generation.prompts import build_prompt_v3
 
     for cls in load_classes():
         rng = random.Random(cls["imagenet_idx"])

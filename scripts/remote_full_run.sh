@@ -9,14 +9,14 @@ export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 CONFIG="${1:-configs/generate/schnell.yaml}"
 
 # sources: prepares img2img source photos (does nothing for text-to-image configs)
-uv run python -m camawaremoe.generation.sources --config "$CONFIG" &&
-  uv run python -m camawaremoe.generation.manifest --config "$CONFIG" --show 0 &&
-  uv run python -m camawaremoe.generation.generate --config "$CONFIG"
+uv run python -m generation.sources --config "$CONFIG" &&
+  uv run python -m generation.manifest --config "$CONFIG" --show 0 &&
+  uv run python -m generation.generate --config "$CONFIG"
 status=$?
 
 echo
 if [ $status -eq 0 ]; then
-  echo "Run finished. Next: uv run python -m camawaremoe.generation.filter --config $CONFIG"
+  echo "Run finished. Next: uv run python -m generation.filter --config $CONFIG"
 else
   echo "Run ended with exit code $status. Re-run this script (or Full run in the UI) to resume."
 fi

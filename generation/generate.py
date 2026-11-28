@@ -17,9 +17,9 @@ photo (see sources.py), noised to the row's strength. Within each chunk, rows ar
 strength (and size/steps/guidance) so batches stay full; the order only affects which images
 finish first, not what they look like.
 
-    python -m camawaremoe.generation.generate --pilot
-    python -m camawaremoe.generation.generate                 # full run
-    python -m camawaremoe.generation.generate --dry-run       # show what would run, no model load
+    python -m generation.generate --pilot
+    python -m generation.generate                 # full run
+    python -m generation.generate --dry-run       # show what would run, no model load
 """
 
 import argparse
@@ -31,7 +31,8 @@ import shutil
 import sys
 import time
 
-from ..utils.io import read_jsonl
+from camawaremoe.utils.io import read_jsonl
+
 from .common import is_img2img, load_generation_config, locate, run_dir, sources_dir
 from .progress import ConsoleFilter, Progress, TqdmHandler
 
@@ -222,7 +223,7 @@ def main():
     out = run_dir(cfg, args.pilot)
     rows = read_jsonl(out / "manifest.jsonl")
     if not rows:
-        sys.exit(f"No manifest at {out / 'manifest.jsonl'}. Run: python -m camawaremoe.generation.manifest"
+        sys.exit(f"No manifest at {out / 'manifest.jsonl'}. Run: python -m generation.manifest"
                  + (" --pilot" if args.pilot else ""))
     out.mkdir(parents=True, exist_ok=True)
     setup_logging(out)

@@ -19,7 +19,7 @@ the data loaders.
 The manifest step reads sources.jsonl, so prepare sources before building an img2img manifest.
 Re-running with an unchanged config does nothing.
 
-    python -m camawaremoe.generation.sources --config configs/generate/schnell_i2i.yaml
+    python -m generation.sources --config configs/generate/schnell_i2i.yaml
 """
 
 import argparse
@@ -33,8 +33,9 @@ import numpy as np
 from PIL import Image, ImageOps
 from tqdm import tqdm
 
-from ..utils.io import read_jsonl, write_jsonl
-from ..utils.paths import resolve_data_path
+from camawaremoe.utils.io import read_jsonl, write_jsonl
+from camawaremoe.utils.paths import resolve_data_path
+
 from .common import is_img2img, load_generation_config, sources_dir
 
 FLAW_CODES = {"BLR", "BRT", "DRK", "FRM", "NON", "OBS", "OTH", "ROT"}
@@ -156,7 +157,7 @@ def load_sources(cfg):
     """The prepared source pool (sources.jsonl rows), or exit with instructions if it isn't there."""
     rows = read_jsonl(sources_dir(cfg) / "sources.jsonl")
     if not rows:
-        sys.exit(f"No img2img sources at {sources_dir(cfg)}. Run: python -m camawaremoe.generation.sources "
+        sys.exit(f"No img2img sources at {sources_dir(cfg)}. Run: python -m generation.sources "
                  "--config <this config>")
     return rows
 

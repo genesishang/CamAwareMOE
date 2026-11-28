@@ -4,8 +4,8 @@ Captions show the image id and, once the filter has run, its CLIP rank (red = re
 For img2img runs, each image has its source photo inset in the top-left corner and the caption
 adds the strength (s0.7).
 
-    python -m camawaremoe.generation.contact_sheet --pilot
-    python -m camawaremoe.generation.contact_sheet --per-class 8 --classes "pot" "fly" "stage"
+    python -m generation.contact_sheet --pilot
+    python -m generation.contact_sheet --per-class 8 --classes "pot" "fly" "stage"
 """
 
 import argparse
@@ -13,7 +13,8 @@ from collections import defaultdict
 
 from PIL import Image, ImageDraw, ImageFont
 
-from ..utils.io import read_jsonl
+from camawaremoe.utils.io import read_jsonl
+
 from .common import load_generation_config, locate, run_dir, sources_dir
 
 

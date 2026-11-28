@@ -111,7 +111,7 @@ export function StatusView({ cfg, runner, pilot, width, onTogglePilot, onBack }:
     const poll = async () => {
       if (!outDir.current) {
         const py =
-          `.venv/bin/python -c 'from camawaremoe.generation.common import load_generation_config as L, run_dir; ` +
+          `.venv/bin/python -c 'from generation.common import load_generation_config as L, run_dir; ` +
           `print(run_dir(L(${JSON.stringify(cfg.genConfig)}), ${pilot ? "True" : "False"}))'`;
         const r = await runner.run("ssh", remoteArgs(cfg, py), () => {});
         if (!alive) return;

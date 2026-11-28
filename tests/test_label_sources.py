@@ -1,8 +1,7 @@
 import numpy as np
 import pytest
+from generation import label_sources as ls
 from PIL import Image
-
-from camawaremoe.generation import label_sources as ls
 
 CLASSES = [{"name": "cup", "imagenet_idx": 968}, {"name": "remote control", "imagenet_idx": 761},
            {"name": "lion", "imagenet_idx": 291}]

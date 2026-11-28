@@ -1,7 +1,7 @@
 import math
 from collections import Counter
 
-from camawaremoe.generation.manifest import build_manifest
+from generation.manifest import build_manifest
 
 
 def test_manifest_is_deterministic(gen_cfg):

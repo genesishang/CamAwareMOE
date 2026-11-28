@@ -25,7 +25,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/camawaremoe"]
+packages = ["src/camawaremoe", "generation"]
 
 # On Linux (the RTX 5090 box) install the CUDA build of PyTorch; macOS uses the default
 # PyPI wheels. cu132 needs an NVIDIA driver that supports CUDA 13.2 (check `nvidia-smi`).
@@ -42,7 +42,7 @@ explicit = true
 
 [tool.ruff]
 line-length = 120
-src = ["src", "tests"]
+src = ["src", "generation", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]

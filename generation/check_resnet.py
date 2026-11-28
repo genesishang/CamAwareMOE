@@ -7,7 +7,7 @@ way that doesn't match ImageNet's idea of that class: fix its description and re
 This is a diagnostic. Filtering the training set on ResNet-50 alone would keep only images it
 already finds easy, so the CLIP filter stays the main filter.
 
-    python -m camawaremoe.generation.check_resnet --config configs/generate/schnell_v2.yaml --pilot
+    python -m generation.check_resnet --config configs/generate/schnell_v2.yaml --pilot
 
 Writes resnet_check.csv (per class) and resnet_check.jsonl (per image) next to the images.
 First run downloads the torchvision weights (~100 MB).
@@ -22,8 +22,9 @@ from collections import defaultdict
 import numpy as np
 from tqdm import tqdm
 
-from ..classes import imagenet_indices, load_classes
-from ..utils.io import read_jsonl
+from camawaremoe.classes import imagenet_indices, load_classes
+from camawaremoe.utils.io import read_jsonl
+
 from .common import load_generation_config, locate, run_dir
 
 

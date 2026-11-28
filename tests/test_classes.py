@@ -1,7 +1,8 @@
 import random
 
+from generation.prompts import build_prompt
+
 from camawaremoe.classes import class_dir_name, imagenet_indices, load_classes
-from camawaremoe.generation.prompts import build_prompt
 
 CATEGORIES = {"handheld", "household", "clothing", "food", "animal", "scene", "vehicle", "person"}
 

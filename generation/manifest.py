@@ -3,8 +3,8 @@
 Every image is fully specified before any GPU work, so runs are reproducible and resuming
 after a crash just means skipping ids whose image file already exists.
 
-    python -m camawaremoe.generation.manifest --pilot     # 5 classes x 10 images
-    python -m camawaremoe.generation.manifest             # all 200 classes
+    python -m generation.manifest --pilot     # 5 classes x 10 images
+    python -m generation.manifest             # all 200 classes
 
 For img2img configs (mode: img2img) each row also gets a source photo and a strength. Sources
 are dealt out in shuffled rounds, so every source is used about equally often; run the sources
@@ -17,8 +17,9 @@ import random
 import sys
 from collections import Counter
 
-from ..classes import class_dir_name, load_classes
-from ..utils.io import read_jsonl, write_jsonl
+from camawaremoe.classes import class_dir_name, load_classes
+from camawaremoe.utils.io import read_jsonl, write_jsonl
+
 from .common import is_img2img, load_generation_config, run_dir
 from .prompts import PROMPT_BUILDERS
 from .sources import load_sources
