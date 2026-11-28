@@ -1,0 +1,455 @@
+# Experiment choices
+
+A log of the design decisions behind the CamAwareMOE experiments: what we chose, why, what we
+rejected, and where it lives in the repo. The README and the configs say *how* things work; this
+file says *why* they are the way they are.
+
+**Adding a decision:** append a section under the right heading with a date, using the same fields
+(Decision, Why, Rejected, Status, Where). Don't rewrite an old decision. If it changes, add a new
+section that supersedes it and say which one it replaces.
+
+Status values: **done** (in the code), **approved, in progress** (agreed, being implemented),
+**planned** (agreed direction, not started), **open** (not decided yet).
+
+---
+
+## 1. Goal and comparison ladder
+
+### 1.1 What we're trying to beat
+- **Decision:** Build a mixture-of-experts (MoE) classifier that beats ResNet-50 on
+  VizWiz-Classification (8,900 photos taken by blind people, 200 ImageNet classes, test only).
+- **Why:** VizWiz photos are often blurred, dark, badly framed or obstructed. An ImageNet model
+  trained on clean photos struggles with them, and experts that each specialise in one quality
+  problem should help.
+- **Status:** goal (2026-11-26).
+- **Where:** README, `configs/data/vizwiz_cls.yaml`.
+
+### 1.2 The ladder of experiments
+- **Decision:** Each rung adds one thing, so every gain can be traced to its cause:
+  1. **As-is baselines** (ImageNet weights, no training): `r50_asis`, `mobilenet_asis`.
+  2. **Capacity check:** `r152_asis`. Does a bigger model alone close the gap?
+  3. **Fair fine-tuned baseline:** `r50_ft_i2i`, ResNet-50 fine-tuned on the img2img synthetic data,
+     3 seeds. The MoE must beat *this*, not just the as-is model, because it sees the same data.
+     (`mobilenet_ft_i2i` is the small-model equivalent.)
+  4. **Degraded fine-tune:** `r50_ft_i2i_degraded`, the same as rung 3 plus on-the-fly corruptions
+     and camera simulation. It shows what the degradations alone add.
+  5. **MoE** (future).
+- **Why:** Without rungs 3 and 4, an MoE gain could just come from the synthetic data or the
+  augmentation, not from the experts.
+- **Status:** rungs 1–3 done (2026-11-27). Rung 4 done in code (2026-11-28) and not run yet. Rung 5 planned.
+- **Where:** `configs/experiments/*.yaml`.
+
+### 1.3 MoE shape
+- **Decision:** A shared ResNet-50 trunk (stem to layer3), expert heads (layer4 + classifier), one
+  per quality condition, and a router that predicts expert weights from the trunk's features.
+- **Why:** Sharing the trunk keeps the cost close to one ResNet-50, which makes the comparison with
+  the baseline fair.
+- **Status:** planned. Not implemented.
+- **Where:** `src/camawaremoe/models/__init__.py` (Planned section).
+
+### 1.4 Camera settings are predicted, never read
+- **Decision:** At test time, the router gets camera settings (ISO, shutter, exposure) only as
+  predictions from the pixels. Real settings (ImageNet-ES) and simulated ones (camera sim) are
+  supervision during training only.
+- **Why:** VizWiz images have no EXIF data (confirmed 2026-11-27), so test photos carry no metadata.
+- **Status:** decided (2026-11-27).
+
+---
+
+## 2. Label space
+
+### 2.1 The 200 VizWiz-Classification classes
+- **Decision:** Every dataset is mapped into the 200 VizWiz-Classification classes, in VizWiz
+  annotation order. A class's position is its training label.
+- **Why:** That's what the test set is scored on. A single label space lets ImageNet-pretrained
+  heads be reused, since each class has an ImageNet index.
+- **Status:** done.
+- **Where:** `src/camawaremoe/class_descriptions.json` (ImageNet index, WordNet id, plus
+  hand-written `description`/`detail`/`settings`/`clip_label` for generation),
+  `src/camawaremoe/classes.py`.
+
+### 2.2 The new head starts from the ImageNet rows
+- **Decision:** The 1000-class ImageNet output layer is replaced by a 200-class one that copies the
+  ImageNet weights for our 200 classes (`head: imagenet_rows`).
+- **Why:** Before any training, the model then predicts exactly what the ImageNet model predicts
+  among our classes, so the as-is baselines are honest and fine-tuning starts from a sensible point.
+- **Status:** done.
+- **Where:** `src/camawaremoe/models/heads.py`.
+
+### 2.3 Tiny ImageNet isn't a training source (yet)
+- **Decision:** `r50_ft_i2i` trains on the img2img synthetic images only, not on Tiny ImageNet.
+- **Why:** Only 55 of Tiny ImageNet's 200 classes are ours, and its images are 64×64, so it adds few
+  class-labelled images. It may help later for learning camera conditions, where no class label is
+  needed.
+- **Status:** decided (2026-11-28). There is a Tiny ImageNet reader, but no dataset kind for training.
+- **Where:** `src/camawaremoe/data/tiny_imagenet.py`, `data/__init__.py` (Planned section).
+
+---
+
+## 3. Synthetic data generation
+
+### 3.1 FLUX.1-schnell, not FLUX.1-dev
+- **Decision:** Generate with FLUX.1-schnell: 4 steps, 512×512, batched and compiled.
+- **Why:** dev took ~30 s/image (~40 days for the dataset). schnell targets ~115k images in ~12 h on
+  the RTX 5090.
+- **Rejected:** FLUX.1-dev (quality, but too slow). It's kept as `configs/generate/dev.yaml`.
+- **Status:** done (2026-11-26).
+- **Where:** `configs/generate/schnell*.yaml`, `generation/`.
+
+### 3.2 Prompt versions are frozen
+- **Decision:**
+  - v1: original prompts (`schnell.yaml`).
+  - v2: subject-first prompts from each class's `detail` and plausible `settings` (`schnell_v2.yaml`).
+  - v3: subject and setting only, for img2img.
+  - Each version writes to its own dataset folder, and tests pin the manifests.
+- **Why:** Results must trace back to the exact prompts. Changing prompts creates a new dataset;
+  it never silently changes an old one.
+- **Status:** done (2026-11-27).
+- **Where:** `generation/prompts.py`, `tests/test_prompts_v2.py`.
+
+### 3.3 img2img from real VizWiz photos
+- **Decision:** Start each image from a real blind-user photo (from VizWiz-QualityIssues train/val),
+  noised to strength 0.5, 0.65 or 0.8, and let the v3 prompt draw the class into it.
+- **Why:** This keeps the real camera look and quality problems of VizWiz photos, which text-to-image
+  doesn't produce.
+- **Status:** done (2026-11-27). Dataset `synthetic/schnell_i2i_v1`.
+- **Where:** `configs/generate/schnell_i2i.yaml`, `generation/sources.py`.
+
+### 3.4 No test photo ever becomes training data
+- **Decision:** Remove from the source pool every VizWiz-Classification test image, by name, and
+  any photo whose perceptual hash matches one (the same scene shot twice, or a re-saved copy).
+- **Why:** Otherwise img2img could redraw a test photo into the training set.
+- **Status:** done.
+- **Where:** `generation/sources.py`.
+
+### 3.5 CLIP filter
+- **Decision:** CLIP ViT-L/14 zero-shot over all 200 classes. An image is kept if its true class is
+  in the top 5. Near-duplicates are dropped and the best 500 per class are kept (575 generated per
+  class). Rejected images are moved to `rejected/`, never deleted.
+- **Why:** Some generations draw the wrong object. Filtering keeps the labels trustworthy and the
+  classes balanced.
+- **Status:** done.
+- **Where:** `generation/filter.py`.
+
+### 3.6 Clean images; damage is added in code
+- **Decision:** Generated images are clean. Quality problems are added on the fly during training.
+- **Why:** The labels for experts and the router are then exact, because we know what was applied.
+  Diffusion models can't reliably draw a specified flaw.
+- **Status:** done (2026-11-26). The degradation was added 2026-11-28 (see section 5).
+
+### 3.7 Datasets are versioned folders
+- **Decision:** A regenerated or re-filtered dataset gets a new folder (`synthetic/schnell_v2`) and
+  never overwrites an old one.
+- **Status:** done.
+- **Where:** `configs/README.md`.
+
+### 3.8 Splits are fixed by a hash
+- **Decision:** Synthetic data is split 90/5/5 by a SHA-1 hash. img2img images are grouped by
+  source photo, so a photo's images never land in two splits.
+- **Why:** The split is reproducible without a stored file, and there's no leakage between
+  train and val/test through a shared source photo.
+- **Status:** done.
+- **Where:** `src/camawaremoe/data/datasets.py` (`split_of`).
+
+---
+
+## 4. Repo structure and configs
+
+### 4.1 `generation/` lives outside `src/`
+- **Decision:** Move `src/camawaremoe/generation` to a top-level `generation/` package. It imports
+  the class list and utilities from `camawaremoe`, but nothing in the MoE code imports it.
+- **Why:** It produces training data and isn't part of the MoE source.
+- **Status:** done (2026-11-28). Commands are now `python -m generation.<step>`. Both remote sync
+  lists include `generation/`. Run `uv sync` on the remote after pulling.
+- **Where:** `generation/`, `pyproject.toml` (packages), `scripts/sync_to_remote.sh`,
+  `tools/remote-cli/src/ssh.ts`.
+
+### 4.2 Experiments stay in YAML
+- **Decision:** Keep experiments as YAML pieces rather than Python dicts.
+- **How it flows:**
+  - `python -m camawaremoe.train --config configs/experiments/<name>.yaml` calls `load_experiment`
+    (`utils/config.py`). That loads the named `model`, `data`, `train` and `eval` pieces from
+    `configs/<folder>/<name>.yaml` and merges them into one `cfg` dict.
+  - From there it's all `cfg[...]` lookups:
+    - `build_model(cfg["model"])` (torchvision by name, then the 200-class head swap)
+    - `build_transform`
+    - `make_optimizer` / `make_scheduler`
+    - `get_dataset`
+    - `evaluate`
+  - Each run saves the merged `cfg` as `config.yaml`.
+- **Why:** Runs stay fixed and comparable, the remote GPU runs change a file name and not code, and
+  teammates add experiments without touching the training loop.
+- **Rejected:** Defining experiments in Python, in one `experiments.py` of plain dicts. It's easier
+  to follow with go-to-definition, but it was considered and not chosen after walking through the
+  YAML→code flow.
+- **Status:** decided (2026-11-28).
+
+### 4.3 Never edit a config after a run used it
+- **Decision:** Copy it to a new name instead (e.g. `phone_v1` → `phone_v2`). A config that no run
+  has used yet may still be edited.
+- **Why:** Every result has to trace back to the settings that produced it.
+- **Status:** project rule.
+- **Where:** `configs/README.md`, `CONTRIBUTING.md`.
+
+---
+
+## 5. Degrading training images
+
+### 5.1 Camera sim and corruptions split the quality problems
+- **Decision:**
+  - **Camera simulator** handles **DRK, BRT, BLR**: exposure, motion blur, ISO noise and JPEG.
+  - **`corruptions.py`** handles only **FRM, OBS, ROT**: framing crop, finger occlusion, rotation.
+  - Dark, bright and motion blur were removed from the corruptions plan.
+- **Why:**
+  - The camera sim renders exposure problems in a physically consistent way. A dark shot also
+    gets grain and possible shake, as on a real phone. It also produces the camera-settings label
+    `(log2 ISO, log2 shutter, ev)`.
+  - Two generators for the same flaw would give different looks and conflicting labels, which
+    would confuse the router.
+  - The camera sim can't produce framing, rotation or obstruction, so corruptions cover those.
+- **Rejected:** "Camera sim for camera parameters, corruptions for robustness" as the split. Both
+  add robustness. The useful split is by which flaw each one can produce.
+- **Status:** done (2026-11-28).
+- **Where:** `src/camawaremoe/data/camera_sim.py`, `src/camawaremoe/data/corruptions.py`.
+
+### 5.2 Corruptions: what and how often
+- **Decision:**
+  - framing (FRM): off-centre crop pushed against one side
+  - occlusion (OBS): blurred, finger-like skin-tone shape from an edge
+  - rotation (ROT): 90/180/270°, no small tilts
+  - Each one is independent at p = 0.15, so about 60% of images get none.
+- **Why:** These are the main VizWiz flaws the camera sim can't make. 15% is a first guess.
+- **Status:** done (2026-11-28). Strengths are first guesses.
+- **Where:** `configs/corrupt/vizwiz_v1.yaml`.
+
+### 5.3 Framing keeps 30–60% of the photo
+- **Decision:** Lowered from 50–80% to 30–60% of the area.
+- **Why:** In a preview sheet, keeping 50–80% never cut the object off, so those images would have
+  been labelled FRM wrongly.
+- **Status:** done (2026-11-28).
+- **Where:** `configs/corrupt/vizwiz_v1.yaml` (`framing.keep`).
+
+### 5.4 Order of operations
+- **Decision:**
+  1. Corruptions on the full photo.
+  2. Random crop and flip to 224.
+  3. Camera sim at the size the model sees.
+  4. Tensor and normalise.
+- **Why:** Framing and occlusion act on the whole scene. Blur and grain must be at the scale the
+  model meets.
+- **Status:** done (2026-11-28).
+- **Where:** `src/camawaremoe/data/transforms.py` (`Degrade`).
+
+### 5.5 Quality labels are produced but not used yet
+- **Decision:** Each degraded training image also returns its quality labels:
+  - `camera`: `[log2 ISO, log2 shutter, ev]`, NaN without a camera sim
+  - `flaws`: multi-hot over BLR, DRK, BRT, FRM, OBS, ROT
+
+  The current loss uses only the class.
+- **Why:** They're the supervision the MoE router and settings head will need. Producing them now
+  means the data path won't change when the MoE arrives.
+- **Status:** done (2026-11-28). No loss uses them yet.
+
+### 5.6 When a camera shot counts as flawed
+- **Decision:** Motion blur over 3 px (at 224 px across) → BLR. ev < −1 → DRK. ev > +1 → BRT.
+  A clean shot gets no flags.
+- **Why:** First-guess cut-offs. They're in the sim config, so they can be tuned without code changes.
+- **Status:** done (2026-11-28). Added to `phone_v1` before any run used it.
+- **Where:** `configs/sim/phone_v1.yaml` (`flaw_thresholds`), `CameraSim.flaws`.
+
+### 5.7 Not included yet
+- **Out-of-focus blur:** the camera sim makes only motion blur. Defocus would go in `corruptions.py`
+  if wanted. Not included for now (2026-11-28).
+- **AugMix:** still planned in `transforms.py`. It adds general robustness but no labels.
+
+### 5.8 Overexposed shots (`phone_v2`)
+- **Decision:** Add an "overexposed" case. In 10% of non-clean shots, the phone picks its ISO and
+  shutter as usual, but the photo comes out 1.0–2.5 stops too bright, with blown highlights,
+  and is labelled BRT. This goes in a new `configs/sim/phone_v2.yaml`. `finetune_degraded` switches
+  to `phone_v2`, since that recipe has never been run.
+- **Why:**
+  - With `phone_v1`'s limits, auto-exposure can always expose even the brightest scene correctly.
+    BRT then only comes from the small metering error, about 6 in 1,000 shots, against about 1 in
+    10 for DRK. A future BRT expert would have almost nothing to learn from.
+  - Real too-bright photos happen when the phone exposes for **darker surroundings while the object
+    itself is brightly lit**: a label under a lamp, a screen, a sunlit patch.
+  - (This was first described as "backlit". That's wrong: exposing for a bright background makes
+    the subject *dark*.)
+- **Rejected:**
+  - Bigger metering error: it also adds random dark shots and blurs DRK and BRT.
+  - Lower BRT cut-off (ev > 0.7): only slightly bright images, so a weak label.
+  - Leave it: fine for a plain fine-tune, but it starves the router of BRT examples.
+- **Status:** done (2026-11-28).
+- **Where:** `configs/sim/phone_v2.yaml`, `camera_sim.py` (reads `overexposed` only when present,
+  so `phone_v1` is unchanged), `configs/train/finetune_degraded.yaml`.
+- **Measured** (20,000 sampled shots each): `phone_v1` BLR 22.6%, DRK 8.7%, BRT 0.3%;
+  `phone_v2` BLR 22.4%, DRK 7.5%, BRT 7.8%.
+
+### 5.9 Degraded validation, and a degraded test copy
+- **Decision:**
+  - **Validation:** in a degraded recipe, the validation set is degraded too. It uses the normal
+    resize and centre crop, with the damage fixed per image by `(fixed seed, image index)`. It's
+    identical every epoch, for every run seed and every experiment.
+  - **Test:** the training data's synthetic test split is scored twice, clean
+    (`metrics/<data>.json`) and degraded the same fixed way (`metrics/<data>_degraded.json`).
+- **Why:** With clean validation, the kept epoch is the one best at *clean* photos, not bad ones.
+  A clean-only test score can't show whether degrading helped. The fixed seed keeps epochs and
+  runs comparable.
+- **Rejected:** Leave it. VizWiz and ImageNet-ES would still show the effect, but the chosen epoch
+  could be worse for bad photos.
+- **Status:** done (2026-11-28).
+- **Where:** `transforms.py` (`build_degraded_eval`, fixed seed `EVAL_SEED = 0`), `datasets.py`
+  (passes the image index), `train/loop.py` (`fit` and `evaluate_all`).
+
+### 5.10 Framed images aren't cropped twice
+- **Decision:** An image that got the framing corruption skips the random crop's zoom. It's resized,
+  centre-cropped to 224 and flipped. All other images keep the normal random crop (scale 0.35–1.0).
+- **Why:** Framing keeps 30–60% of the photo and the random crop keeps 35–100% of that, so stacked
+  they can leave only ~10% of the photo. The object may be gone entirely while the label still
+  says it's there. The synthetic images are square, so the centre crop keeps the whole framed crop.
+- **Rejected:**
+  - Raise the random crop's minimum for every image: changes training for all images and hurts
+    comparability with `r50_ft_i2i`.
+  - Gentler framing: FRM labels become weak again (see 5.3).
+  - Leave it: about 15% of images sometimes become meaningless examples.
+- **Status:** done (2026-11-28).
+- **Where:** `transforms.py` (`Degrade`).
+
+---
+
+## 6. Open items and known caveats (not decided)
+
+- **`source_flaws` describe the source photo, not the generated image.** At strength 0.8, the
+  generated image may no longer show its source's flaws. Treat these breakdowns with care.
+- **img2img sources get a random class.** `generation/label_sources.py` guesses each source's real
+  class, but nothing uses it yet.
+- **The report is thin on spread:** a seed standard deviation for top-1 only, nothing for top-5 or
+  the breakdowns.
+- **Unused data configs:** `synth_t2i_v2` and `synth_t2i_i2i` aren't used by any experiment.
+- **ResNet-152** runs as-is only, so its optimizer settings are unused, and there's no `r152_ft_i2i`.
+  That's needed if the MoE should be compared with a bigger model trained on the same data.
+- **Reproducibility:** mixed precision, and cuDNN determinism isn't forced, so seeds may not
+  reproduce bit for bit.
+- **ImageNet-ES** has only 55 of our classes, but the model still predicts over all 200.
+- **Sim and corruption strengths are first guesses.** The camera sim should be tuned against real
+  ImageNet-ES photos, and the corruptions checked on real synthetic images, before results are trusted.
+- **No results yet:** nothing has been run on this machine. There's no `results/` folder.
+
+---
+
+## 7. The full experiment plan (2026-11-28)
+
+- **Decision:** The experiments below, grouped by the question each answers. Every fine-tune uses
+  3 seeds; everything is scored on VizWiz-Classification (the real judge), ImageNet-ES es-test and
+  the training data's own test split.
+- **Status:** A, B, C and D are built (configs in `configs/experiments/`); none has been run yet.
+  E waits for C/D to pick the best data recipe; F waits for the MoE.
+
+### A. Starting points: no training
+| Experiment | Model | Trained on | Why it's needed | Status |
+|---|---|---|---|---|
+| `r50_asis` | ResNet-50 | none (ImageNet weights) | The baseline to beat. | exists |
+| `r152_asis` | ResNet-152 | none | Does a bigger model alone close the gap? | exists |
+| `mobilenet_asis` | MobileNetV3 | none | Phone-sized reference. Optional. | exists |
+
+### B. Does our synthetic data help?
+| Experiment | Model | Trained on | Why it's needed | Status |
+|---|---|---|---|---|
+| `r50_ft_i2i` | ResNet-50 | synthetic img2img, clean | The fair baseline: the MoE's data with no damage. | exists |
+| `mobilenet_ft_i2i` | MobileNetV3 | synthetic img2img, clean | Optional. | exists |
+
+### C. Which kind of damage helps?
+| Experiment | Model | Trained on | Why it's needed | Status |
+|---|---|---|---|---|
+| `r50_ft_i2i_camsim` | ResNet-50 | synthetic + camera sim | The camera sim alone (dark, bright, blur, noise). | built, not run |
+| `r50_ft_i2i_corrupt` | ResNet-50 | synthetic + corruptions | The corruptions alone (framing, finger, rotation). | built, not run |
+| `r50_ft_i2i_degraded` | ResNet-50 | synthetic + both | Do the two add up? | exists |
+
+### D. Real camera photos vs. simulated ones
+| Experiment | Model | Trained on | Why it's needed | Status |
+|---|---|---|---|---|
+| `r50_ft_es` | ResNet-50 | ImageNet-ES es-val only, loss over its 55 classes | Real camera photos alone; a reference point, expected weak on VizWiz. | built, not run |
+| `r50_ft_i2i_es` | ResNet-50 | synthetic + ImageNet-ES | Adding real camera photos. Needed to read the combined run. | built, not run |
+| `r50_ft_i2i_camsim_es` | ResNet-50 | synthetic + camera sim + ImageNet-ES (not degraded) | Simulated and real together. | built, not run |
+
+### E. A fair size comparison
+| Experiment | Model | Trained on | Why it's needed | Status |
+|---|---|---|---|---|
+| `r152_ft_<best>` | ResNet-152 | the best recipe from C/D | Is the MoE's gain from its design or its size? | after C/D |
+
+### F. The MoE
+| Experiment | Model | Trained on | Why it's needed | Status |
+|---|---|---|---|---|
+| `moe_<best>` | MoE | best recipe, with quality labels | The main result: must beat `r50_ft_<best>` and `r152_ft_<best>`. | MoE not built |
+| `moe_<best>_nolabels` | MoE | best recipe, router learns on its own | Do the quality labels matter, or just having experts? | MoE not built |
+
+### How the comparisons read
+| Question | Compare |
+|---|---|
+| Does synthetic data help at all? | `r50_asis` → `r50_ft_i2i` |
+| Does the camera sim help? | `r50_ft_i2i` → `r50_ft_i2i_camsim` |
+| Do the corruptions help? | `r50_ft_i2i` → `r50_ft_i2i_corrupt` |
+| Do real camera photos help? | `r50_ft_i2i` → `r50_ft_i2i_es` |
+| Real or simulated, which is better? | `r50_ft_i2i_camsim` vs. `r50_ft_i2i_es` |
+| Is the MoE better than a plain model? | `r50_ft_<best>`, `r152_ft_<best>` → `moe_<best>` |
+| Do the quality labels matter? | `moe_<best>_nolabels` → `moe_<best>` |
+
+### 7.1 Why these choices
+- **`r50_ft_i2i_corrupt` was added** (not first asked for): without it the degraded run can't be split
+  into camera-sim and corruption effects.
+- **`r50_ft_i2i_es` was added** to make a 2×2 grid (camera sim yes/no × ImageNet-ES yes/no): without it,
+  a gain in the combined run can't be credited to the camera sim or to the real photos.
+- **Corruptions are left out of the D runs** so they measure camera effects only.
+- **ImageNet-ES images never go through the camera sim:** they already carry real camera effects.
+- **Train on es-val, never es-test:** es-test stays evaluation only. Its settings grid differs from
+  es-val's, so it tests unseen settings, but it is the same kind of photo (a screen re-photographed),
+  so ES-trained models will look better on it. VizWiz stays the judge.
+- **`r50_ft_es` computes the loss over its 55 classes only.** With the normal loss, the 145 classes
+  ImageNet-ES lacks are always wrong answers, so the model learns they never occur and fails on
+  VizWiz. Leaving them out of the loss keeps their ImageNet head rows. It doesn't fully fix it (the
+  backbone still drifts and the 55 may score higher overall), which is why `r50_ft_es` is a reference
+  point, not a contender. The mixed runs don't need this: synthetic data covers all 200 classes.
+- **These runs test the images, not the labels:** the current loss uses only the class. The camera and
+  flaw labels only matter once the MoE (or a camera-prediction head) uses them; that is what F tests.
+- **Rejected:** only the three runs first named (ImageNet-ES, camera sim, both): the combined run
+  couldn't be read.
+
+### 7.2 ImageNet-ES es-val is split 90/10, by source photo (2026-11-28)
+- **Decision:** For training, es-val's labelled photos are split 90% train / 10% validation by source
+  photo, so all ~70 shots of a photo stay in one split. There is no separate test slice: es-test is
+  the ImageNet-ES test. The validation slice is used only to pick the best epoch, never reported.
+  Any es-val source photo that also appears in es-test is dropped from training (leakage guard).
+- **Why:**
+  - es-val has only ~275 labelled source photos (55 classes × 5). A 10% test slice (~27 photos)
+    would be too noisy to read and would take photos away from training.
+  - Every experiment keeps the epoch with the best validation score. That is early stopping on the
+    right signal (unseen images) without cutting the learning-rate schedule short.
+- **Rejected:**
+  - **80/10/10 with an es-val test slice:** too few photos; es-test already tests ImageNet-ES.
+  - **No validation, keep the last epoch** (train on 100% of es-val): simpler and uses ~10% more
+    photos, but can't catch memorising, which is a real risk with ~275 photos, and it would break
+    the "every experiment picks its best epoch" rule unless every experiment switched.
+  - **Early stopping when training loss flattens:** training loss keeps falling while the model
+    memorises, so it misses overfitting; and the flattening is mostly the cosine schedule shrinking
+    the learning rate, so stopping would cut the schedule off at a still-high learning rate.
+  - **Early stopping on validation with patience:** saves little time over 10 epochs and cuts the
+    schedule short.
+- **Status:** done (2026-11-28).
+- **Where:** `configs/data/es_val_train.yaml`, `data/datasets.py` (`imagenet_es_items`), `train/loop.py`
+  (an empty test slice is skipped, not scored).
+
+### 7.3 How the D experiments are built (2026-11-28)
+- **Mixing datasets:** a `kind: mix` data config stacks other data configs by name
+  (`synth_i2i_es` = `synth_i2i_v1` + `es_val_train`), at their natural sizes. Each image keeps its
+  `origin`, so results can be split by source. Re-weighting the parts is left for later if needed.
+- **Real photos skip the damage:** ImageNet-ES images carry `real_camera`. A degrading recipe still
+  crops and flips them, but adds no corruptions or camera sim, and their quality labels are NaN
+  ("unknown", not "no flaws") so a future router loss can skip them instead of learning something false.
+- **Covered-class loss:** `loss_classes: covered` keeps only the covered classes' scores in the loss
+  (picked out, not set to −∞, so label smoothing stays finite), so the other head rows get no
+  gradient. Validation and test still score all 200 classes. A mix ignores its parts' setting, since
+  synthetic data covers every class.
+- **Status:** done (2026-11-28).
+- **Where:** `data/datasets.py`, `data/transforms.py` (`Degrade(damage=False)`), `train/loop.py`,
+  `utils/config.py` (`load_data`), `configs/data/`, `configs/train/finetune_camsim.yaml`,
+  `configs/train/finetune_corrupt.yaml`, `configs/experiments/`.

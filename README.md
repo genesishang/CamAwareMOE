@@ -10,15 +10,18 @@ baseline with a shared ResNet backbone, expert heads specialised for image-quali
 
 Status: **synthetic data generation** (text-to-image and img2img) and the **training/evaluation
 framework** (any torchvision model, as-is or fine-tuned, scored on VizWiz-Classification and
-ImageNet-ES) are implemented. Labelled on-the-fly corruptions and the MoE are next.
+ImageNet-ES) are implemented, with labelled on-the-fly degradation of training images (camera
+simulator + corruptions). The MoE is next.
 
 ## Repository layout
 
 ```
+generation/               synthetic images with FLUX (manifest, generate, filter, contact_sheet);
+                          separate from the MoE package, imports its class list and utils
+EXPERIMENT_CHOICES.md     why the experiments are set up the way they are (decision log)
 src/camawaremoe/          the package (installed by `uv sync`)
   classes.py              the 200-class label space shared by every dataset
   class_descriptions.json   per-class ImageNet index, WordNet id, category, prompt description
-  generation/             synthetic images with FLUX (manifest, generate, filter, contact_sheet)
   data/                   datasets (synthetic, VizWiz-Classification, ImageNet-ES, Tiny ImageNet), transforms
   models/                 build_model(cfg): torchvision models + 200-class head (MoE planned)
   train/                  python -m camawaremoe.train --config <experiment>: fine-tune + evaluate
@@ -66,7 +69,8 @@ afterwards. It's resumable, and `--status` shows what's there. Labels are the Wo
 55 of its 200 classes are ours: `camawaremoe.data.imagenet_es.scan()` reads every image with
 its lighting, camera setting and our class index (None for the other 145).
 `uv run python -m camawaremoe.data.imagenet_es` prints a summary. es-test is for final evaluation
-only.
+only. es-val can be trained on (`configs/data/es_val_train.yaml`): split 90/10 by source photo, with
+any photo es-test also has dropped.
 
 ## Tiny ImageNet
 
@@ -99,11 +103,11 @@ expert/router labels are exact.
 
 | Step | Command | What it does |
 |---|---|---|
-| Manifest | `uv run python -m camawaremoe.generation.manifest` | Writes every image's spec (id, class, prompt, seed, settings) to `manifest.jsonl` before any GPU work. Deterministic. |
-| Generate | `uv run python -m camawaremoe.generation.generate` | FLUX on the GPU. Resumable: skips images that already exist. |
-| Filter | `uv run python -m camawaremoe.generation.filter` | CLIP (ViT-L/14) zero-shot over all 200 classes: keeps images whose true class is top-5, drops near-duplicates, keeps the best 500/class, moves the rest to `rejected/`. Idempotent. |
-| Contact sheet | `uv run python -m camawaremoe.generation.contact_sheet` | Grid of images per class for visual review. |
-| ResNet-50 check | `uv run python -m camawaremoe.generation.check_resnet` | Diagnostic: per class, how often an ImageNet ResNet-50 puts the true class in its top-5. Low = the class is drawn in a way ImageNet doesn't recognise. |
+| Manifest | `uv run python -m generation.manifest` | Writes every image's spec (id, class, prompt, seed, settings) to `manifest.jsonl` before any GPU work. Deterministic. |
+| Generate | `uv run python -m generation.generate` | FLUX on the GPU. Resumable: skips images that already exist. |
+| Filter | `uv run python -m generation.filter` | CLIP (ViT-L/14) zero-shot over all 200 classes: keeps images whose true class is top-5, drops near-duplicates, keeps the best 500/class, moves the rest to `rejected/`. Idempotent. |
+| Contact sheet | `uv run python -m generation.contact_sheet` | Grid of images per class for visual review. |
+| ResNet-50 check | `uv run python -m generation.check_resnet` | Diagnostic: per class, how often an ImageNet ResNet-50 puts the true class in its top-5. Low = the class is drawn in a way ImageNet doesn't recognise. |
 
 - **Prompt versions.** `schnell.yaml` uses the original prompts (v1); `schnell_v2.yaml` uses
   v2: subject-first prompts built from each class's detailed `detail` description and its
@@ -113,7 +117,7 @@ expert/router labels are exact.
 - **Image-to-image from real VizWiz photos** (`schnell_i2i.yaml`, writes `synthetic/schnell_i2i_v1`).
   Each image starts from a real blind-user photo, noised to a strength of 0.5/0.65/0.8, so it
   keeps that photo's camera look and quality issues while the v3 prompt (subject and setting
-  only) draws the class into it. Run `uv run python -m camawaremoe.generation.sources --config
+  only) draws the class into it. Run `uv run python -m generation.sources --config
   configs/generate/schnell_i2i.yaml` before the manifest (the remote UI and
   `remote_full_run.sh` do it automatically). Every manifest row carries its source's
   VizWiz-QualityIssues votes (`source_flaws`). Get the data first with
@@ -129,7 +133,7 @@ expert/router labels are exact.
   ```
 
   v1 pairs each source with a random class. To see how many sources could instead be redrawn
-  as their own class, `uv run python -m camawaremoe.generation.label_sources` (after the sources
+  as their own class, `uv run python -m generation.label_sources` (after the sources
   step) guesses each source's class with the filter's CLIP model and reports, per confidence
   cut-off, how many classes get enough photos. It writes `source_labels.jsonl`,
   `source_class_counts.csv` and a contact sheet next to `sources.jsonl`, and changes nothing else.
@@ -148,15 +152,15 @@ expert/router labels are exact.
 
 ```bash
 # Pilot, then review the contact sheet before the full run
-uv run python -m camawaremoe.generation.manifest --pilot
-uv run python -m camawaremoe.generation.generate --pilot
-uv run python -m camawaremoe.generation.contact_sheet --pilot
+uv run python -m generation.manifest --pilot
+uv run python -m generation.generate --pilot
+uv run python -m generation.contact_sheet --pilot
 
 # Full run (115k = 575/class, filtered to 500/class), in tmux so it survives logout
 tmux new -s gen
-uv run python -m camawaremoe.generation.manifest
-uv run python -m camawaremoe.generation.generate     # re-run the same command to resume
-uv run python -m camawaremoe.generation.filter
+uv run python -m generation.manifest
+uv run python -m generation.generate     # re-run the same command to resume
+uv run python -m generation.filter
 ```
 
 Target with schnell: ~12 h for 115k images on an RTX 5090. On a terminal (e.g. in tmux)
@@ -198,10 +202,30 @@ uv run python -m camawaremoe.train --config configs/experiments/r50_ft_i2i.yaml 
 uv run python -m camawaremoe.eval.report                                       # compare everything
 ```
 
+The full set of experiments, and the question each one answers, is in `EXPERIMENT_CHOICES.md`
+(section 7). In short: as-is baselines; `r50_ft_i2i` (the fair baseline); `_camsim`, `_corrupt` and
+`_degraded` (which damage helps); `r50_ft_es`, `_i2i_es` and `_i2i_camsim_es` (real camera photos
+from ImageNet-ES vs simulated ones). `kind: mix` data configs stack datasets (`synth_i2i_es`);
+ImageNet-ES photos are never damaged. Trained alone on ImageNet-ES (55 of our classes), the loss
+covers only those classes (`loss_classes: covered`).
+
 An experiment combines a model, training data and a recipe by name (`configs/experiments/`). Runs
 go to `<data root>/runs/<experiment>/seed<k>/` and resume if stopped. Every model is scored by the
 same evaluation: top-1/top-5 (any of an image's labels counts), per quality flag on
 VizWiz-Classification, per camera setting on ImageNet-ES. **Adding a model: see CONTRIBUTING.md.**
+
+**Degraded training images.** A recipe can name `corruptions:` (`configs/corrupt/`: framing,
+finger occlusion, rotation) and `camera_sim:` (`configs/sim/`: exposure, motion blur, noise, JPEG),
+as `finetune_degraded` does for `r50_ft_i2i_degraded`. Training images get fresh random damage each
+time and quality labels (camera settings and VizWiz flags) for the MoE; framed images skip the random
+crop's zoom. The best epoch is picked on validation images damaged the same fixed way every epoch,
+and the training data's test split is scored both clean and degraded (`<data>_degraded`). VizWiz and
+ImageNet-ES are never altered. Why each choice was made: `EXPERIMENT_CHOICES.md`. Preview on a photo:
+
+```bash
+uv run python -m camawaremoe.data.corruptions --preview photo.jpg
+uv run python -m camawaremoe.data.camera_sim --preview photo.jpg --sim phone_v2
+```
 
 ## Working as a team
 
