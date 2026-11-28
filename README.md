@@ -17,21 +17,24 @@ simulator + corruptions). The MoE is next.
 
 ```
 generation/               synthetic images with FLUX (manifest, generate, filter, contact_sheet);
-                          separate from the MoE package, imports its class list and utils
+                          separate from the MoE package, imports its class list and utils (also
+                          installed by `uv sync`)
 EXPERIMENT_CHOICES.md     why the experiments are set up the way they are (decision log)
 src/camawaremoe/          the package (installed by `uv sync`)
   classes.py              the 200-class label space shared by every dataset
   class_descriptions.json   per-class ImageNet index, WordNet id, category, prompt description
   data/                   datasets (synthetic, VizWiz-Classification, ImageNet-ES, Tiny ImageNet), transforms
   models/                 build_model(cfg): torchvision models + 200-class head (MoE planned)
-  train/                  python -m camawaremoe.train --config <experiment>: fine-tune + evaluate
+  train/                  python -m camawaremoe.train --config <experiment>: fine-tune + evaluate;
+                          python -m camawaremoe.train.run_all: every experiment, then the report
   eval/                   the shared evaluation; report.py collects results into results/summary.csv
   utils/                  paths, config loading, JSONL I/O, device
 configs/                  YAML configs: generate/, data/, model/, train/, experiments/ (see configs/README.md)
 results/                  comparison tables from eval/report.py (in git; runs themselves are not)
 tests/                    fast CPU tests: `uv run pytest`
-scripts/                  remote (terminal UI launcher), remote_full_run.sh, sync_to_remote.sh, download_*.sh
-tools/remote-cli/         terminal UI for running generation on the remote GPU machine (Node)
+scripts/                  remote (terminal UI launcher), remote_full_run.sh, remote_experiments.sh,
+                          sync_to_remote.sh, download_*.sh
+tools/remote-cli/         terminal UI for running generation and experiments on the remote GPU machine (Node)
 notebooks/                exploration only; no code other modules depend on
 ```
 
@@ -226,7 +229,8 @@ finger occlusion, rotation) and `camera_sim:` (`configs/sim/`: exposure, motion 
 as `finetune_degraded` does for `r50_ft_i2i_degraded`. Training images get fresh random damage each
 time and quality labels (camera settings and VizWiz flags) for the MoE; framed images skip the random
 crop's zoom. The best epoch is picked on validation images damaged the same fixed way every epoch,
-and the training data's test split is scored both clean and degraded (`<data>_degraded`). VizWiz and
+and the training data's test split is scored both clean and degraded (`<data>_degraded_<pieces>`,
+e.g. `synth_i2i_v1_degraded_phone_v2`, so different damage never shares a name). VizWiz and
 ImageNet-ES are never altered. Why each choice was made: `EXPERIMENT_CHOICES.md`. Preview on a photo:
 
 ```bash
@@ -240,7 +244,7 @@ See CONTRIBUTING.md for adding models and the full rules. In short:
 
 
 - Work on branches and merge to `main` through pull requests. Keep `main` working.
-- `uv run pytest` and `uv run ruff check src tests` should pass before merging.
+- `uv run pytest` and `uv run ruff check .` should pass before merging.
 - Dependencies change only through `uv add` + a committed `uv.lock`, so everyone stays in sync.
 - Never edit a config after a run used it, and never overwrite a dataset version: add new ones.
 - On the shared GPU machine, use your own Linux account and clone, and check `nvidia-smi`

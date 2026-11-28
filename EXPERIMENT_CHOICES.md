@@ -269,7 +269,7 @@ Status values: **done** (in the code), **approved, in progress** (agreed, being 
   to `phone_v2`, since that recipe has never been run.
 - **Why:**
   - With `phone_v1`'s limits, auto-exposure can always expose even the brightest scene correctly.
-    BRT then only comes from the small metering error, about 6 in 1,000 shots, against about 1 in
+    BRT then only comes from the small metering error, about 3 in 1,000 shots, against about 1 in
     10 for DRK. A future BRT expert would have almost nothing to learn from.
   - Real too-bright photos happen when the phone exposes for **darker surroundings while the object
     itself is brightly lit**: a label under a lamp, a screen, a sunlit patch.
@@ -288,10 +288,10 @@ Status values: **done** (in the code), **approved, in progress** (agreed, being 
 ### 5.9 Degraded validation, and a degraded test copy
 - **Decision:**
   - **Validation:** in a degraded recipe, the validation set is degraded too. It uses the normal
-    resize and centre crop, with the damage fixed per image by `(fixed seed, image index)`. It's
+    resize and centre crop, with the damage fixed per image by `(fixed seed, image path)`. It's
     identical every epoch, for every run seed and every experiment.
   - **Test:** the training data's synthetic test split is scored twice, clean
-    (`metrics/<data>.json`) and degraded the same fixed way (`metrics/<data>_degraded.json`).
+    (`metrics/<data>.json`) and degraded the same fixed way (`metrics/<data>_degraded_<pieces>.json`).
 - **Why:** With clean validation, the kept epoch is the one best at *clean* photos, not bad ones.
   A clean-only test score can't show whether degrading helped. The fixed seed keeps epochs and
   runs comparable.
@@ -299,7 +299,8 @@ Status values: **done** (in the code), **approved, in progress** (agreed, being 
   could be worse for bad photos.
 - **Status:** done (2026-11-28).
 - **Where:** `transforms.py` (`build_degraded_eval`, fixed seed `EVAL_SEED = 0`), `datasets.py`
-  (passes the image index), `train/loop.py` (`fit` and `evaluate_all`).
+  (passes each image's path), `train/loop.py` (`fit` and `evaluate_all`). Seeding by path and the
+  per-recipe name were fixed after review: see 8.2.
 
 ### 5.10 Framed images aren't cropped twice
 - **Decision:** An image that got the framing corruption skips the random crop's zoom. It's resized,
@@ -333,7 +334,7 @@ Status values: **done** (in the code), **approved, in progress** (agreed, being 
 - **ImageNet-ES** has only 55 of our classes, but the model still predicts over all 200.
 - **Sim and corruption strengths are first guesses.** The camera sim should be tuned against real
   ImageNet-ES photos, and the corruptions checked on real synthetic images, before results are trusted.
-- **No results yet:** nothing has been run on this machine. There's no `results/` folder.
+- **No results yet:** nothing has been run on this machine. There's no `results/summary.csv`.
 
 ---
 
@@ -363,7 +364,7 @@ Status values: **done** (in the code), **approved, in progress** (agreed, being 
 |---|---|---|---|---|
 | `r50_ft_i2i_camsim` | ResNet-50 | synthetic + camera sim | The camera sim alone (dark, bright, blur, noise). | built, not run |
 | `r50_ft_i2i_corrupt` | ResNet-50 | synthetic + corruptions | The corruptions alone (framing, finger, rotation). | built, not run |
-| `r50_ft_i2i_degraded` | ResNet-50 | synthetic + both | Do the two add up? | exists |
+| `r50_ft_i2i_degraded` | ResNet-50 | synthetic + both | Do the two add up? | built, not run |
 
 ### D. Real camera photos vs. simulated ones
 | Experiment | Model | Trained on | Why it's needed | Status |
@@ -416,7 +417,7 @@ Status values: **done** (in the code), **approved, in progress** (agreed, being 
 
 ### 7.2 ImageNet-ES es-val is split 90/10, by source photo (2026-11-28)
 - **Decision:** For training, es-val's labelled photos are split 90% train / 10% validation by source
-  photo, so all ~70 shots of a photo stay in one split. There is no separate test slice: es-test is
+  photo, so all 138 shots of a photo stay in one split. There is no separate test slice: es-test is
   the ImageNet-ES test. The validation slice is used only to pick the best epoch, never reported.
   Any es-val source photo that also appears in es-test is dropped from training (leakage guard).
 - **Why:**
@@ -453,3 +454,83 @@ Status values: **done** (in the code), **approved, in progress** (agreed, being 
 - **Where:** `data/datasets.py`, `data/transforms.py` (`Degrade(damage=False)`), `train/loop.py`,
   `utils/config.py` (`load_data`), `configs/data/`, `configs/train/finetune_camsim.yaml`,
   `configs/train/finetune_corrupt.yaml`, `configs/experiments/`.
+
+---
+
+## 8. Fixes after the code review (2026-11-28)
+
+Four reviewers read the changes (data and degradation, training and the batch runner, the remote UI
+and docs, the tests). These are the decisions taken on what they found. All are done.
+
+### 8.1 Runs can't silently mix settings or pass for finished
+- **A changed config is refused, not resumed.** A run folder whose `config.yaml` differs from the
+  experiment as configured now raises `ConfigChanged`, and the record of what ran is kept. More
+  epochs, other `num_workers` and other test sets are allowed: they don't change what was trained.
+  Anything else needs a new experiment name or `--force`. *Rejected:* overwriting `config.yaml` and
+  resuming (the old behaviour): a run could resume with different damage while its record claimed
+  the new recipe.
+- **"Finished" means finished:** `done`, every configured epoch logged, and a metrics file for every
+  dataset the run should score. A run finished before a new test set existed is scored on it
+  without retraining. An empty test split gets a metrics file with n = 0 so it counts as scored.
+- **Quick checks go elsewhere.** `--limit-batches` runs go to `<data root>/runs_quick/`, and
+  `run_all` writes their report there, never to `runs/` or `results/summary.csv`. *Rejected:*
+  never marking quick runs done: re-running a quick check would then retrain everything.
+- **`run_all --force`** deletes the chosen experiments' runs and redoes them.
+- **Where:** `train/loop.py` (`check_config`, `finished`), `train/run_all.py`, `train/__main__.py`.
+
+### 8.2 Fixed damage follows the image, and each damage gets its own name
+- **Seeded by the image's path** under the data root (`stable_hash`), not its position in the list.
+  Adding images, re-filtering or reordering a mix no longer changes every image's damage, and
+  validation and test images no longer share draws.
+- **The degraded test copy is named after its damage pieces:** `<data>_degraded_<sim>_<corruptions>`,
+  e.g. `synth_i2i_v1_degraded_phone_v2`. Recipes with different damage never share a report row.
+- **Where:** `data/transforms.py` (`Degrade`), `data/datasets.py` (`item_key`), `train/loop.py`
+  (`degraded_name`).
+
+### 8.3 Label rules: only the labels change, not the training images
+- **FRM from the area kept.** FRM = 1 when the framing corruption was applied *or* the random crop
+  kept no more of the photo than framing does (60%). Before, ~38% of unframed crops kept less than
+  that, off-centre, yet were labelled FRM = 0.
+  *Rejected:* a milder random crop when corruptions are on: it would change the training images,
+  so the degraded runs would no longer compare cleanly with `r50_ft_i2i`.
+- **Source photo flaws are unknown, not absent.** When an img2img image's source photo had FRM, OBS
+  or ROT by majority vote, that label is NaN: the generated image may keep the flaw. Blur, dark and
+  bright stay with the camera sim, since img2img redraws those.
+  *Rejected:* setting them to 1 (the generated image may not keep them, especially at strength 0.8).
+- **Where:** `data/transforms.py` (`FRM_AREA`, `SOURCE_LAYOUT_FLAWS`).
+
+### 8.4 Leakage and speed
+- **es-val training needs es-test fully downloaded.** Its `.complete` marker must exist, and the
+  photos to leave out are read from es-test's folder of originals. Before, a missing or half-extracted
+  es-test meant nothing was left out, so test photos could end up in training.
+- **The ImageNet-ES scan is cached** per process (it walks ~200k files).
+- **Where:** `data/datasets.py` (`es_test_photos`, `_scan`).
+
+### 8.5 The batch keeps going, and says why it stopped
+- **One failing run no longer ends the batch.** The error is logged and the next run starts; the report
+  is still written; the exit code says not everything finished.
+- **Exit codes:** 0 all finished, 1 a run failed or didn't finish, 3 data missing (nothing trained).
+- **Experiments whose runs are all finished skip the data check**, so removing old data doesn't block
+  the batch.
+- **Where:** `train/run_all.py`.
+
+### 8.6 Remote UI
+- **Running means the job is running**, not that its tmux window is open (windows stay open after a job
+  ends so its outcome can be read). A finished batch or full run no longer blocks a new one or triggers
+  the "GPU in use" warning; its window is closed when a new one starts.
+- **GPU warnings go both ways:** Full run, Sample run and Filter warn about a running experiment batch,
+  and Experiments warns about a running generation.
+- **Run what's ready only starts on "data missing"** (exit 3), not on a crashed check.
+- **The Experiments menu numbers never change meaning:** 1 Check, 2 Run all, 3 Run what's ready,
+  4 Attach, 5 Stop, 6 Report only. *Rejected:* swapping choices by state: 3 meant Stop while running.
+- **Sync removes code that moved** (`src/camawaremoe/generation/`), which rsync would leave behind.
+- **Report only** finds the path even with spaces, tells "no results yet" from a failure, and its test
+  no longer writes into the repo.
+- **Where:** `tools/remote-cli/src/actions.ts`, `scripts/sync_to_remote.sh`.
+
+### 8.7 Not changed
+- **UI tests still wait fixed times** (~15 s of the run). The file's time limit was raised to 60 s;
+  replacing the waits with polling is left for later.
+- **Resume doesn't restore random-number state**, so a resumed seed isn't bit-identical to an
+  uninterrupted one (a small effect on seed spread).
+

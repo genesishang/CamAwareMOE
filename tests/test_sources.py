@@ -5,12 +5,12 @@ from collections import Counter
 import numpy as np
 import pytest
 import yaml
-from generation import sources
-from generation.common import load_generation_config, sources_dir
-from generation.manifest import build_manifest
 from PIL import Image
 
 from camawaremoe.utils.io import read_jsonl
+from generation import sources
+from generation.common import load_generation_config, sources_dir
+from generation.manifest import build_manifest
 
 
 def _photo(seed, size=(120, 90)):

@@ -4,11 +4,11 @@ import random
 from collections import Counter
 
 import pytest
+
+from camawaremoe.classes import load_classes
 from generation.common import load_generation_config
 from generation.manifest import build_manifest
 from generation.prompts import SETTINGS, build_prompt_v2
-
-from camawaremoe.classes import load_classes
 
 # Fingerprints of the v1 manifests (configs/generate/schnell.yaml) used by the run that is already
 # generating. If these change, that run can no longer resume: v1 prompts must never change.

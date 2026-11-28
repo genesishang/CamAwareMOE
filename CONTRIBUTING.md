@@ -64,7 +64,9 @@ uv run python -m camawaremoe.eval.report      # -> results/summary.csv
 
 `train: none` evaluates the model as it comes, with no training (the as-is baselines). Running
 the same command again resumes a stopped run and skips finished ones; `--force` starts over. A
-quick check that it all runs: add `--limit-batches 2 --seeds 0 --runs runs_scratch`.
+quick check that it all runs: add `--limit-batches 2 --seeds 0`. Quick runs go to
+`<data root>/runs_quick/`, never `runs/`, so they can't pass for real results. A run folder made
+with different settings is refused rather than resumed: use a new experiment name, or `--force`.
 
 ## Add a generation option
 
@@ -87,7 +89,7 @@ code in `generation/generate.py`. Talk to the team first; it's the one part that
 
 | Key | Step |
 |---|---|
-| `s` | Settings: set the generation config to yours (it applies to Sample run, Full run and Filter, so set it back afterwards) |
+| `s` | Settings: set the generation config to yours (Manifest, Sample run, Full run, Status, Filter and Download all use it, so set it back afterwards) |
 | `r` | Sample run: a few images per pilot class and a contact sheet. Look at it before going on |
 | `f` | Full run: the whole dataset in tmux (~12 h for 115k images) |
 | `l` | Filter → apply: keeps the best images per class, moves the rest to `rejected/` |
@@ -157,7 +159,7 @@ rewrites `results/summary.csv` from every run; commit it.
 ## Rules
 
 - Work on a branch and merge to `main` through a pull request. Keep `main` working.
-- `uv run pytest` and `uv run ruff check src tests` pass before merging. New code comes with a
+- `uv run pytest` and `uv run ruff check .` pass before merging. New code comes with a
   CPU test on tiny fake data (see `tests/conftest.py`: `fake_data`).
 - Never edit a config after a run used it: copy it to a new name. Results stay traceable. The same
   goes for datasets: a new generation run gets a new `output_dir`.

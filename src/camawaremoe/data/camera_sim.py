@@ -91,7 +91,8 @@ class CameraSim:
             ev = rng.uniform(*over["ev"])
         shake = c["shake_px_per_s"] * math.exp(rng.normal(0, c["shake_spread"]))
         return Camera(iso=iso, shutter_s=shutter, ev=ev, blur_px=shake * shutter,
-                      blur_angle=rng.uniform(0, math.pi), jpeg_quality=int(rng.integers(*c["jpeg_quality"], endpoint=True)))
+                      blur_angle=rng.uniform(0, math.pi),
+                      jpeg_quality=int(rng.integers(*c["jpeg_quality"], endpoint=True)))
 
     def auto_exposure(self, scene_ev):
         """(ISO, shutter, ev) a phone picks for a scene: ev < 0 once ISO and shutter are both maxed."""
@@ -218,7 +219,8 @@ def main():
     from pathlib import Path
 
     src = Path(args.preview)
-    sheet = preview(CameraSim(load_piece("sim", args.sim)), Image.open(src), args.scenes, args.per_scene, args.size, args.seed)
+    sim = CameraSim(load_piece("sim", args.sim))
+    sheet = preview(sim, Image.open(src), args.scenes, args.per_scene, args.size, args.seed)
     dest = Path(args.out) if args.out else src.with_name(f"{src.stem}_camera_sim.jpg")
     sheet.save(dest, quality=92)
     print(f"Wrote {dest}")

@@ -100,7 +100,8 @@ def contact_sheet(labels, folder, threshold, per_class, thumb=128):
         y0 = y * (thumb + cap)
         draw.text((6, y0 + thumb // 2), name, fill="black", font=font)
         for x, lab in enumerate(items):
-            sheet.paste(Image.open(folder / lab["file"]).convert("RGB").resize((thumb, thumb)), (label_w + x * thumb, y0))
+            tile = Image.open(folder / lab["file"]).convert("RGB").resize((thumb, thumb))
+            sheet.paste(tile, (label_w + x * thumb, y0))
             draw.text((label_w + x * thumb + 3, y0 + thumb + 1), f"{lab['prob']:.2f}", fill="black", font=font)
     return sheet
 
@@ -111,7 +112,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--config", default="configs/generate/schnell_i2i.yaml",
                    help="img2img config whose sources to label (default: configs/generate/schnell_i2i.yaml)")
-    p.add_argument("--thresholds", type=float, nargs="+", default=list(THRESHOLDS), help="confidence cut-offs to report")
+    p.add_argument("--thresholds", type=float, nargs="+", default=list(THRESHOLDS),
+                   help="confidence cut-offs to report")
     p.add_argument("--sheet-threshold", type=float, default=0.5, help="cut-off for photos on the contact sheet")
     p.add_argument("--per-class", type=int, default=8, help="photos per class on the contact sheet")
     args = p.parse_args()
@@ -145,7 +147,7 @@ def main():
     i = args.thresholds.index(args.sheet_threshold) if args.sheet_threshold in args.thresholds else 0
     ranked = sorted(counts.items(), key=lambda kv: -kv[1][i])
     print(f"\nMost photos at cut-off {args.thresholds[i]:g}: " + ", ".join(f"{n} ({c[i]})" for n, c in ranked[:10]))
-    print(f"Fewest: " + ", ".join(f"{n} ({c[i]})" for n, c in ranked[-10:]))
+    print("Fewest: " + ", ".join(f"{n} ({c[i]})" for n, c in ranked[-10:]))
 
     sheet = contact_sheet(labels, folder, args.sheet_threshold, args.per_class)
     if sheet is not None:

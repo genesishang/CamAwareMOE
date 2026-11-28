@@ -2,6 +2,7 @@ import json
 import logging
 
 import pytest
+
 from generation.progress import ConsoleFilter, Progress
 
 

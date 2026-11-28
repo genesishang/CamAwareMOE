@@ -22,7 +22,8 @@ def tin_root(tmp_path, monkeypatch):
         (root / f).parent.mkdir(parents=True, exist_ok=True)
         (root / f).write_bytes(b"x")
     (root / f"train/{ours}/{ours}_boxes.txt").write_text("")  # not an image
-    (root / "val/val_annotations.txt").write_text(f"val_0.JPEG\t{other}\t0\t0\t63\t63\nval_1.JPEG\t{ours}\t1\t2\t60\t61\n")
+    annotations = f"val_0.JPEG\t{other}\t0\t0\t63\t63\nval_1.JPEG\t{ours}\t1\t2\t60\t61\n"
+    (root / "val/val_annotations.txt").write_text(annotations)
     return root, ours, other
 
 

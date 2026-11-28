@@ -2,7 +2,7 @@
 # a scene's brightness, then the photo gets the matching darkness, motion blur, grain and JPEG.
 # The strengths below are first guesses, still to be tuned against real ImageNet-ES photos.
 # phone_v1 plus an overexposed share, so too-bright (BRT) shots exist in useful numbers: with v1's
-# limits auto-exposure never overexposes, and only ~0.6% of shots passed ev > 1 by metering error.
+# limits auto-exposure never overexposes, and only ~0.3% of shots passed ev > 1 by metering error.
 # Never edit after a run has used it: copy to phone_v3.yaml instead.
 
 clean_fraction: 0.25        # images passed through untouched, labelled with the reference camera

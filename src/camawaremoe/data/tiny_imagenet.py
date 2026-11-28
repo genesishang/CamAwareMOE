@@ -10,7 +10,6 @@ downloaded. Get the data with scripts/download_tiny_imagenet.sh; this prints a s
 
 import argparse
 from collections import Counter
-from pathlib import Path
 
 from ..classes import load_classes, wordnet_index
 from ..utils.paths import resolve_data_path
@@ -45,7 +44,8 @@ def scan(root=None, splits=SPLITS, ours_only=False):
             raise ValueError(f"unknown Tiny ImageNet split '{split}': use train or val")
         for path, wnid in found:
             if wnid is None:
-                raise ValueError(f"{path.name} isn't in val/val_annotations.txt: re-run scripts/download_tiny_imagenet.sh")
+                raise ValueError(f"{path.name} isn't in val/val_annotations.txt: "
+                                 "re-run scripts/download_tiny_imagenet.sh")
             label = index.get(wnid)
             if ours_only and label is None:
                 continue

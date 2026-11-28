@@ -2,7 +2,7 @@
 # rotation) on the full photo, then the camera simulator (exposure, motion blur, noise, JPEG) after
 # the crop. Each training image also gets quality labels for the MoE. Framed images skip the zoom
 # of the random crop. The best epoch is picked on val damaged the same fixed way every epoch, and the
-# test split is scored both clean and degraded (<data>_degraded). VizWiz / ImageNet-ES stay as they are.
+# test split is scored both clean and degraded (<data>_degraded_phone_v2_vizwiz_v1). VizWiz / ImageNet-ES stay as they are.
 epochs: 10
 warmup_epochs: 1
 label_smoothing: 0.1
