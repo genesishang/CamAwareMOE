@@ -219,7 +219,7 @@ function datasetsRunner(pre: string) {
   return { runner, calls, attached };
 }
 
-/** Press w, pick a dataset (1 = VizWiz, 2 = ImageNet-ES), then an option, if given. */
+/** Press w, pick a dataset (1 = VizWiz, 2 = ImageNet-ES, 3 = Tiny ImageNet), then an option, if given. */
 async function datasets(ui: ReturnType<typeof render>, dataset: string, option?: string) {
   ui.stdin.write("w");
   await tick(200);
@@ -241,7 +241,8 @@ test("Datasets asks which dataset, marking one that is downloading", async (t) =
   assert.match(frame, /which one/);
   assert.match(frame, /VizWiz/);
   assert.match(frame, /ImageNet-ES\s+downloading now/);
-  assert.match(calls[0].remote, /pgrep -f 'download_vizwi\[z\]\.sh'.*pgrep -f 'download_imagenet_e\[s\]\.sh'/);
+  assert.match(frame, /Tiny ImageNet/);
+  assert.match(calls[0].remote, /pgrep -f 'download_vizwi\[z\]\.sh'.*pgrep -f 'download_imagenet_e\[s\]\.sh'.*pgrep -f 'download_tiny_imagene\[t\]\.sh'/);
 });
 
 test("Datasets → VizWiz downloads only val and test when chosen, then attaches", async (t) => {
@@ -305,6 +306,20 @@ test("Datasets → ImageNet-ES downloads in its own tmux session", async (t) => 
   assert.ok(launch);
   assert.match(launch.remote, /-s imagenet-es .*download_imagenet_es\.sh;/);
   assert.deepEqual(attached, ["tmux attach -t imagenet-es"]);
+});
+
+test("Datasets → Tiny ImageNet downloads in its own tmux session", async (t) => {
+  const { runner, calls, attached } = datasetsRunner("");
+  const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
+  await tick();
+  await datasets(ui, "3");
+  assert.match(ui.lastFrame()!, /Download train and val/);
+  ui.stdin.write("1");
+  await tick(300);
+  const launch = calls.find((c) => c.remote.includes("tmux new-session"));
+  assert.ok(launch);
+  assert.match(launch.remote, /-s tiny-imagenet .*download_tiny_imagenet\.sh;/);
+  assert.deepEqual(attached, ["tmux attach -t tiny-imagenet"]);
 });
 
 test("Connection connects when not connected, then checks the machine", async (t) => {

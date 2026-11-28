@@ -210,6 +210,11 @@ export const DATASETS: Dataset[] = [
     hint: "26 GB zip, ~54 GB at peak · real camera/lighting shifts (eval)",
     choices: [{ label: "Download es-val and es-test", value: "", hint: "resumes and skips what's already there" }],
   },
+  {
+    id: "tiny-imagenet", name: "Tiny ImageNet", session: "tiny-imagenet", script: "download_tiny_imagenet.sh",
+    hint: "248 MB · 64×64 photos; 55 of its 200 classes are ours",
+    choices: [{ label: "Download train and val", value: "", hint: "resumes and skips what's already there" }],
+  },
 ];
 
 /** pgrep pattern for a script that doesn't match the checking command's own line ("download_vizwi[z].sh"). */
@@ -381,13 +386,14 @@ export const ACTIONS: Action[] = [
   },
   {
     id: "datasets", key: "w", label: "Datasets", needsConnection: true,
-    summary: "Download VizWiz or ImageNet-ES on the remote, or check what's there",
+    summary: "Download VizWiz, ImageNet-ES or Tiny ImageNet on the remote, or check what's there",
     help: [
       "Pick a dataset, then what to do. Each downloads on the remote inside its own tmux session",
       "(named after the dataset), so it keeps going if you quit this UI or lose Wi-Fi.",
       "VizWiz: train/val/test images (~19 GB) + QualityIssues and VizWiz-Classification",
       "annotations into <data root>/vizwiz/, needed before img2img (schnell_i2i.yaml) runs.",
       "ImageNet-ES: es-val and es-test (26 GB zip, ~54 GB disk at peak) into <data root>/imagenet_es/.",
+      "Tiny ImageNet: train and val (248 MB zip, 110k 64×64 photos) into <data root>/tiny_imagenet/.",
       "Check what's there: counts, free disk, the end of the log. Finished parts are skipped and a",
       "stopped download resumes. Detach with Ctrl+b then d; press w again to re-attach.",
     ],

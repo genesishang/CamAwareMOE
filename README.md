@@ -19,7 +19,7 @@ src/camawaremoe/          the package (installed by `uv sync`)
   classes.py              the 200-class label space shared by every dataset
   class_descriptions.json   per-class ImageNet index, WordNet id, category, prompt description
   generation/             synthetic images with FLUX (manifest, generate, filter, contact_sheet)
-  data/                   datasets (synthetic, VizWiz-Classification, ImageNet-ES), transforms
+  data/                   datasets (synthetic, VizWiz-Classification, ImageNet-ES, Tiny ImageNet), transforms
   models/                 build_model(cfg): torchvision models + 200-class head (MoE planned)
   train/                  python -m camawaremoe.train --config <experiment>: fine-tune + evaluate
   eval/                   the shared evaluation; report.py collects results into results/summary.csv
@@ -27,7 +27,7 @@ src/camawaremoe/          the package (installed by `uv sync`)
 configs/                  YAML configs: generate/, data/, model/, train/, experiments/ (see configs/README.md)
 results/                  comparison tables from eval/report.py (in git; runs themselves are not)
 tests/                    fast CPU tests: `uv run pytest`
-scripts/                  remote (terminal UI launcher), remote_full_run.sh, sync_to_remote.sh
+scripts/                  remote (terminal UI launcher), remote_full_run.sh, sync_to_remote.sh, download_*.sh
 tools/remote-cli/         terminal UI for running generation on the remote GPU machine (Node)
 notebooks/                exploration only; no code other modules depend on
 ```
@@ -67,6 +67,17 @@ afterwards. It's resumable, and `--status` shows what's there. Labels are the Wo
 its lighting, camera setting and our class index (None for the other 145).
 `uv run python -m camawaremoe.data.imagenet_es` prints a summary. es-test is for final evaluation
 only.
+
+## Tiny ImageNet
+
+[Tiny ImageNet](https://cs231n.stanford.edu/) (CS231n) has 200 ImageNet classes at 64×64: 100k
+train and 10k val photos. `scripts/download_tiny_imagenet.sh` (or **Datasets → Tiny ImageNet** in
+the remote UI) downloads the 248 MB zip and extracts train and val into `<data root>/tiny_imagenet/`;
+the unlabelled test split is skipped. It's resumable, and `--status` shows what's there. Only 55 of
+its 200 classes are ours (30k images), the same 55 as ImageNet-ES, so it adds few labelled images;
+the rest can serve where no class label is needed. `camawaremoe.data.tiny_imagenet.scan()` reads
+every image with its WordNet id and our class index (None for the other 145);
+`uv run python -m camawaremoe.data.tiny_imagenet` prints a summary.
 
 ## Running on the remote GPU machine
 
