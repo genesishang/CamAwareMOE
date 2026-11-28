@@ -128,6 +128,12 @@ expert/router labels are exact.
   vizwiz/classification/ground_truth.json         their labels and quality flags (local evaluation)
   ```
 
+  v1 pairs each source with a random class. To see how many sources could instead be redrawn
+  as their own class, `uv run python -m camawaremoe.generation.label_sources` (after the sources
+  step) guesses each source's class with the filter's CLIP model and reports, per confidence
+  cut-off, how many classes get enough photos. It writes `source_labels.jsonl`,
+  `source_class_counts.csv` and a contact sheet next to `sources.jsonl`, and changes nothing else.
+
   **VizWiz-Classification images are VizWiz photos too:** 7,147 of them are in train/val. The
   sources step removes every one of them by name, plus any source whose perceptual hash matches
   a test image. `excluded.jsonl` lists what was removed and why, and the step refuses to run
