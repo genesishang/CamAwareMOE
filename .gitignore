@@ -39,3 +39,8 @@ node_modules/
 
 # Per-person remote connection settings (scripts/remote)
 .camaware-remote.json
+
+# Archives and ad-hoc dataset folders
+*.zip
+/dataset/
+/dataset_small/
