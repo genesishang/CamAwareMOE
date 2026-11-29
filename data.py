@@ -56,7 +56,7 @@ def make_transform(img_size=224, train=False):
 
 
 def blank_info():
-    return {"flaw": "clean", "iso": NAN, "shutter": NAN, "aperture": NAN, "has_settings": 0}
+    return {"flaw": "clean", "iso": NAN, "shutter": NAN, "aperture": NAN, "has_settings": 0, "light": ""}
 
 
 # --------------------------------------------------------------------------
@@ -127,7 +127,7 @@ class TinyAugmented(Dataset):
         elif kind == "camera" and rng.random() >= p_clean:
             img, s = random_camera(img, rng, grid=self.grid_settings)
             info.update(flaw="camera", iso=s["iso"], shutter=s["shutter"],
-                        aperture=s["aperture"], has_settings=1)
+                        aperture=s["aperture"], has_settings=1, light=s.get("light") or "")
 
         if self.transform is not None:
             img = self.transform(img)
@@ -309,7 +309,8 @@ class TinyPlusES(Dataset):
     def __getitem__(self, idx):
         if idx < len(self.tiny):
             img, label, info = self.tiny[idx]
-            info.update(light="", param="", scene="", capture="", source="tiny")
+            for k, v in dict(light="", param="", scene="", capture="", source="tiny").items():
+                info.setdefault(k, v)
             return img, label, info
         return self.es[idx - len(self.tiny)]
 

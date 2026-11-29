@@ -1,0 +1,17 @@
+{
+  "constants": {
+    "ref_iso": 800.0,
+    "ref_shutter": 0.021022410381342865,
+    "ref_aperture": 8.0,
+    "exposure_power": 1.1000000000000003,
+    "shot_noise": 0.0,
+    "read_noise": 0.0,
+    "shake_px_per_s": 0.0,
+    "light_gain": {
+      "l1": 1.0,
+      "l5": 0.3077861033362293
+    }
+  },
+  "fitted_on": "3840 ImageNet-ES train-scene manual photos at 64x64",
+  "made_by": "scripts/calibrate_camera.py"
+}

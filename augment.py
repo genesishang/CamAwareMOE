@@ -20,7 +20,9 @@ generator `rng`, so results are repeatable with a fixed seed.
 Quick look at the output:
     python scripts/preview_augment.py --tiny-root data/tiny-imagenet-200
 """
-from dataclasses import dataclass
+import json
+from dataclasses import asdict, dataclass, field, fields
+from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
@@ -217,11 +219,12 @@ ES_APERTURE = [5.0, 8.0, 13.0, 20.0]                # f-number
 
 @dataclass
 class CameraModel:
-    """Constants that turn settings into an image. Not yet calibrated.
+    """Constants that turn settings into an image.
 
-    These are first guesses. The plan is to tune them so simulated images
-    match real ImageNet-ES photos with the same settings (training scenes
-    only), then check on the validation scenes (FID / LPIPS).
+    The defaults below are first guesses. scripts/calibrate_camera.py fits
+    them to real ImageNet-ES photos (training scenes only, at 64x64) and
+    saves configs/camera_model.json, which this module loads if it exists
+    (see load_camera_model / CAMERA).
     """
     ref_iso: float = 800.0
     ref_shutter: float = 1 / 160
@@ -230,10 +233,31 @@ class CameraModel:
     shot_noise: float = 0.0015    # grain that grows with brightness and ISO
     read_noise: float = 0.003     # grain present even in the dark, grows with ISO
     shake_px_per_s: float = 0.6   # hand-shake blur length (fraction of image width) per second
+    # Extra brightness (linear-light gain) per ImageNet-ES light condition:
+    # l1 = room lights on, l5 = lights off. Simulated photos pick one at random.
+    light_gain: dict = field(default_factory=lambda: {"l1": 1.0, "l5": 1.0})
 
     @property
     def ref_exposure(self):
         return exposure_value(self.ref_iso, self.ref_shutter, self.ref_aperture)
+
+
+CAMERA_JSON = Path(__file__).resolve().parent / "configs" / "camera_model.json"
+
+
+def load_camera_model(path=CAMERA_JSON):
+    """The calibrated CameraModel from configs/camera_model.json, or the defaults."""
+    path = Path(path)
+    if not path.exists():
+        return CameraModel()
+    data = json.loads(path.read_text())
+    data = data.get("constants", data)
+    names = {f.name for f in fields(CameraModel)}
+    return CameraModel(**{k: v for k, v in data.items() if k in names})
+
+
+def camera_model_dict(cam):
+    return asdict(cam)
 
 
 def exposure_value(iso, shutter, aperture):
@@ -255,12 +279,16 @@ def sample_settings(rng, grid=False):
     return {"iso": pick(ES_ISO), "shutter": pick(ES_SHUTTER), "aperture": pick(ES_APERTURE)}
 
 
-def simulate_camera(img, settings, rng, cam=CameraModel()):
+def simulate_camera(img, settings, rng, cam=None, light=None):
     """Render `img` as if taken with the given ISO / shutter / aperture.
+
+    cam: a CameraModel (default: the calibrated one, CAMERA). light: "l1" or
+    "l5" to use that light's brightness; None = no light adjustment.
 
     Order: hand-shake blur (from shutter time), brightness (from exposure),
     grain (from ISO and brightness), then clipping to the sensor's range.
     """
+    cam = CAMERA if cam is None else cam
     iso, shutter, aperture = settings["iso"], settings["shutter"], settings["aperture"]
     arr = to_float(img)
     w = img.size[0]
@@ -273,6 +301,8 @@ def simulate_camera(img, settings, rng, cam=CameraModel()):
     # 2. Brightness, done in linear light like a real sensor.
     lin = srgb_to_linear(arr)
     gain = (exposure_value(iso, shutter, aperture) / cam.ref_exposure) ** cam.exposure_power
+    if light is not None:
+        gain *= cam.light_gain.get(light, 1.0)
     lin = lin * gain
 
     # 3. Grain: brighter pixels and higher ISO both add noise.
@@ -284,9 +314,18 @@ def simulate_camera(img, settings, rng, cam=CameraModel()):
     out = to_pil(linear_to_srgb(lin))
     info = dict(settings)
     info["exposure"] = exposure_value(iso, shutter, aperture)
+    info["light"] = light
     return out, info
 
 
-def random_camera(img, rng, grid=False, cam=CameraModel()):
-    """Pick random settings and render the image with them."""
-    return simulate_camera(img, sample_settings(rng, grid), rng, cam)
+def random_camera(img, rng, grid=False, cam=None):
+    """Pick random settings (and a random light) and render the image with them."""
+    cam = CAMERA if cam is None else cam
+    settings = sample_settings(rng, grid)
+    lights = sorted(cam.light_gain)
+    light = lights[rng.integers(len(lights))] if lights else None
+    return simulate_camera(img, settings, rng, cam, light)
+
+
+# The camera model every caller uses by default: calibrated if the file exists.
+CAMERA = load_camera_model()
