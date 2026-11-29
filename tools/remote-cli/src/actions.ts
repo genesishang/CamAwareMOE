@@ -185,13 +185,51 @@ async function topUp(ctx: Ctx): Promise<void> {
 /** Where Report only puts results/summary.csv on this Mac (tests point it elsewhere). */
 const resultsDir = () => process.env.CAMAWARE_RESULTS_DIR || path.join(REPO_ROOT, "results");
 
-async function attachExperiments(ctx: Ctx): Promise<void> {
+/** Show a tmux window on the remote in this terminal until the user detaches (Ctrl+b, then d). */
+async function attachWindow(ctx: Ctx, session: string, label: string): Promise<void> {
   await ctx.interactive(
-    "Showing the experiments. Detach with Ctrl+b, then d (they keep going).",
+    `Showing ${label}. Detach with Ctrl+b, then d (it keeps going).`,
     "ssh",
-    [...sshBase(ctx.cfg), "-tt", target(ctx.cfg), `tmux attach -t ${EXP_SESSION}`],
+    [...sshBase(ctx.cfg), "-tt", target(ctx.cfg), `tmux attach -t ${session}`],
   );
-  ctx.print("Detached. Press p again to check on the experiments.", "info");
+  ctx.print("Detached. Press a to watch something else.", "info");
+}
+
+async function attachExperiments(ctx: Ctx): Promise<void> {
+  await attachWindow(ctx, EXP_SESSION, "the experiments");
+}
+
+/** An open tmux window, as Attach (a) lists it. running: null when it isn't one of ours (unknown). */
+export type OpenWindow = { session: string; label: string; running: boolean | null };
+
+/** Every open tmux window on the remote: the FLUX run, each GAN run, the experiment batch, dataset
+ * downloads, then any other session, each with whether its job is still running. */
+async function openWindows(ctx: Ctx): Promise<OpenWindow[] | null> {
+  const j = await jobs(ctx);
+  const r = await ctx.remote(
+    [
+      `tmux ls -F 'WIN=#{session_name}' 2>/dev/null`,
+      ...DATASETS.map((d) => `pgrep -f '${scriptPattern(d.script)}' >/dev/null && echo DL=${d.session}`),
+      `true`,
+    ].join("; "),
+    { cd: false, quiet: true, hint: false, display: "list the windows on the remote" },
+  );
+  if (r.code !== 0) return null;
+  const lines = r.output.split("\n").map((l) => l.trim());
+  const sessions = lines.filter((l) => l.startsWith("WIN=")).map((l) => l.slice(4));
+  const downloading = new Set(lines.filter((l) => l.startsWith("DL=")).map((l) => l.slice(3)));
+  const gans = new Map(ganWindowList(j).map((w) => [w.session, w]));
+  const rank = (w: OpenWindow) => (w.session === SESSION ? 0 : gans.has(w.session) ? 1 : w.session === EXP_SESSION ? 2
+    : DATASETS.some((d) => d.session === w.session) ? 3 : 4);
+  return sessions.map((session): OpenWindow => {
+    if (session === SESSION) return { session, label: "FLUX generation (full run / top-up)", running: j.genActive };
+    if (session === EXP_SESSION) return { session, label: "Experiments", running: j.expActive };
+    const gan = gans.get(session);
+    if (gan) return { session, label: `GAN: ${gan.name}`, running: gan.running };
+    const ds = DATASETS.find((d) => d.session === session);
+    if (ds) return { session, label: `Download: ${ds.name}`, running: downloading.has(session) };
+    return { session, label: `Other: ${session}`, running: null };
+  }).sort((a, b) => rank(a) - rank(b) || a.label.localeCompare(b.label));
 }
 
 /** Rebuild results/summary.csv on the remote and copy it into this repo's results/. */
@@ -467,19 +505,14 @@ async function ganPaths(ctx: Ctx, config: string): Promise<{ dataRoot: string; r
 }
 
 async function attachGan(ctx: Ctx, w: { session: string; name: string }): Promise<void> {
-  await ctx.interactive(
-    `Showing ${w.name}. Detach with Ctrl+b, then d (it keeps going).`,
-    "ssh",
-    [...sshBase(ctx.cfg), "-tt", target(ctx.cfg), `tmux attach -t ${w.session}`],
-  );
-  ctx.print("Detached. Press n again to check on the GAN runs.", "info");
+  await attachWindow(ctx, w.session, w.name);
 }
 
 /** The one GAN window, or the one picked when several are open; null if none (or cancelled). */
 async function pickGanWindow(ctx: Ctx, j: Jobs, question: string): Promise<GanWindow | null> {
   const windows = ganWindowList(j);
   if (!windows.length) {
-    ctx.print("No GAN window. Start one with Run all steps.", "info");
+    ctx.print("No GAN run is open. Start one with Run all steps.", "info");
     return null;
   }
   if (windows.length === 1) return windows[0];
@@ -505,7 +538,7 @@ async function startGan(ctx: Ctx, j: Jobs, how: GanStart): Promise<void> {
   const windows = ganWindowList(j);
   if (windows.some((w) => w.running && ganSession(w.name) === session)) {
     ctx.print(`${name} is already running in tmux session '${windows.find((w) => ganSession(w.name) === session)!.session}'. ` +
-      "Attach (4) to watch it, or Stop (5) it first.", "warn");
+      "Watch it with Attach (a), or Stop (4) it here first.", "warn");
     return;
   }
   const pre = await ctx.remote(
@@ -902,23 +935,29 @@ export const ACTIONS: Action[] = [
   },
   {
     id: "attach", key: "a", label: "Attach", needsConnection: true,
-    summary: "Open the run's tmux window (detach: Ctrl+b then d)",
+    summary: "Watch anything on the remote: FLUX run, GANs, experiments, downloads",
     help: [
-      "Shows the full run's terminal (its progress bar and messages) right here.",
-      "To come back to this UI without stopping the run: press Ctrl+b, release, then d.",
-      "Pressing Ctrl+c in there stops the run (it can be resumed with Full run).",
+      "Lists every open window on the remote (the FLUX full run or top-up, each GAN run, the experiment",
+      "batch, dataset downloads and any other tmux session), each marked running or finished, and shows",
+      "the one you pick right here (just that one when only one is open). To come back without stopping",
+      "it: press Ctrl+b, release, then d. Ctrl+c in there stops that job.",
     ],
     async run(ctx) {
-      if (!(await sessionRunning(ctx))) {
-        ctx.print("No run is active. Start one with Full run (f).", "warn");
+      const windows = await openWindows(ctx);
+      if (!windows) return;
+      if (!windows.length) {
+        ctx.print("Nothing is open on the remote. Start something with Full run (f), GANs (n), Experiments (p) or Datasets (w).", "info");
         return;
       }
-      await ctx.interactive(
-        "Attaching to the run. Detach with Ctrl+b, then d (the run keeps going).",
-        "ssh",
-        [...sshBase(ctx.cfg), "-tt", target(ctx.cfg), `tmux attach -t ${SESSION}`],
-      );
-      ctx.print("Detached from the run.", "info");
+      let pick: OpenWindow | undefined = windows[0];
+      if (windows.length > 1) {
+        const state = (w: OpenWindow) => (w.running === null ? "tmux session" : w.running ? "running" : "finished, window open");
+        const chosen = await ctx.choose("Attach to which window? (detach: Ctrl+b, then d)", windows.map((w) => ({
+          label: w.label, value: w.session, hint: `${state(w)} · tmux '${w.session}'`,
+        })));
+        pick = windows.find((w) => w.session === chosen);
+      }
+      if (pick) await attachWindow(ctx, pick.session, pick.label);
     },
   },
   {
@@ -974,9 +1013,9 @@ export const ACTIONS: Action[] = [
       "realism check (scripts/gan_pipeline.sh) in its own tmux session, gan-<config> (survives logout);",
       "training takes hours. Re-running resumes: a trained model isn't retrained, images on disk are kept.",
       "Train and check stops before making images (inspect Results first; with snapshots, pick an epoch).",
-      "Retrain from scratch replaces the model and every image. Attach shows the run (detach: Ctrl+b then",
-      "d); Stop ends it (a training stopped midway starts over next time). Different GANs can run at the",
-      "same time (they share the GPU); Attach and Stop ask which. Results copies the sample grids",
+      "Retrain from scratch replaces the model and every image. Starting shows the run (detach: Ctrl+b then",
+      "d, or watch later with Attach (a)); Stop ends one (a training stopped midway starts over next time).",
+      "Different GANs can run at the same time (they share the GPU). Results copies the sample grids",
       "and scores to your Mac and opens the latest grid. Needs Tiny ImageNet plus ImageNet-ES or VizWiz (w).",
     ],
     async run(ctx) {
@@ -990,22 +1029,18 @@ export const ACTIONS: Action[] = [
         { label: "Run all steps", value: "run", hint: running.length ? "another GAN can run alongside (shares the GPU)" : "index, train, checks, generate, realism (tmux; resumable)" },
         { label: "Train and check", value: "check", hint: "the same up to the checks; no images yet" },
         { label: "Retrain from scratch", value: "retrain", hint: "replaces the model and remakes its images" },
-        { label: "Attach", value: "attach", hint: windows.length ? "show a run's window (detach: Ctrl+b, d)" : "no GAN window" },
         { label: "Stop", value: "stop", hint: running.length ? "end a run; finished steps are kept" : windows.length ? "close a finished run's window" : "nothing running" },
         { label: "Results", value: "results", hint: "copy sample grids and scores to your Mac, open the latest grid" },
       ]);
       if (choice === null) return;
       if (choice === "run" || choice === "check" || choice === "retrain") {
         await startGan(ctx, j, choice);
-      } else if (choice === "attach") {
-        const w = await pickGanWindow(ctx, j, "Attach to which GAN run?");
-        if (w) await attachGan(ctx, w);
       } else if (choice === "stop") {
         const w = await pickGanWindow(ctx, j, "Stop which GAN run?");
         if (!w) return;
         const question = w.running
           ? `Stop ${w.name}? (A trained model and images on disk are kept; a training stopped midway starts over.)`
-          : `${w.name} has finished. Close its window? (Attach first to read its outcome.)`;
+          : `${w.name} has finished. Close its window? (Attach (a) first to read its outcome.)`;
         if (!(await ctx.confirm(question))) return;
         const r = await ctx.remote(
           `tmux send-keys -t ${w.session} C-c; sleep ${w.running ? 5 : 1}; tmux kill-session -t ${w.session} 2>/dev/null; true`,
@@ -1026,7 +1061,7 @@ export const ACTIONS: Action[] = [
       "(survives logout), then writes results/summary.csv. Expect a day or more for the full set.",
       "Re-running resumes: finished runs are skipped, a stopped one continues from its last epoch.",
       "Run what's ready: the same, skipping experiments whose data is missing.",
-      "Attach shows the batch, or a finished batch's outcome (detach: Ctrl+b then d). Stop ends it",
+      "Attach (a) shows the batch, or a finished batch's outcome (detach: Ctrl+b then d). Stop ends it",
       "(progress is kept) or closes a finished batch's window. Report only rebuilds the report from",
       "the runs so far and copies results/summary.csv to your Mac. The numbers never change meaning.",
     ],
@@ -1037,16 +1072,12 @@ export const ACTIONS: Action[] = [
         { label: "Check data", value: "check", hint: "which experiments can run; changes nothing" },
         { label: "Run all", value: "all", hint: j.expActive ? "a batch is already running" : "check, train and score everything, report (tmux)" },
         { label: "Run what's ready", value: "ready", hint: j.expActive ? "a batch is already running" : "the same, skipping experiments missing data" },
-        { label: "Attach", value: "attach", hint: j.expSession ? "show the batch window (detach: Ctrl+b, d)" : "no batch window" },
         { label: "Stop", value: "stop", hint: j.expActive ? "end the batch; finished runs are kept" : j.expSession ? "close the finished batch's window" : "nothing running" },
         { label: "Report only", value: "report", hint: "rebuild results/summary.csv and copy it to your Mac" },
       ]);
       if (choice === null) return;
       if (choice === "check") {
         await ctx.remote(`${RUN_ALL} --check`, { tty: true });
-      } else if (choice === "attach") {
-        if (!j.expSession) ctx.print("No batch window. Start one with Run all.", "info");
-        else await attachExperiments(ctx);
       } else if (choice === "stop") {
         if (!j.expSession) {
           ctx.print("No batch is running.", "info");
@@ -1054,7 +1085,7 @@ export const ACTIONS: Action[] = [
         }
         const question = j.expActive
           ? "Stop the experiments? (Finished runs are kept; Run all resumes.)"
-          : "The batch has finished. Close its window? (Attach first to read its outcome.)";
+          : "The batch has finished. Close its window? (Attach (a) first to read its outcome.)";
         if (!(await ctx.confirm(question))) return;
         const r = await ctx.remote(
           `tmux send-keys -t ${EXP_SESSION} C-c; sleep ${j.expActive ? 10 : 1}; tmux kill-session -t ${EXP_SESSION} 2>/dev/null; true`,
@@ -1065,7 +1096,7 @@ export const ACTIONS: Action[] = [
         await fetchReport(ctx);
       } else {
         if (j.expActive) {
-          ctx.print("A batch is already running. Attach (4) to watch it, or Stop (5) it first.", "warn");
+          ctx.print("A batch is already running. Watch it with Attach (a), or Stop (4) it first.", "warn");
           return;
         }
         if (!(await gpuFree(ctx, ["generation", "gan"], "Experiments"))) return;

@@ -457,7 +457,7 @@ test("Experiments → Run what's ready refuses when the data check crashed", asy
   assert.equal(launched().length, 0);
 });
 
-test("Experiments keeps its numbers while a batch runs: 2 starts nothing, 5 stops", async (t) => {
+test("Experiments keeps its numbers while a batch runs: 2 starts nothing, 4 stops", async (t) => {
   const { ui, calls, launched } = await openExperiments(t, expRemote("EXP_SESSION\nEXP_ACTIVE\n", 0));
   assert.match(ui.lastFrame()!, /batch: running/);
   ui.stdin.write("2"); // Run all
@@ -466,14 +466,14 @@ test("Experiments keeps its numbers while a batch runs: 2 starts nothing, 5 stop
   assert.equal(launched().length, 0);
   ui.stdin.write("p");
   await tick(200);
-  ui.stdin.write("5"); // Stop
+  ui.stdin.write("4"); // Stop
   await tick();
   ui.stdin.write("n"); // decline: nothing is killed
   await tick(150);
   assert.ok(!calls.some((c) => c.remote.includes("kill-session")));
   ui.stdin.write("p");
   await tick(200);
-  ui.stdin.write("5");
+  ui.stdin.write("4");
   await tick();
   ui.stdin.write("y");
   await tick(200);
@@ -510,7 +510,7 @@ test("Experiments → Report only copies the report into the results folder", as
   t.after(() => delete process.env.CAMAWARE_RESULTS_DIR);
   const { ui, calls } = await openExperiments(t, expRemote("", 0, (c) => (c.remote.includes("camawaremoe.eval.report")
     ? { code: 0, output: "r50_asis vizwiz_cls 1 40.0%\n\nWrote /home/robel/my project/results/summary.csv\n" } : undefined)));
-  ui.stdin.write("6");
+  ui.stdin.write("5");
   await tick(250);
   const rsync = calls.find((c) => c.cmd === "rsync");
   assert.ok(rsync, "rsync was called");
@@ -521,7 +521,7 @@ test("Experiments → Report only copies the report into the results folder", as
 test("Experiments → Report only says when there are no results yet", async (t) => {
   const { ui, calls } = await openExperiments(t, expRemote("", 0, (c) => (c.remote.includes("camawaremoe.eval.report")
     ? { code: 1, output: "No results under /home/robel/diffusion/data/runs yet.\n" } : undefined)));
-  ui.stdin.write("6");
+  ui.stdin.write("5");
   await tick(250);
   assert.match(ui.lastFrame()!, /No results yet/);
   assert.ok(!calls.some((c) => c.cmd === "rsync"));
@@ -689,7 +689,7 @@ test("GANs warns before starting while an experiment batch is using the GPU", as
 
 test("GANs → Stop with one run open asks, then ends that run's session", async (t) => {
   const { ui, calls } = await openGans(t, ganRemote(ganJobs(["gan_es"])));
-  ui.stdin.write("5");
+  ui.stdin.write("4");
   await tick();
   assert.match(ui.lastFrame()!, /Stop gan_es\?/);
   ui.stdin.write("y");
@@ -716,12 +716,12 @@ test("GANs starts a different GAN alongside a running one, warning when CPU core
   assert.ok(!launched().some((c) => c.remote.includes("kill-session"))); // the running GAN is left alone
 });
 
-test("GANs → Attach and Stop ask which run when several windows are open; Stop touches only that one", async (t) => {
+test("GANs → Stop asks which run when several windows are open, and touches only that one", async (t) => {
   const { ui, calls } = await openGans(t, ganRemote(ganJobs(["gan_es"], ["cyclegan_vizwiz"])));
   assert.match(ui.lastFrame()!, /running: gan_es; finished: cyclegan_vizwiz/);
-  ui.stdin.write("5"); // Stop
+  ui.stdin.write("4"); // Stop
   await tick(200);
-  let frame = ui.lastFrame()!;
+  const frame = ui.lastFrame()!;
   assert.match(frame, /Stop which GAN run\?/);
   assert.match(frame, /gan_es\s+running \(tmux 'gan-gan_es'\)/);
   assert.match(frame, /cyclegan_vizwiz\s+finished, window open/);
@@ -734,12 +734,6 @@ test("GANs → Attach and Stop ask which run when several windows are open; Stop
   assert.equal(kills.length, 1);
   assert.ok(kills[0].remote.includes("-t gan-cyclegan_vizwiz") && !kills[0].remote.includes("gan-gan_es"));
 
-  ui.stdin.write("n");
-  await tick(200);
-  ui.stdin.write("4"); // Attach
-  await tick(200);
-  frame = ui.lastFrame()!;
-  assert.match(frame, /Attach to which GAN run\?/);
 });
 
 test("GANs still recognises the older single 'gan' window", async (t) => {
@@ -754,7 +748,7 @@ test("GANs still recognises the older single 'gan' window", async (t) => {
   assert.equal(launched().length, 0);
   ui.stdin.write("n");
   await tick(200);
-  ui.stdin.write("5"); // Stop: the only window, the old one
+  ui.stdin.write("4"); // Stop: the only window, the old one
   await tick(200);
   ui.stdin.write("y");
   await tick(200);
@@ -789,7 +783,7 @@ test("GANs → Results copies the model folder's grids and scores, summarises th
   fs.writeFileSync(path.join(local, "realism.json"), JSON.stringify({ n: 4000, history: [{ auc: 0.9 }, { auc: 0.6123 }] }));
   const opened: string[] = [];
   const { ui, calls } = await openGans(t, ganRemote(""), (f) => opened.push(f));
-  ui.stdin.write("6"); // Results
+  ui.stdin.write("5"); // Results
   await tick(200);
   ui.stdin.write("1"); // ImageNet-ES style
   await tick(300);
@@ -820,7 +814,7 @@ test("GANs → Results shows the extra checks of last.pt and each snapshot, and 
   fs.writeFileSync(path.join(local, "extra_checks.json"), check("last.pt", 0.21));
   fs.writeFileSync(path.join(local, "extra_checks_G_epoch04.json"), check("G_epoch04.pt", 0.19));
   const { ui } = await openGans(t, ganRemote(""));
-  ui.stdin.write("6"); // Results
+  ui.stdin.write("5"); // Results
   await tick(200);
   ui.stdin.write("2"); // ImageNet-ES style v2
   await tick(300);
@@ -832,7 +826,7 @@ test("GANs → Results shows the extra checks of last.pt and each snapshot, and 
 
 test("GANs → Results says when a GAN has no results yet", async (t) => {
   const { ui, calls } = await openGans(t, ganRemote("", { modelDir: false }));
-  ui.stdin.write("6");
+  ui.stdin.write("5");
   await tick(200);
   ui.stdin.write("2");
   await tick(300);
@@ -853,4 +847,78 @@ test("GANs → Train and check starts the v2 config with --train-only", async (t
   await tick(250);
   const [launch] = launched();
   assert.ok(launch && launch.remote.includes("remote_gan.sh --train-only") && launch.remote.includes("configs/generate/gan_es_v2.yaml"));
+});
+
+/** A fake remote for Attach (a): the job flags (jobs()) and the tmux windows + running downloads. */
+function attachRemote(jobFlags: string, windows: string[], downloading: string[] = []) {
+  return (c: Call): Result => {
+    if (c.remote.includes("'WIN=#{session_name}'")) { // Attach's window list (not jobs()' GANWIN=)
+      return { code: 0, output: [...windows.map((w) => `WIN=${w}`), ...downloading.map((d) => `DL=${d}`)].join("\n") + "\n" };
+    }
+    if (c.remote.includes("pgrep")) return { code: 0, output: jobFlags };
+    return { code: 0, output: "" };
+  };
+}
+
+function mountWithAttach(t: TestContext, respond: (c: Call) => Result) {
+  const { runner, calls } = fakeRunner(true, respond);
+  const attached: string[] = [];
+  runner.interactive = (_cmd, args) => {
+    attached.push(args[args.length - 1]);
+    return 0;
+  };
+  const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
+  return { ui, calls, attached };
+}
+
+test("Attach lists every open window with its state, and attaches to the one picked", async (t) => {
+  const flags = ganJobs(["gan_es_v2", "cyclegan_vizwiz"]) + "GEN_SESSION\nEXP_SESSION\n"; // FLUX and experiments: finished
+  const { ui, attached } = mountWithAttach(t, attachRemote(flags,
+    ["vizdl", "exp", "gan-cyclegan_vizwiz", "gen", "imagenet-es", "gan-gan_es_v2"], ["imagenet-es"]));
+  await tick();
+  ui.stdin.write("a");
+  await tick(250);
+  const frame = ui.lastFrame()!;
+  assert.match(frame, /Attach to which window\?/);
+  // FLUX first, then the GANs, the experiments, downloads and anything else
+  const order = ["FLUX generation", "GAN: cyclegan_vizwiz", "GAN: gan_es_v2", "Experiments", "Download: ImageNet-ES", "Other: vizdl"];
+  const list = frame.slice(frame.indexOf("Attach to which window?")); // not the menu on the left
+  const at = order.map((l) => list.indexOf(l));
+  assert.ok(at.every((i, k) => i >= 0 && (k === 0 || i > at[k - 1])), `order: ${at}`);
+  assert.match(frame, /FLUX generation \(full run \/ top-up\)\s+finished, window open · tmux 'gen'/);
+  assert.match(frame, /GAN: gan_es_v2\s+running · tmux 'gan-gan_es_v2'/);
+  assert.match(frame, /Download: ImageNet-ES\s+running/);
+  assert.match(frame, /Other: vizdl\s+tmux session/);
+  ui.stdin.write("3"); // GAN: gan_es_v2
+  await tick(200);
+  assert.deepEqual(attached, ["tmux attach -t gan-gan_es_v2"]);
+  assert.match(ui.lastFrame()!, /Press a to watch something else/);
+});
+
+test("Attach goes straight to the only open window, and says when nothing is open", async (t) => {
+  const one = mountWithAttach(t, attachRemote(ganJobs(["gan_es"]), ["gan-gan_es"]));
+  await tick();
+  one.ui.stdin.write("a");
+  await tick(250);
+  assert.deepEqual(one.attached, ["tmux attach -t gan-gan_es"]);
+  assert.doesNotMatch(one.ui.lastFrame()!, /Attach to which window/);
+
+  const none = mountWithAttach(t, attachRemote("", []));
+  await tick();
+  none.ui.stdin.write("a");
+  await tick(250);
+  assert.match(none.ui.lastFrame()!, /Nothing is open on the remote/);
+  assert.equal(none.attached.length, 0);
+});
+
+test("the GANs and Experiments menus no longer have their own Attach", async (t) => {
+  const gans = await openGans(t, ganRemote(ganJobs(["gan_es"])));
+  assert.doesNotMatch(gans.ui.lastFrame()!, /\d\. Attach/);
+  assert.match(gans.ui.lastFrame()!, /4\. Stop/);
+  const exp = await openExperiments(t, expRemote("EXP_SESSION\nEXP_ACTIVE\n", 0));
+  assert.doesNotMatch(exp.ui.lastFrame()!, /\d\. Attach/);
+  assert.match(exp.ui.lastFrame()!, /4\. Stop/);
+  exp.ui.stdin.write("2"); // Run all while running: points to Attach (a)
+  await tick(200);
+  assert.match(exp.ui.lastFrame()!, /Watch it with Attach \(a\)/);
 });
