@@ -1,44 +1,35 @@
-"""Gather the baseline results into one table.
+"""Gather every run into one table: one row per model, mean ± std over seeds.
 
     python scripts/collect_results.py
 
-Reads results/<run>/es_summary.json (from eval_es.py) and
-results/<run>/history.json + config.json (from train_baseline.py), and writes:
-    results/baseline_results.csv
-    results/baseline_results.md
-Runs that are missing or not finished yet get blank cells.
-If a run also has es_summary_down<N>.json (eval_es.py --downsample N),
-extra "(Npx)" ES columns are added.
+Reads, for every folder under results/ (and results/tiny_only_sample100/):
+    config.json        how the run was trained (train_baseline.py)
+    summary.json       best epoch and the full ES-tune check (train_baseline.py)
+    history.json       Tiny held-out accuracy per epoch (train_baseline.py)
+    test_summary.json  ES-test auto and VizWiz accuracy (eval_es.py)
+and writes:
+    results/baseline_runs.csv      one line per run (seed)
+    results/baseline_results.csv   one line per model (seeds averaged)
+    results/baseline_results.md    the table
+Runs that are not finished yet get blank cells. Folders named smoke_* are skipped.
 """
 import csv
 import json
-import sys
+import math
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
 RESULTS = ROOT / "results"
+OLD = RESULTS / "tiny_only_sample100"
 
-# (row label, folder under results/)
-RUNS = [
-    ("Pretrained only", "pretrained_only"),
-    ("Clean", "mobilenet_v3_clean"),
-    ("Mixed", "mobilenet_v3_mixed"),
-    ("Flaws", "mobilenet_v3_flaws"),
-    ("Camera", "mobilenet_v3_camera"),
+METRICS = [  # (column, key in the per-run record)
+    ("Tiny held-out clean %", "holdout_clean"),
+    ("Tiny held-out damaged %", "holdout_damaged"),
+    ("ES-tune auto %", "es_tune_auto"),
+    ("ES-test auto % (10,000)", "es_test_auto"),
+    ("VizWiz % (55 classes)", "vizwiz"),
 ]
-
-# (column title, where the number comes from)
-COLUMNS = [
-    "Model", "Params", "Epochs",
-    "Held-out clean %", "Held-out damaged %",
-    "ES auto-exposure %", "ES test manual %", "ES val manual %",
-]
-ES_FOLDERS = {
-    "ES auto-exposure %": "es-test/auto_exposure",
-    "ES test manual %": "es-test/param_control",
-    "ES val manual %": "es-val/param_control",
-}
+MODE_ORDER = ["clean", "mixed", "flaws", "camera"]
 
 
 def read_json(path):
@@ -48,108 +39,121 @@ def read_json(path):
         return None
 
 
-def count_params(folder):
-    """Build the model without weights (no download) and count its numbers."""
-    try:
-        from torchvision import models as tv_models
-
-        from models import build_model, count_parameters
-    except ImportError:
+def run_record(folder):
+    """Everything we know about one run folder, or None if it is not a run."""
+    config = read_json(folder / "config.json")
+    tests = read_json(folder / "test_summary.json") or {}
+    if folder.name == "pretrained_only":
+        rec = {"train_data": "none (pretrained only)", "mode": "-", "seed": None}
+    elif config is None:
         return None
-    if folder == "pretrained_only":
-        # eval_es.py uses the full ImageNet-1K MobileNet and keeps 200 of its outputs.
-        return count_parameters(tv_models.mobilenet_v3_large(weights=None))
-    config = read_json(RESULTS / folder / "config.json")
-    if config is None:
-        return None
-    return count_parameters(build_model(config.get("model", "mobilenet_v3"), pretrained=False))
+    else:
+        old = folder.parent == OLD or "train_data" not in config
+        rec = {"train_data": "tiny (old split)" if old else config["train_data"],
+               "mode": config.get("mode", "?"), "seed": config.get("seed", 0)}
+    rec["run"] = str(folder.relative_to(RESULTS))
+
+    summary = read_json(folder / "summary.json") or {}
+    history = read_json(folder / "history.json") or []
+    epochs = (config or {}).get("epochs")
+    row = summary.get("best_row") or (history[-1] if history else {})
+    rec["epochs_done"] = f"{len(history)}/{epochs}" if epochs else ""
+    rec["holdout_clean"] = row.get("holdout_clean")
+    rec["holdout_damaged"] = row.get("holdout_damaged")
+    full = summary.get("es_tune_full") or {}
+    rec["es_tune_auto"] = full.get("auto", row.get("es_tune_auto"))
+    for key in ["es_tune", "es_test_auto", "vizwiz", "es_test_manual"]:
+        if key in tests:
+            rec[key] = tests[key]["overall"]
+            rec[f"n_{key}"] = tests[key]["n_images"]
+    if rec.get("es_tune_auto") is None and "es_tune" in tests:  # eval-only rows
+        by = tests["es_tune"].get("by_capture", {})
+        rec["es_tune_auto"] = by.get("auto")
+    return rec
 
 
-def downsample_suffixes():
-    """Suffixes like "_down64" for which any run has es_summary_down64.json."""
-    found = {f.stem[len("es_summary"):] for f in RESULTS.glob("*/es_summary_down*.json")}
-    return sorted(found, key=lambda x: int(x[len("_down"):]) if x[len("_down"):].isdigit() else 0)
+def mean_std(values):
+    vals = [v for v in values if v is not None]
+    if not vals:
+        return ""
+    m = sum(vals) / len(vals)
+    if len(vals) == 1:
+        return f"{m:.1f}"
+    sd = math.sqrt(sum((v - m) ** 2 for v in vals) / (len(vals) - 1))
+    return f"{m:.1f} ± {sd:.1f}"
 
 
-def down_columns(suffix):
-    n = suffix[len("_down"):]
-    return {f"{col[:-2]} ({n}px) %": (key, suffix) for col, key in ES_FOLDERS.items()}
+def collect():
+    folders = [f for f in sorted(RESULTS.iterdir()) if f.is_dir()]
+    folders += [f for f in sorted(OLD.iterdir()) if f.is_dir()] if OLD.exists() else []
+    runs = [r for f in folders if not f.name.startswith("smoke") and f != OLD
+            for r in [run_record(f)] if r is not None]
+
+    groups = {}
+    for r in runs:
+        groups.setdefault((r["train_data"], r["mode"]), []).append(r)
+
+    def order(key):
+        data, mode = key
+        d = 0 if data.startswith("none") else 1 if data == "tiny+es" else 2
+        return d, MODE_ORDER.index(mode) if mode in MODE_ORDER else 9
+
+    table = []
+    for key in sorted(groups, key=order):
+        rs = groups[key]
+        seeds = sorted(r["seed"] for r in rs if r["seed"] is not None)
+        row = {"Training data": key[0], "Mode": key[1],
+               "Seeds": ",".join(map(str, seeds)) if seeds else "-"}
+        for col, k in METRICS:
+            row[col] = mean_std([r.get(k) for r in rs])
+        table.append(row)
+    return runs, table
 
 
-def collect(columns, suffixes):
-    rows = []
-    for label, folder in RUNS:
-        row = {c: "" for c in columns}
-        row["Model"] = label
-        if not (RESULTS / folder).exists():
-            rows.append(row)
-            continue
-
-        params = count_params(folder)
-        if params is not None:
-            row["Params"] = f"{params / 1e6:.2f}M"
-
-        history = read_json(RESULTS / folder / "history.json")
-        if history:
-            last = history[-1]
-            config = read_json(RESULTS / folder / "config.json") or {}
-            total = config.get("epochs")
-            row["Epochs"] = f"{last['epoch']}/{total}" if total else str(last["epoch"])
-            row["Held-out clean %"] = f"{last['holdout_clean']:.1f}"
-            row["Held-out damaged %"] = f"{last['holdout_damaged']:.1f}"
-        elif folder == "pretrained_only":
-            row["Epochs"] = "0"
-
-        summary = read_json(RESULTS / folder / "es_summary.json") or {}
-        for col, key in ES_FOLDERS.items():
-            if key in summary:
-                row[col] = f"{summary[key]['overall']:.1f}"
-        for suffix in suffixes:
-            down = read_json(RESULTS / folder / f"es_summary{suffix}.json") or {}
-            for col, (key, _) in down_columns(suffix).items():
-                if key in down:
-                    row[col] = f"{down[key]['overall']:.1f}"
-        rows.append(row)
-    return rows
-
-
-def write(rows, columns, suffixes):
+def write(runs, table):
+    cols = ["Training data", "Mode", "Seeds"] + [c for c, _ in METRICS]
     with open(RESULTS / "baseline_results.csv", "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=columns)
+        w = csv.DictWriter(f, fieldnames=cols)
         w.writeheader()
-        w.writerows(rows)
+        w.writerows(table)
+    run_cols = ["run", "train_data", "mode", "seed", "epochs_done"] + [k for _, k in METRICS] + ["es_test_manual"]
+    with open(RESULTS / "baseline_runs.csv", "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=run_cols, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(runs)
 
-    lines = [
-        "# MobileNetV3 baselines",
-        "",
-        "| " + " | ".join(columns) + " |",
-        "|" + "|".join(["---"] + ["---:"] * (len(columns) - 1)) + "|",
-    ]
-    for r in rows:
-        lines.append("| " + " | ".join(r[c] for c in columns) + " |")
+    sizes = {}
+    for r in runs:
+        for k in ["es_test_auto", "vizwiz"]:
+            if r.get(f"n_{k}"):
+                sizes[k] = r[f"n_{k}"]
+    lines = ["# MobileNetV3 baselines", "",
+             "| " + " | ".join(cols) + " |",
+             "|" + "|".join(["---"] * 3 + ["---:"] * (len(cols) - 3)) + "|"]
+    for row in table:
+        lines.append("| " + " | ".join(row[c] for c in cols) + " |")
     lines += [
         "",
-        "ES columns use the 100-photo ImageNet-ES sample (100 photos per folder), "
-        "not the full dataset, so each photo is worth 1 point.",
-        "Held-out columns are from the last finished epoch on held-out Tiny-ImageNet images "
-        "(damaged = same images with a fixed random flaw or camera setting).",
-        "Blank cells: that run or evaluation has not finished yet.",
+        "Test sizes: ES-test auto-exposure "
+        f"{sizes.get('es_test_auto', 10000):,} photos (1,000 scenes, never trained on); "
+        f"VizWiz-Classification {sizes.get('vizwiz', 2397):,} photos with at least one of the 55 classes "
+        "shared with Tiny-ImageNet (prediction restricted to those 55; right if it matches any label). "
+        "ES-tune: 200 validation scenes (2,000 auto photos), used to pick the best epoch. "
+        "Tiny held-out: 10,000 images (50 per class), clean and with fixed damage.",
+        "Values are mean ± standard deviation over seeds when there are several. "
+        "Tiny held-out and ES-tune use the best epoch (best ES-tune auto). "
+        "\"tiny (old split)\" = the earlier Tiny-only runs (my own 450/50 split), re-tested on the full tests. "
+        "Blank cells: not finished yet.",
+        "",
     ]
-    for suffix in suffixes:
-        n = suffix[len("_down"):]
-        lines.append(f"({n}px) columns: each test photo was first shrunk to {n}x{n} "
-                     f"(eval_es.py --downsample {n}) to match the 64x64 Tiny-ImageNet training images.")
-    lines.append("")
     (RESULTS / "baseline_results.md").write_text("\n".join(lines))
 
 
 def main():
-    suffixes = downsample_suffixes()
-    columns = COLUMNS + [c for s in suffixes for c in down_columns(s)]
-    rows = collect(columns, suffixes)
-    write(rows, columns, suffixes)
+    runs, table = collect()
+    write(runs, table)
     print((RESULTS / "baseline_results.md").read_text())
-    print(f"Saved {RESULTS / 'baseline_results.csv'} and {RESULTS / 'baseline_results.md'}")
+    print(f"Saved {RESULTS / 'baseline_results.md'}, baseline_results.csv and baseline_runs.csv")
 
 
 if __name__ == "__main__":

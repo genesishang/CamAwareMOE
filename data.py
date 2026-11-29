@@ -15,6 +15,14 @@ ImageNet-ES  (test data)
     split = es-val or es-test, kind = param_control (manual settings) or
     auto_exposure. The class is the wnid folder. For manual photos, ISO /
     shutter / aperture come from the settings grid CSVs in the ES repo.
+
+Team index (the default since the split fix)
+    data/index/tiny_imagenet.csv and data/index/imagenet_es.csv, made by
+    Genesis's camera-moe/build_index.py. They fix every split for the team:
+      Tiny role train (450/class) / tune (50/class, held-out check)
+      ES es-val scenes: role train (800 scenes) / tune (200 scenes, validation)
+      ES es-test scenes: role test (headline test = capture auto, 10,000 photos)
+    Old behaviour (tiny_split + folder scanning) is kept as an option.
 """
 import csv
 import random
@@ -97,7 +105,9 @@ class TinyAugmented(Dataset):
     def _rng(self, idx):
         if self.fixed:
             return np.random.default_rng([self.seed, idx])
-        return np.random.default_rng()
+        # Drawn from numpy's global generator, which PyTorch seeds in every
+        # DataLoader worker from torch's seed, so --seed makes runs repeatable.
+        return np.random.default_rng(np.random.randint(0, 2 ** 31 - 1))
 
     def __getitem__(self, idx):
         path, label = self.items[idx]
@@ -186,6 +196,215 @@ class ImageNetES(Dataset):
         if s:
             info.update(iso=s["iso"], shutter=s["shutter"], aperture=s["aperture"], has_settings=1)
         return img, label, info
+
+
+# --------------------------------------------------------------------------
+# Team index (Genesis's build_index.py): fixed splits for everyone
+# --------------------------------------------------------------------------
+INDEX_DIR = Path(__file__).resolve().parent / "data" / "index"
+
+
+def read_index(name, index_dir=INDEX_DIR):
+    """Load data/index/<name>.csv (tiny_imagenet or imagenet_es) as a DataFrame."""
+    import pandas as pd
+    path = Path(index_dir, f"{name}.csv")
+    if not path.exists():
+        raise FileNotFoundError(f"{path} not found. Build it with Genesis's camera-moe/build_index.py "
+                                "(see scripts/build_index.sh).")
+    df = pd.read_csv(path)
+    if "wnid" in df:  # our class order must be the team's class order
+        bad = df[df.wnid.map(CLASS_INDEX) != df.label]
+        if len(bad):
+            raise ValueError(f"{path}: {len(bad)} rows whose label differs from class_names.TINY_WNIDS")
+    return df
+
+
+def tiny_from_index(index_dir=INDEX_DIR):
+    """(train_items, tune_items) as lists of (path, label), from tiny_imagenet.csv."""
+    df = read_index("tiny_imagenet", index_dir)
+    items = lambda d: [(Path(p), int(l)) for p, l in zip(d.path, d.label)]  # noqa: E731
+    return items(df[df.role == "train"]), items(df[df.role == "tune"])
+
+
+def es_rows(role, capture=None, index_dir=INDEX_DIR):
+    """Rows of imagenet_es.csv with this role (train / tune / test) and capture (manual / auto)."""
+    df = read_index("imagenet_es", index_dir)
+    df = df[df.role == role]
+    if capture is not None:
+        df = df[df.capture == capture]
+    return df.reset_index(drop=True)
+
+
+def es_tune_sample(n_manual=2000, n_auto=1000, index_dir=INDEX_DIR, seed=0):
+    """A fixed, stratified ~3,000-photo sample of the ES tune scenes (validation).
+
+    Manual photos: the same number from each (light, setting) cell, scenes
+    spread evenly. Auto photos: the same from each (light, auto setting) cell.
+    Independent of the run's --seed, so every epoch and every run uses the
+    exact same photos.
+    """
+    import pandas as pd
+    parts = []
+    for capture, n in [("manual", n_manual), ("auto", n_auto)]:
+        df = es_rows("tune", capture, index_dir)
+        scenes = sorted(df.scene_id.unique())
+        random.Random(seed).shuffle(scenes)
+        cells = df.groupby(["light", "param_k"])
+        per_cell = max(1, round(n / cells.ngroups))
+        # Cell c takes the next per_cell scenes in a fixed shuffled order, so
+        # consecutive cells use different scenes and every scene is used evenly.
+        for c, (_, cell) in enumerate(cells):
+            pick = {scenes[(c * per_cell + j) % len(scenes)] for j in range(per_cell)}
+            parts.append(cell[cell.scene_id.isin(pick)])
+    return pd.concat(parts).reset_index(drop=True)
+
+
+class ESIndexed(Dataset):
+    """ImageNet-ES photos from index rows. Real photos: never augmented.
+
+    info carries the real settings for manual photos (has_settings = 1), and
+    the light, setting index, capture type and scene for grouping results.
+    """
+
+    def __init__(self, rows, transform=None, downsample=None):
+        self.rows = rows.reset_index(drop=True)
+        self.transform, self.downsample = transform, downsample
+
+    def __len__(self):
+        return len(self.rows)
+
+    def __getitem__(self, idx):
+        r = self.rows.iloc[idx]
+        img = Image.open(r.path).convert("RGB")
+        if self.downsample:
+            img = img.resize((self.downsample, self.downsample), Image.BICUBIC)
+        if self.transform is not None:
+            img = self.transform(img)
+        info = blank_info()
+        info.update(flaw=f"es_{r.capture}", light=r.light, param=f"param_{int(r.param_k)}",
+                    scene=r.scene_id, capture=r.capture, source="es")
+        if bool(r.has_settings) and not pd_isna(r.iso):
+            info.update(iso=float(r.iso), shutter=float(r.shutter), aperture=float(r.aperture),
+                        has_settings=1)
+        return img, int(r.label), info
+
+
+def pd_isna(x):
+    return x is None or (isinstance(x, float) and np.isnan(x))
+
+
+class TinyPlusES(Dataset):
+    """Tiny-ImageNet (augmented by mode) followed by real ES photos, one index space.
+
+    Index i < len(tiny) is a Tiny image, otherwise an ES photo. Every item
+    has the same info keys so batches can mix both.
+    """
+
+    def __init__(self, tiny_ds, es_ds):
+        self.tiny, self.es = tiny_ds, es_ds
+
+    def __len__(self):
+        return len(self.tiny) + len(self.es)
+
+    def __getitem__(self, idx):
+        if idx < len(self.tiny):
+            img, label, info = self.tiny[idx]
+            info.update(light="", param="", scene="", capture="", source="tiny")
+            return img, label, info
+        return self.es[idx - len(self.tiny)]
+
+
+class MixedBatchSampler(torch.utils.data.Sampler):
+    """Batches with a fixed share of ES photos: round(batch_size * es_share)
+    from ES, the rest from Tiny. Each source is walked in its own shuffled
+    order (restarting when used up). An epoch has n_batches batches.
+    """
+
+    def __init__(self, n_tiny, n_es, batch_size, es_share, n_batches, seed=0):
+        self.n_tiny, self.n_es, self.bs, self.n_batches = n_tiny, n_es, batch_size, n_batches
+        self.k_es = int(round(batch_size * es_share)) if n_es else 0
+        self.gen = torch.Generator().manual_seed(seed)
+        self._orders = {"tiny": iter(()), "es": iter(())}
+
+    def _take(self, src, n):
+        size, offset = (self.n_tiny, 0) if src == "tiny" else (self.n_es, self.n_tiny)
+        out = []
+        while len(out) < n:
+            try:
+                out.append(next(self._orders[src]) + offset)
+            except StopIteration:
+                self._orders[src] = iter(torch.randperm(size, generator=self.gen).tolist())
+        return out
+
+    def __len__(self):
+        return self.n_batches
+
+    def __iter__(self):
+        for _ in range(self.n_batches):
+            batch = self._take("tiny", self.bs - self.k_es) + self._take("es", self.k_es)
+            yield batch
+
+
+# --------------------------------------------------------------------------
+# VizWiz-Classification (test only)
+# --------------------------------------------------------------------------
+VIZWIZ_FLAGS = ["BLR", "DRK", "BRT", "FRM", "OBS", "ROT", "OTH", "NON"]
+
+
+def vizwiz_rows(vizwiz_root):
+    """VizWiz-Classification photos with at least one Tiny-ImageNet class.
+
+    Labels in ground_truth.json are ImageNet-1K ids; they are mapped to our
+    200 Tiny classes and labels outside Tiny are dropped. Returns
+    (rows, shared_classes): rows are dicts with path, labels (Tiny ids),
+    flags (dict, or None when VizWiz gives none); shared_classes are the
+    Tiny ids that appear in any photo (55).
+    """
+    from class_names import TINY_IN_1K
+    import json
+    root = Path(vizwiz_root)
+    gt = json.load(open(root / "classification" / "ground_truth.json"))
+    to_tiny = {k: i for i, k in enumerate(TINY_IN_1K)}
+    rows, shared = [], set()
+    for name, v in sorted(gt.items()):
+        labels = sorted({to_tiny[l] for l in v["labels"] if l in to_tiny})
+        if not labels:
+            continue
+        split = name.split("_")[1]
+        rows.append({"path": root / "images" / split / name, "name": name,
+                     "labels": labels, "flags": v.get("flaws")})
+        shared.update(labels)
+    return rows, sorted(shared)
+
+
+class VizWizCls(Dataset):
+    """VizWiz-Classification photos. label = the first Tiny label; all Tiny
+    labels are kept in info["labels"] ("3|17") because a guess is right if it
+    matches any of them. info["flags"] lists the quality flags ("BLR|FRM"),
+    "none" if VizWiz marks no flaw, "unknown" if it gives no flags."""
+
+    def __init__(self, rows, transform=None, downsample=None):
+        self.rows, self.transform, self.downsample = rows, transform, downsample
+
+    def __len__(self):
+        return len(self.rows)
+
+    def __getitem__(self, idx):
+        r = self.rows[idx]
+        img = Image.open(r["path"]).convert("RGB")
+        if self.downsample:
+            img = img.resize((self.downsample, self.downsample), Image.BICUBIC)
+        if self.transform is not None:
+            img = self.transform(img)
+        f = r["flags"]
+        if f is None:
+            flags = "unknown"
+        else:
+            on = [k for k in VIZWIZ_FLAGS if k != "NON" and f.get(k)]
+            flags = "|".join(on) if on else "none"
+        info = blank_info()
+        info.update(flaw="vizwiz", labels="|".join(map(str, r["labels"])), flags=flags, scene=r["name"])
+        return img, r["labels"][0], info
 
 
 def collate(batch):

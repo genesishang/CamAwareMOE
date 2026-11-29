@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# OLD setup (kept to reproduce results/tiny_only_sample100/): Tiny-only training on my
+# own 450/50 split, tested on the 100-photo ImageNet-ES sample. The current plan
+# is scripts/run_plan.sh.
 # Run every MobileNet baseline one after another: train each data version,
 # then test it on ImageNet-ES. Each step logs to results/logs/<name>.log.
 # If a step fails, the next one still runs.
@@ -35,10 +38,10 @@ step() {
     fi
 }
 
-step eval_pretrained python scripts/eval_es.py --pretrained-only
+step eval_pretrained python scripts/eval_es.py --pretrained-only --source folders
 for mode in clean mixed flaws camera; do
-    step "train_${mode}" python scripts/train_baseline.py --mode "$mode"
-    step "eval_${mode}"  python scripts/eval_es.py --checkpoint "results/mobilenet_v3_${mode}/model.pt"
+    step "train_${mode}" python scripts/train_baseline.py --mode "$mode" --train-data tiny --split old --run-name "mobilenet_v3_${mode}"
+    step "eval_${mode}"  python scripts/eval_es.py --checkpoint "results/mobilenet_v3_${mode}/model.pt" --source folders
 done
 
 python scripts/collect_results.py > results/logs/collect_results.log 2>&1
