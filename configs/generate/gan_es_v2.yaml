@@ -1,0 +1,41 @@
+# Generator 1, v2 (from genesis-gan's run_gan_v2.sh): the same as gan_es.yaml, but 12 epochs with a generator
+# snapshot every 4, so the best epoch can be picked: the pipeline runs evaluate and extra_checks on every
+# snapshot (model/eval_per_setting_G_epochNN.csv, model/extra_checks_G_epochNN.json). Make the images from the
+# chosen one with: python -m generation.gan.generate --config <this file> --checkpoint G_epochNN.pt --force
+# (the pipeline's generate step uses last.pt, the final epoch). See gan_es.yaml for every field.
+
+mode: gan_es
+output_dir: synthetic/gan_es_v2
+seed: 0
+
+data:
+  imagenet_es: imagenet_es
+  tiny_imagenet: tiny_imagenet
+  split_like: es_val_train
+  tiny_tune_frac: 0.1
+
+train:
+  res: 128
+  batch_size: 64
+  epochs: 12
+  snapshot_every: 4               # model/G_epoch04.pt, G_epoch08.pt, G_epoch12.pt
+  lr: 2.0e-4
+  l1_weight: 20.0
+  l1_down: 2
+  include_auto: true
+  auto_weight: 4.0
+  sample_every: 500
+  num_workers: 8
+
+generate:
+  classes: ours
+  variants: 2
+  settings: mix
+  p_auto: 0.25
+  batch_size: 256
+  jpeg_quality: 95
+
+realism:
+  n: 4000
+  res: 64
+  epochs: 5

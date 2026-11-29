@@ -396,6 +396,7 @@ async function runDownload(ctx: Ctx, ds: Dataset, sessionOpen: boolean, download
 /** The GANs menu's configs (configs/generate/); a copied GAN config can be typed in instead. */
 export const GAN_CONFIGS: Choice[] = [
   { label: "ImageNet-ES style", value: "configs/generate/gan_es.yaml", hint: "learns from ImageNet-ES photo pairs; images keep their camera settings" },
+  { label: "ImageNet-ES style v2", value: "configs/generate/gan_es_v2.yaml", hint: "12 epochs with a snapshot every 4, checked one by one" },
   { label: "VizWiz style", value: "configs/generate/cyclegan_vizwiz.yaml", hint: "CycleGAN from unpaired Tiny ImageNet and VizWiz photos" },
   { label: "Other config…", value: "other", hint: "a copied GAN config in configs/generate/" },
 ];
@@ -445,13 +446,16 @@ async function attachGan(ctx: Ctx): Promise<void> {
   ctx.print("Detached. Press n again to check on the GAN run.", "info");
 }
 
-/** GANs → Run all steps / Retrain: scripts/remote_gan.sh in tmux session 'gan', then attach. */
-async function startGan(ctx: Ctx, j: Jobs, retrain: boolean): Promise<void> {
+type GanStart = "run" | "check" | "retrain";
+
+/** GANs → Run all steps / Train and check / Retrain: scripts/remote_gan.sh in tmux session 'gan', then attach. */
+async function startGan(ctx: Ctx, j: Jobs, how: GanStart): Promise<void> {
   if (j.ganActive) {
-    ctx.print(`A GAN run is already running in tmux session '${GAN_SESSION}'. Attach (3) to watch it, or Stop (4) it first.`, "warn");
+    ctx.print(`A GAN run is already running in tmux session '${GAN_SESSION}'. Attach (4) to watch it, or Stop (5) it first.`, "warn");
     return;
   }
-  const config = await chooseGanConfig(ctx, retrain ? "Retrain which GAN from scratch?" : "Run which GAN?");
+  const retrain = how === "retrain";
+  const config = await chooseGanConfig(ctx, retrain ? "Retrain which GAN from scratch?" : how === "check" ? "Train and check which GAN?" : "Run which GAN?");
   if (!config) return;
   const name = ganName(config);
   const pre = await ctx.remote(
@@ -474,7 +478,9 @@ async function startGan(ctx: Ctx, j: Jobs, retrain: boolean): Promise<void> {
   }
   const question = retrain
     ? `Retrain ${name} from scratch in tmux session '${GAN_SESSION}'? (replaces its model and images)`
-    : `Start ${name} in tmux session '${GAN_SESSION}'? (training takes hours; re-running resumes)`;
+    : how === "check"
+      ? `Train and check ${name} in tmux session '${GAN_SESSION}'? (no images yet; Run all steps makes them later)`
+      : `Start ${name} in tmux session '${GAN_SESSION}'? (training takes hours; re-running resumes)`;
   if (!(await ctx.confirm(question))) return;
   if (j.ganSession) {
     // The last run's window, kept open so its outcome could be read.
@@ -482,7 +488,8 @@ async function startGan(ctx: Ctx, j: Jobs, retrain: boolean): Promise<void> {
     if (k.code !== 0) return;
     ctx.print("Closed the finished GAN run's window.", "info");
   }
-  const launch = `bash scripts/remote_gan.sh ${retrain ? "--force " : ""}${q(config)}`;
+  const flags = { run: "", check: "--train-only ", retrain: "--force " }[how];
+  const launch = `bash scripts/remote_gan.sh ${flags}${q(config)}`;
   const r = await ctx.remote(`tmux new-session -d -s ${GAN_SESSION} -c "$PWD" ${q(launch)}`, {
     display: `tmux new-session -d -s ${GAN_SESSION} '${launch}'`,
   });
@@ -519,14 +526,27 @@ async function ganResults(ctx: Ctx): Promise<void> {
     }
   };
   const done = read("train_done.json");
-  ctx.print(done ? `Training finished (${JSON.parse(done).steps.toLocaleString()} steps).` : "Training hasn't finished (still running, or stopped).", done ? "info" : "warn");
   const realism = read("realism.json");
-  if (realism) {
-    const last = JSON.parse(realism).history?.at(-1);
-    if (last) ctx.print(`Realism probe: AUC ${Number(last.auc).toFixed(3)} (0.5 = can't tell from real, 1.0 = easy to spot).`, "info");
+  const auc = realism ? JSON.parse(realism).history?.at(-1)?.auc : undefined;
+  ctx.print(
+    (done ? `Training finished (${JSON.parse(done).steps.toLocaleString()} steps).` : "Training hasn't finished (still running, or stopped).") +
+      (auc !== undefined ? ` Realism AUC ${Number(auc).toFixed(3)} (0.5 = can't tell from real, 1.0 = easy to spot).` : ""),
+    done ? "info" : "warn",
+  );
+  const checkFiles = fs.readdirSync(local).filter((f) => /^extra_checks(_G_epoch\d+)?\.json$/.test(f)).sort();
+  for (const f of checkFiles) {
+    const c = JSON.parse(read(f)!);
+    ctx.print(
+      `Checks, ${c.checkpoint}: L1 on held-out scenes ${Number(c.tune.l1_generated).toFixed(4)} ` +
+        `(do nothing ${Number(c.tune.l1_do_nothing).toFixed(4)}), tune/train ${Number(c.tune_over_train_l1).toFixed(2)}`,
+      "info",
+    );
   }
-  if (read("eval_per_setting.csv") !== null) ctx.print("Generated vs real, per camera: eval_per_setting.csv (in that folder).", "info");
-  ctx.print(`The images: Download (g) → Custom path → ${paths.run}/images`, "info");
+  if (checkFiles.length > 1) {
+    ctx.print(`Lower held-out L1 is better; tune/train well above 1.2 = memorising. Images from a snapshot: ` +
+      `uv run python -m generation.gan.generate --config ${config} --checkpoint G_epochNN.pt --force`, "info");
+  }
+  ctx.print(`Per-camera tables: eval_per_setting*.csv there. Images: Download (g) → Custom path → ${paths.run}/images`, "info");
   const grids = fs.readdirSync(local).filter((f) => /^sample_\d+\.png$/.test(f)).sort();
   if (grids.length) {
     ctx.print(`Opening the latest sample grid: ${grids.at(-1)}`, "ok");
@@ -889,9 +909,11 @@ export const ACTIONS: Action[] = [
     summary: "Train a GAN and make its images (ImageNet-ES or VizWiz style)",
     help: [
       "GAN-made training images from Tiny ImageNet photos: ImageNet-ES style (keeps the camera settings",
-      "it made each photo for) or VizWiz style. Run all steps: index, train, evaluate, generate and the",
+      "it made each photo for; v2 saves a snapshot every 4 epochs) or VizWiz style. Run all steps: index,",
+      "train, evaluate and extra checks (each snapshot too), generate and the",
       `realism check (scripts/gan_pipeline.sh) in a tmux session named '${GAN_SESSION}' (survives logout);`,
       "training takes hours. Re-running resumes: a trained model isn't retrained, images on disk are kept.",
+      "Train and check stops before making images (inspect Results first; with snapshots, pick an epoch).",
       "Retrain from scratch replaces the model and every image. Attach shows the run (detach: Ctrl+b then",
       "d); Stop ends it (a training stopped midway starts over next time). Results copies the sample grids",
       "and scores to your Mac and opens the latest grid. Needs Tiny ImageNet plus ImageNet-ES or VizWiz (w).",
@@ -900,15 +922,16 @@ export const ACTIONS: Action[] = [
       const j = await jobs(ctx);
       const state = j.ganActive ? "running" : j.ganSession ? "finished, window open" : "not running";
       const choice = await ctx.choose(`GANs (run: ${state}): what should it do?`, [
-        { label: "Run all steps", value: "run", hint: j.ganActive ? "a GAN run is already running" : "index, train, evaluate, generate, realism (tmux; resumable)" },
+        { label: "Run all steps", value: "run", hint: j.ganActive ? "a GAN run is already running" : "index, train, checks, generate, realism (tmux; resumable)" },
+        { label: "Train and check", value: "check", hint: "the same up to the checks; no images yet" },
         { label: "Retrain from scratch", value: "retrain", hint: "replaces the model and remakes its images" },
         { label: "Attach", value: "attach", hint: j.ganSession ? "show the run's window (detach: Ctrl+b, d)" : "no GAN window" },
         { label: "Stop", value: "stop", hint: j.ganActive ? "end the run; finished steps are kept" : j.ganSession ? "close the finished run's window" : "nothing running" },
         { label: "Results", value: "results", hint: "copy sample grids and scores to your Mac, open the latest grid" },
       ]);
       if (choice === null) return;
-      if (choice === "run" || choice === "retrain") {
-        await startGan(ctx, j, choice === "retrain");
+      if (choice === "run" || choice === "check" || choice === "retrain") {
+        await startGan(ctx, j, choice);
       } else if (choice === "attach") {
         if (!j.ganSession) ctx.print("No GAN window. Start one with Run all steps.", "info");
         else await attachGan(ctx);

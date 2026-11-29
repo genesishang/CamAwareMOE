@@ -6,7 +6,9 @@
 gan_es (generator 1): clean original + condition -> camera photo, learned from ImageNet-ES es-val
     train scenes: param_control photos (condition: settings) and auto_exposure photos (condition:
     "auto" + light). Hinge GAN loss + L1 to the real photo of the same scene and settings.
-    Sample grids: rows clean | real | generated, on fixed tune scenes.
+    Sample grids: rows clean | real | generated, on fixed tune scenes. With train.snapshot_every: N, a
+    generator-only snapshot model/G_epochNN.pt every N epochs, to pick the best epoch (evaluate and
+    extra_checks take --checkpoint G_epochNN.pt; so does generate).
 cyclegan (generator 2): clean Tiny ImageNet <-> VizWiz, from unpaired images. Least-squares GAN loss,
     cycle loss (clean -> VizWiz -> clean returns the original, so the object and its label survive)
     and identity loss. Sample grids: rows clean | clean->VizWiz | real VizWiz | VizWiz->clean.
@@ -31,7 +33,7 @@ from torchvision.utils import save_image
 from camawaremoe.utils.device import pick_device
 
 from .amp import Precision, step
-from .common import checkpoint, done_marker, guard_settings, load_gan_config, model_dir, read_index
+from .common import checkpoint, done_marker, guard_settings, load_gan_config, model_dir, read_index, snapshots
 from .data import ImageSet, PairedCaptures
 from .models import Generator, ImageDiscriminator, PatchDiscriminator, ResnetGenerator
 from .settings import COND_DIM
@@ -103,6 +105,9 @@ def train_gan_es(cfg, dev, prec, out, max_steps, workers):
                 break
         torch.save({"G": G.state_dict(), "D": D.state_dict(), "train": t, "epoch": epoch, "step": n_step,
                     "cond_dim": COND_DIM}, checkpoint(cfg))
+        if t.get("snapshot_every") and (epoch + 1) % t["snapshot_every"] == 0:  # generator only, for picking an epoch
+            torch.save({"G": G.state_dict(), "train": t, "epoch": epoch, "step": n_step, "cond_dim": COND_DIM},
+                       out / f"G_epoch{epoch + 1:02d}.pt")
         if done:
             break
     return n_step
@@ -225,6 +230,8 @@ def main(argv=None):
         sys.exit(f"{checkpoint(cfg)} exists. Retrain with --force (then regenerate the images with "
                  "generate --force), or use a new output_dir in a new config.")
     done_marker(cfg).unlink(missing_ok=True)
+    for old in snapshots(cfg):  # from an earlier training: they'd pass for this one's
+        old.unlink()
     guard_settings(out / "train_config.json", {"mode": cfg["mode"], "seed": cfg["seed"], "data": cfg["data"],
                                                "train": cfg["train"]}, args.force, "a model")
     torch.manual_seed(cfg["seed"])

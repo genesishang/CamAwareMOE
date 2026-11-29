@@ -7,7 +7,8 @@ clean original and the same camera, so real and generated compare directly. Repo
 (light + settings, or light + auto):
   brightness (mean intensity), noise (std of the high-frequency residual), sharpness (Laplacian variance)
 for real vs generated, how well they track each other across cameras (correlation), the paired L1
-error, and FID / KID if torchmetrics[image] is installed. The table goes to model/eval_per_setting.csv.
+error, and FID / KID if torchmetrics[image] is installed. The table goes to model/eval_per_setting.csv
+(eval_per_setting_G_epochNN.csv with --checkpoint G_epochNN.pt).
 """
 
 import argparse
@@ -22,7 +23,7 @@ from torch.utils.data import DataLoader
 
 from camawaremoe.utils.device import pick_device
 
-from .common import load_gan_config, model_dir, read_index
+from .common import checkpoint_tag, load_gan_config, model_dir, read_index, resolve_checkpoint
 from .data import PairedCaptures
 from .generate import load_generator
 
@@ -51,13 +52,15 @@ def main(argv=None):
     p.add_argument("--limit", type=int, default=0, help="only the first N tune photos (quick checks)")
     p.add_argument("--workers", type=int, default=8)
     p.add_argument("--device", help="cuda, mps or cpu (default: the best available)")
+    p.add_argument("--checkpoint", help="a snapshot in model/ (e.g. G_epoch08.pt) instead of last.pt")
     args = p.parse_args(argv)
 
     cfg = load_gan_config(args.config)
     if cfg["mode"] != "gan_es":
         sys.exit("evaluate is for gan_es (paired data); use generation.gan.realism for the CycleGAN.")
     dev = pick_device(args.device)
-    G, res = load_generator(cfg, dev)
+    ckpt = resolve_checkpoint(cfg, args.checkpoint)
+    G, res = load_generator(cfg, dev, ckpt)
     ds = PairedCaptures(read_index(cfg, "es_pairs"), "tune", res, flip=False,
                         include_auto=cfg["train"]["include_auto"])
     if args.limit:
@@ -102,7 +105,7 @@ def main(argv=None):
             means = np.mean(groups[key][kind], axis=0)
             row.update({f"{kind}_{s}": float(v) for s, v in zip(STATS, means, strict=True)})
         table.append(row)
-    out = model_dir(cfg) / "eval_per_setting.csv"
+    out = model_dir(cfg) / f"eval_per_setting{checkpoint_tag(cfg, ckpt)}.csv"
     with open(out, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(table[0]))
         w.writeheader()

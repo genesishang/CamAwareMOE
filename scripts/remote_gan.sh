@@ -2,7 +2,7 @@
 # The GAN pipeline (scripts/gan_pipeline.sh) for one config, meant to be started inside tmux (the remote
 # terminal UI's GANs menu does this, in session 'gan'). The tmux window stays open afterwards so the
 # outcome can be read. Re-running resumes: a finished model isn't retrained, images on disk are kept.
-# Usage: scripts/remote_gan.sh [--force] CONFIG
+# Usage: scripts/remote_gan.sh [--force] [--train-only] CONFIG
 cd "$(dirname "$0")/.." || exit 1
 bash scripts/gan_pipeline.sh "$@"
 status=$?

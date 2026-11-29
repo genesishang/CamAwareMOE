@@ -37,6 +37,29 @@ def checkpoint(cfg):
     return model_dir(cfg) / "last.pt"
 
 
+def snapshots(cfg):
+    """Generator-only checkpoints saved during training (train.snapshot_every), oldest first."""
+    return sorted(model_dir(cfg).glob("G_epoch*.pt"))
+
+
+def resolve_checkpoint(cfg, name=None):
+    """--checkpoint: None = last.pt; otherwise a file name in model/ (e.g. G_epoch08.pt) or a path."""
+    if not name:
+        return checkpoint(cfg)
+    path = Path(name)
+    if not path.is_absolute() and not path.exists():
+        path = model_dir(cfg) / name
+    if not path.exists():
+        found = ", ".join(p.name for p in [checkpoint(cfg), *snapshots(cfg)] if p.exists()) or "none"
+        sys.exit(f"No checkpoint {name}. In {model_dir(cfg)}: {found}.")
+    return path
+
+
+def checkpoint_tag(cfg, path):
+    """'' for last.pt, '_G_epoch08' for a snapshot: added to file names of results about that checkpoint."""
+    return "" if Path(path) == checkpoint(cfg) else f"_{Path(path).stem}"
+
+
 def done_marker(cfg):
     """Written when training finishes. A checkpoint without it is from a stopped training (the
     trainers save as they go), which generate refuses to use."""

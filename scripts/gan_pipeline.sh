@@ -1,22 +1,32 @@
 #!/bin/bash
-# Every GAN step for one config, in order: index -> (check_pairs) -> train -> (evaluate) -> generate -> realism.
-# check_pairs and evaluate run for gan_es only. On the 5090, start it inside tmux; on Turing,
-# scripts/slurm_gan.sh submits it. Stops at the first failing step. A finished model isn't retrained
-# (train refuses to overwrite last.pt) and generate skips images already on disk, so re-running after a
-# failure picks up at the step that failed. A training stopped midway starts again from scratch (no resume).
-# Usage: scripts/gan_pipeline.sh [--force] [CONFIG]     (default configs/generate/gan_es.yaml)
-#        --force retrains from scratch and regenerates every image (replaces the model and images)
+# Every GAN step for one config, in order:
+#   index -> (check_pairs) -> train -> (evaluate, extra_checks: last.pt and every snapshot) -> generate -> realism
+# The parenthesised steps run for gan_es only. On the 5090, start it inside tmux (scripts/remote_gan.sh, or
+# GANs in the remote UI); on Turing, scripts/slurm_gan.sh submits it. Stops at the first failing step. A
+# trained model isn't retrained and generate skips images already on disk, so re-running after a failure picks
+# up at the step that failed. A training stopped midway starts again from scratch (no resume).
+# Usage: scripts/gan_pipeline.sh [--force] [--train-only] [CONFIG]     (default configs/generate/gan_es.yaml)
+#        --force       retrains from scratch and remakes every image (replaces the model and images)
+#        --train-only  stops after training and the checks, before any image is made
 #        PY="python" scripts/gan_pipeline.sh ...   to use an activated venv instead of uv run
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 FORCE=""
-if [ "${1:-}" = --force ]; then FORCE=--force; shift; fi
+TRAIN_ONLY=""
+while [ $# -gt 0 ] && [ "${1#--}" != "$1" ]; do
+  case "$1" in
+    --force) FORCE=--force ;;
+    --train-only) TRAIN_ONLY=1 ;;
+    *) echo "Unknown option $1 (use --force, --train-only)"; exit 2 ;;
+  esac
+  shift
+done
 CONFIG="${1:-configs/generate/gan_es.yaml}"
 PY="${PY:-uv run python}"
 MODE=$($PY -c "import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))['mode'])" "$CONFIG")
 
-step() { echo; echo "== $1 =="; $PY -m "generation.gan.$1" --config "$CONFIG" "${@:2}"; }
+step() { echo; echo "== $* =="; $PY -m "generation.gan.$1" --config "$CONFIG" "${@:2}"; }
 
 step index
 [ "$MODE" = gan_es ] && step check_pairs
@@ -33,7 +43,21 @@ elif [ "$MODEL_STATE" = stopped ]; then
 else
   step train
 fi
-[ "$MODE" = gan_es ] && step evaluate
+if [ "$MODE" = gan_es ]; then
+  step evaluate
+  step extra_checks
+  SNAPSHOTS=$($PY -c "import sys; from generation.gan.common import load_gan_config as L, snapshots
+print(' '.join(p.name for p in snapshots(L(sys.argv[1]))))" "$CONFIG")
+  for snap in $SNAPSHOTS; do
+    step evaluate --checkpoint "$snap"
+    step extra_checks --checkpoint "$snap"
+  done
+fi
+if [ -n "$TRAIN_ONLY" ]; then
+  echo; echo "Stopped before making images (--train-only). Run again without it to generate (from last.pt), or"
+  echo "pick a snapshot: python -m generation.gan.generate --config $CONFIG --checkpoint G_epochNN.pt"
+  exit 0
+fi
 step generate $FORCE
 step realism
 echo; echo "GAN pipeline finished for $CONFIG."

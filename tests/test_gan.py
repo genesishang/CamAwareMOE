@@ -133,10 +133,29 @@ def _read_back(run):
     return [it for split in ("train", "val", "test") for it in get_dataset(cfg, split, None).items]
 
 
-def test_gan_es_end_to_end(gan_data, tmp_path):
-    from generation.gan import check_pairs, evaluate, generate, index, realism, train
+def test_load_clean_crops_like_the_photo_then_passes_through_64(tmp_path):
+    """A wide original: its centre square only, so it lines up with the centre-cropped camera photo; and the
+    same 64x64 detour as a Tiny ImageNet image, so training and generation inputs match."""
+    import torch
 
-    path, cfg = small_config(tmp_path, "gan_es")
+    from generation.gan.data import load_clean, load_rgb
+
+    arr = np.zeros((100, 200, 3), np.uint8)
+    arr[:, 35:165] = 255                      # white beyond the centre square, black side bands
+    Image.fromarray(arr).save(tmp_path / "wide.png")
+    x = load_clean(tmp_path / "wide.png", 128)
+    assert x.shape == (3, 128, 128) and x.min() > 0.99   # no black band: cropped, not stretched
+    tiny = tmp_path / "tiny.png"
+    _img(tiny, 64, 7)
+    up = torch.nn.functional.interpolate(load_rgb(tiny, 64)[None], size=(32, 32), mode="bilinear",
+                                         align_corners=False)[0]
+    assert torch.allclose(load_clean(tiny, 32), up)
+
+
+def test_gan_es_end_to_end(gan_data, tmp_path):
+    from generation.gan import check_pairs, evaluate, extra_checks, generate, index, realism, train
+
+    path, cfg = small_config(tmp_path, "gan_es", snapshot_every=1)
     index.main(["--config", path, "--workers", "1"])
     check_pairs.main(["--config", path, "--res", "32", "--n", "2"])
     train.main(["--config", path, "--max-steps", "2", "--device", "cpu"])
@@ -144,8 +163,19 @@ def test_gan_es_end_to_end(gan_data, tmp_path):
     assert (run / "model/last.pt").exists() and (run / "model/sample_000001.png").exists()
     with pytest.raises(SystemExit):                                  # never overwrites a model silently
         train.main(["--config", path, "--max-steps", "1", "--device", "cpu"])
+    assert (run / "model/G_epoch01.pt").exists()                    # snapshot_every: 1
     evaluate.main(["--config", path, "--workers", "0", "--device", "cpu"])
     assert (run / "model/eval_per_setting.csv").exists()
+    extra_checks.main(["--config", path, "--n", "6", "--workers", "0", "--device", "cpu"])
+    checks = json.loads((run / "model/extra_checks.json").read_text())
+    assert checks["checkpoint"] == "last.pt" and checks["tune_over_train_l1"] > 0
+    assert set(checks["per_setting"]) == {"brightness", "noise", "sharpness"}
+    for step in (evaluate, extra_checks):                           # the same for a snapshot, under its own name
+        step.main(["--config", path, "--checkpoint", "G_epoch01.pt", "--workers", "0", "--device", "cpu"])
+    assert (run / "model/eval_per_setting_G_epoch01.csv").exists()
+    assert json.loads((run / "model/extra_checks_G_epoch01.json").read_text())["checkpoint"] == "G_epoch01.pt"
+    with pytest.raises(SystemExit, match="No checkpoint"):
+        evaluate.main(["--config", path, "--checkpoint", "G_epoch99.pt", "--device", "cpu"])
 
     generate.main(["--config", path, "--device", "cpu"])
     rows = read_jsonl(run / "metadata.jsonl")
@@ -168,6 +198,18 @@ def test_gan_es_end_to_end(gan_data, tmp_path):
 
     realism.main(["--config", path, "--workers", "0", "--device", "cpu"])
     assert json.loads((run / "model/realism.json").read_text())["history"]
+
+    # Images from a snapshot instead: a different checkpoint, so only with --force.
+    with pytest.raises(SystemExit, match="different settings"):
+        generate.main(["--config", path, "--checkpoint", "G_epoch01.pt", "--device", "cpu"])
+    generate.main(["--config", path, "--checkpoint", "G_epoch01.pt", "--device", "cpu", "--force"])
+    used = json.loads((run / "generation_config.json").read_text())
+    assert used["checkpoint"].endswith("G_epoch01.pt")
+
+    # Retraining clears the old snapshots, so they can't pass for the new training's.
+    (run / "model/G_epoch07.pt").write_bytes(b"old")
+    train.main(["--config", path, "--max-steps", "1", "--device", "cpu", "--force"])
+    assert sorted(p.name for p in (run / "model").glob("G_epoch*.pt")) == ["G_epoch01.pt"]
 
 
 def test_cyclegan_end_to_end(gan_data, tmp_path):
@@ -199,6 +241,7 @@ def test_cyclegan_end_to_end(gan_data, tmp_path):
 def test_gan_data_configs_load():
     from camawaremoe.utils.config import load_experiment
 
+    assert load_gan_config("configs/generate/gan_es_v2.yaml")["train"]["snapshot_every"] == 4
     for name in ("r50_ft_i2i_gan_es", "r50_ft_i2i_gan_vizwiz"):
         exp = load_experiment(f"configs/experiments/{name}.yaml")
         assert exp["data"]["kind"] == "mix" and len(exp["data"]["parts"]) == 2

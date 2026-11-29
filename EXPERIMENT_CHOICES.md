@@ -185,6 +185,28 @@ Status values: **done** (in the code), **approved, in progress** (agreed, being 
 - **Where:** `generation/gan/`, `configs/generate/gan_es.yaml`, `configs/generate/cyclegan_vizwiz.yaml`,
   `configs/data/synth_*gan*.yaml`, `scripts/gan_pipeline.sh`, `scripts/slurm_gan.sh`.
 
+### 3.10 GAN 1 v2: aligned inputs, snapshots, extra checks (2026-11-29)
+- **Decision** (from genesis-gan's "gan1 fix" and "GAN 1 v2"):
+  - **Aligned inputs.** The clean ImageNet-ES originals (`sampled_tin_no_resize`, not square and larger than
+    64×64) were stretched to a square while the camera photos were centre-cropped, so a training pair didn't
+    line up. Now the original is centre-cropped like its photo, shrunk to 64×64 and upscaled
+    (`generation.gan.data.load_clean`). Generation sends Tiny ImageNet images through the same function, so
+    the generator sees the same kind of input in training and generation.
+  - **Snapshots.** `train.snapshot_every: N` saves a generator-only `G_epochNN.pt` every N epochs, to pick
+    the best epoch instead of trusting the last one. `gan_es_v2.yaml`: 12 epochs, a snapshot every 4.
+  - **Extra checks** (`extra_checks`) on any checkpoint: memorising (L1 on train vs held-out scenes),
+    a "do nothing" baseline (the clean original against the real photo; the GAN must beat it), and per-camera
+    ratios showing whether generated photos are smoother than real ones.
+  - **Train first, generate later.** The branch commented out its generate steps to inspect the model
+    first: `gan_pipeline.sh --train-only` (remote UI: GANs → Train and check) stops after the checks, and
+    `generate --checkpoint G_epochNN.pt` makes the images from the chosen snapshot.
+- **Caveat:** a `gan_es_v1` model trained before this change learned from stretched originals. Retrain it
+  (GANs → Retrain) before using its images.
+- **Status:** built and tested on fake data (2026-11-29); not run on the real data yet. No experiment reads
+  `gan_es_v2` yet: add a data config for it once a snapshot is chosen.
+- **Where:** `generation/gan/data.py`, `generation/gan/extra_checks.py`, `generation/gan/train.py`,
+  `configs/generate/gan_es_v2.yaml`, `scripts/gan_pipeline.sh`.
+
 ---
 
 ## 4. Repo structure and configs

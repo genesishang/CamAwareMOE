@@ -223,10 +223,16 @@ grids and scores back (Results):
 |---|---|
 | `index` | Image lists in `<run>/index/`. Test photos are kept out the same way as everywhere else: es-val photos es-test also has are dropped, and the GAN holds out the same es-val photos as `es_val_train`; VizWiz-Classification photos are removed by name and by dHash, as `generation.sources` does. |
 | `check_pairs` | gan_es: a grid to check that photos line up with their originals, and which light folder is "on". |
-| `train` | Trains the generator; checkpoint and sample grids in `<run>/model/`, and `train_done.json` when it finishes. Refuses to overwrite a checkpoint without `--force`; a training stopped midway can't resume and restarts with `--force` (the pipeline script does this, and then remakes the images). |
+| `train` | Trains the generator; checkpoint, sample grids and (with `snapshot_every`) generator snapshots `G_epochNN.pt` in `<run>/model/`, and `train_done.json` when it finishes. Refuses to overwrite a checkpoint without `--force`; a training stopped midway can't resume and restarts with `--force` (the pipeline script does this, and then remakes the images). |
 | `evaluate` | gan_es: generated vs real photos of held-out scenes, per camera (brightness, noise, sharpness, L1; FID/KID with `torchmetrics[image]`). |
+| `extra_checks` | gan_es: memorising (error on train vs held-out scenes), a "do nothing" baseline (the clean original vs the real photo: the GAN must beat it), and whether generated photos come out smoother than real ones. The pipeline runs it, and `evaluate`, on `last.pt` and on every snapshot. |
 | `generate` | `images/<class>/` + `metadata.jsonl` for Tiny ImageNet images of our 55 classes, like a filtered FLUX run, so `kind: synthetic` data configs read it. gan_es images carry their camera (`mode`, `light`, `iso`, `shutter`, `aperture` breakdowns). Resumable. |
 | `realism` | A small CNN tries to tell generated from real held-out photos; AUC ~0.5 = realistic. |
+
+`gan_es_v2.yaml` is the same GAN trained for 12 epochs with a snapshot every 4: run it with
+`--train-only` (remote UI: GANs → Train and check), compare the snapshots' checks, then make the images from
+the best with `generate --checkpoint G_epochNN.pt --force`. The clean originals are centre-cropped like the
+camera photos and passed through 64×64, so pairs line up and match the Tiny ImageNet images used at generation.
 
 Train on them with `configs/data/synth_gan_es.yaml` / `synth_gan_vizwiz.yaml` (alone, loss over their
 55 classes), or stacked onto img2img (`synth_i2i_gan_es`, `synth_i2i_gan_vizwiz`) as in experiments

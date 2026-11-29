@@ -56,7 +56,7 @@ def main(argv=None):
     print(f"Showing setting param_{param}: ISO {s['iso']}, shutter {s['shutter_s']:.4f}s, f/{s['aperture']:g}, "
           f"light {s['light']}")
     shots = rng.sample(shots, min(args.n, len(shots)))
-    refs = torch.stack([load_rgb(r["ref_path"], args.res, crop=False) for r in shots])
+    refs = torch.stack([load_rgb(r["ref_path"], args.res) for r in shots])  # cropped like the photos
     photos = torch.stack([load_rgb(r["path"], args.res) for r in shots])
     out = model_dir(cfg) / "check_pairs.png"
     out.parent.mkdir(parents=True, exist_ok=True)

@@ -10,6 +10,7 @@ created when it starts (Full run in the remote UI, or `python -m generation.gene
 | `schnell_i2i_v1/` | `configs/generate/schnell_i2i.yaml` (img2img from real VizWiz photos) | `synth_i2i_v1`, `synth_t2i_i2i`, `synth_i2i_es` |
 | `dev_v1/` | `configs/generate/dev.yaml` (FLUX.1-dev, slower) | none |
 | `gan_es_v1/` | `configs/generate/gan_es.yaml` (GAN: ImageNet-ES-style photos of Tiny ImageNet images, with their camera) | `synth_gan_es`, `synth_i2i_gan_es` |
+| `gan_es_v2/` | `configs/generate/gan_es_v2.yaml` (the same GAN: 12 epochs, a snapshot every 4 to pick the best epoch) | none yet |
 | `cyclegan_vizwiz_v1/` | `configs/generate/cyclegan_vizwiz.yaml` (CycleGAN: VizWiz-style photos of Tiny ImageNet images) | `synth_gan_vizwiz`, `synth_i2i_gan_vizwiz` |
 
 Inside a run folder:
@@ -34,10 +35,12 @@ them the same way, but have no filter, no `rejected/` and no manifest. Instead:
 ```
 index/                   the image lists the GAN steps read (tiny, es_pairs or vizwiz_pool + vizwiz_excluded)
 model/                   last.pt, sample grids, train_config.json, train_done.json (training finished),
-                         eval_per_setting.csv, check_pairs.png, realism.json
+                         eval_per_setting.csv, extra_checks.json, check_pairs.png, realism.json;
+                         snapshots G_epochNN.pt with their own eval_per_setting_G_epochNN.csv and
+                         extra_checks_G_epochNN.json
 generation_config.json   the config and checkpoint the images came from
 ```
 
 Steps (FLUX): sources (img2img) → manifest → generate → filter. Steps (GAN, `scripts/gan_pipeline.sh`):
-index → check_pairs → train → evaluate → generate → realism. A new prompt style or setting gets a new
+index → check_pairs → train → evaluate → extra_checks → generate → realism. A new prompt style or setting gets a new
 config with a new `output_dir`, never a rerun into an existing folder (CONTRIBUTING.md).

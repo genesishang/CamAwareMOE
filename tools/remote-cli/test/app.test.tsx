@@ -610,7 +610,7 @@ test("GANs → Run all steps asks which GAN, then starts it in tmux session 'gan
   ui.stdin.write("1"); // Run all steps
   await tick(200);
   assert.match(ui.lastFrame()!, /Run which GAN\?/);
-  ui.stdin.write("2"); // VizWiz style
+  ui.stdin.write("3"); // VizWiz style
   await tick(250);
   assert.match(ui.lastFrame()!, /Start cyclegan_vizwiz in tmux session 'gan'/);
   assert.equal(launched().length, 0); // not before the confirmation
@@ -623,7 +623,7 @@ test("GANs → Run all steps asks which GAN, then starts it in tmux session 'gan
 
 test("GANs → Retrain from scratch warns and passes --force", async (t) => {
   const { ui, launched } = await openGans(t, ganRemote(""));
-  ui.stdin.write("2"); // Retrain
+  ui.stdin.write("3"); // Retrain
   await tick(200);
   ui.stdin.write("1"); // ImageNet-ES style
   await tick(250);
@@ -637,7 +637,7 @@ test("GANs → Other config takes a typed path and refuses one outside the proje
   const { ui, launched } = await openGans(t, ganRemote(""));
   ui.stdin.write("1");
   await tick(200);
-  ui.stdin.write("3"); // Other config…
+  ui.stdin.write("4"); // Other config…
   await tick(150);
   for (const ch of "../x.yaml") ui.stdin.write(ch);
   await tick();
@@ -678,7 +678,7 @@ test("GANs warns before starting while an experiment batch is using the GPU", as
 
 test("GANs → Stop asks, then ends the 'gan' session", async (t) => {
   const { ui, calls } = await openGans(t, ganRemote("GAN_SESSION\nGAN_ACTIVE\n"));
-  ui.stdin.write("4");
+  ui.stdin.write("5");
   await tick();
   assert.match(ui.lastFrame()!, /Stop the GAN run\?/);
   ui.stdin.write("y");
@@ -714,7 +714,7 @@ test("GANs → Results copies the model folder's grids and scores, summarises th
   fs.writeFileSync(path.join(local, "realism.json"), JSON.stringify({ n: 4000, history: [{ auc: 0.9 }, { auc: 0.6123 }] }));
   const opened: string[] = [];
   const { ui, calls } = await openGans(t, ganRemote(""), (f) => opened.push(f));
-  ui.stdin.write("5"); // Results
+  ui.stdin.write("6"); // Results
   await tick(200);
   ui.stdin.write("1"); // ImageNet-ES style
   await tick(300);
@@ -729,12 +729,53 @@ test("GANs → Results copies the model folder's grids and scores, summarises th
   assert.deepEqual(opened, [path.join(local, "sample_000500.png")]);
 });
 
+test("GANs → Results shows the extra checks of last.pt and each snapshot, and how to use a snapshot", async (t) => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "camaware-data-"));
+  process.env.CAMAWAREMOE_DATA_ROOT = root;
+  t.after(() => delete process.env.CAMAWAREMOE_DATA_ROOT);
+  const local = path.join(root, "synthetic", "gan_es_v1", "model");
+  fs.mkdirSync(local, { recursive: true });
+  fs.writeFileSync(path.join(local, "train_done.json"), JSON.stringify({ steps: 19200 }));
+  const check = (checkpoint: string, l1: number) => JSON.stringify({
+    checkpoint, tune: { l1_generated: l1, l1_do_nothing: 0.3 }, train: { l1_generated: l1 * 0.9 }, tune_over_train_l1: 1.11,
+  });
+  fs.writeFileSync(path.join(local, "extra_checks.json"), check("last.pt", 0.21));
+  fs.writeFileSync(path.join(local, "extra_checks_G_epoch04.json"), check("G_epoch04.pt", 0.19));
+  const { ui } = await openGans(t, ganRemote(""));
+  ui.stdin.write("6"); // Results
+  await tick(200);
+  ui.stdin.write("2"); // ImageNet-ES style v2
+  await tick(300);
+  const frame = ui.lastFrame()!;
+  assert.match(frame, /Checks, last\.pt: L1 on held-out scenes 0\.2100/);
+  assert.match(frame, /Checks, G_epoch04\.pt: L1 on held-out scenes 0\.1900 \(do nothing 0\.3000\), tune\/train 1\.11/);
+  assert.match(frame, /Images from a snapshot/);
+});
+
 test("GANs → Results says when a GAN has no results yet", async (t) => {
   const { ui, calls } = await openGans(t, ganRemote("", { modelDir: false }));
-  ui.stdin.write("5");
+  ui.stdin.write("6");
   await tick(200);
   ui.stdin.write("2");
   await tick(300);
   assert.match(ui.lastFrame()!, /has no results yet/);
   assert.ok(!calls.some((c) => c.cmd === "rsync"));
+});
+
+test("GANs → Train and check starts the v2 config with --train-only", async (t) => {
+  const { ui, launched } = await openGans(t, ganRemote(""));
+  assert.match(ui.lastFrame()!, /Train and check/);
+  ui.stdin.write("2"); // Train and check
+  await tick(200);
+  assert.match(ui.lastFrame()!, /Train and check which GAN\?/);
+  ui.stdin.write("2"); // ImageNet-ES style v2
+  await tick(250);
+  assert.match(ui.lastFrame()!, /Train and check gan_es_v2 in tmux session 'gan'\? \(no images yet/);
+  ui.stdin.write("y");
+  await tick(250);
+  const [launch] = launched();
+  assert.ok(launch && launch.remote.includes("remote_gan.sh --train-only") && launch.remote.includes("configs/generate/gan_es_v2.yaml"));
 });

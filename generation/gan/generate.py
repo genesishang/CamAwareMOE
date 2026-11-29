@@ -13,7 +13,8 @@ Writes the same layout as a filtered FLUX run, so a configs/data/ entry with kin
 
 gan_es picks each image's camera with `generate.settings` (see configs/generate/gan_es.yaml), seeded by
 the image id, so a resumed or repeated run gets the same cameras. Re-running skips images already on
-disk; --force regenerates all (needed after retraining).
+disk; --force regenerates all (needed after retraining, or to switch checkpoint). --checkpoint G_epochNN.pt
+makes the images with a snapshot instead of last.pt (the best epoch, say, by evaluate and extra_checks).
 """
 
 import argparse
@@ -30,14 +31,15 @@ from camawaremoe.utils.device import pick_device
 from camawaremoe.utils.io import write_jsonl
 
 from .amp import Precision
-from .common import checkpoint, done_marker, guard_settings, load_gan_config, read_index, run_dir
-from .data import load_rgb
+from .common import checkpoint, done_marker, guard_settings, load_gan_config, read_index, resolve_checkpoint, run_dir
+from .data import load_clean
 from .models import Generator, ResnetGenerator
 from .settings import COND_DIM, condition, sample_camera
 
 
-def load_generator(cfg, dev):
-    path = checkpoint(cfg)
+def load_generator(cfg, dev, path=None):
+    """The generator from last.pt, or from another checkpoint (a snapshot)."""
+    path = path or checkpoint(cfg)
     if not path.exists():
         sys.exit(f"No checkpoint at {path}: run python -m generation.gan.train --config <this config> first.")
     ck = torch.load(path, map_location=dev)
@@ -81,21 +83,23 @@ def main(argv=None):
     p.add_argument("--limit", type=int, default=0, help="only the first N clean images (quick checks)")
     p.add_argument("--device", help="cuda, mps or cpu (default: the best available)")
     p.add_argument("--force", action="store_true", help="regenerate every image, even ones on disk")
+    p.add_argument("--checkpoint", help="a snapshot in model/ (e.g. G_epoch08.pt) instead of last.pt")
     args = p.parse_args(argv)
 
     cfg = load_gan_config(args.config)
     out = run_dir(cfg)
-    if checkpoint(cfg).exists() and not done_marker(cfg).exists():
+    ckpt = resolve_checkpoint(cfg, args.checkpoint)
+    if ckpt == checkpoint(cfg) and ckpt.exists() and not done_marker(cfg).exists():
         sys.exit(f"{checkpoint(cfg)} is from a training that was stopped before it finished: train again "
                  "(python -m generation.gan.train --config <this config> --force) before generating.")
     dev = pick_device(args.device)
     prec = Precision(dev)
-    G, res = load_generator(cfg, dev)
+    G, res = load_generator(cfg, dev, ckpt)
     # The checkpoint's time changes when the model is retrained, so old and new images can't mix.
     used = {k: cfg[k] for k in ("mode", "seed", "data", "train", "generate")}
     guard_settings(out / "generation_config.json",
-                   {"config": used, "checkpoint": str(checkpoint(cfg)),
-                    "checkpoint_mtime": checkpoint(cfg).stat().st_mtime}, args.force, "images")
+                   {"config": used, "checkpoint": str(ckpt), "checkpoint_mtime": ckpt.stat().st_mtime},
+                   args.force, "images")
     torch.manual_seed(cfg["seed"])
 
     jobs = plan(cfg, args.limit)
@@ -105,7 +109,7 @@ def main(argv=None):
     bs, quality = cfg["generate"]["batch_size"], cfg["generate"]["jpeg_quality"]
     for s in range(0, len(todo), bs):
         chunk = todo[s:s + bs]
-        clean = torch.stack([load_rgb(r["path"], res, crop=False) for r, _, _ in chunk]).to(dev)
+        clean = torch.stack([load_clean(r["path"], res) for r, _, _ in chunk]).to(dev)
         with torch.no_grad(), prec.autocast():
             if cfg["mode"] == "gan_es":
                 m = torch.from_numpy(np.stack([condition(row["camera"]) for _, _, row in chunk])).to(dev)

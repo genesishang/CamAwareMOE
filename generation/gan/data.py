@@ -3,6 +3,7 @@ plain image sets for the CycleGAN. Images are [-1, 1] tensors."""
 
 import numpy as np
 import torch
+import torch.nn.functional as F
 import torchvision.transforms as T
 import torchvision.transforms.functional as TF
 from PIL import Image
@@ -10,16 +11,27 @@ from torch.utils.data import Dataset
 
 from .settings import condition
 
+CLEAN_RES = 64  # Tiny ImageNet's size: what the generator turns into photos at generation time
+
 
 def load_rgb(path, res, crop=True):
-    """An image as a [-1, 1] tensor of res x res. Camera photos are resized on their short side then
-    centre-cropped; crop=False stretches (the square 64x64 originals and Tiny ImageNet images)."""
+    """An image as a [-1, 1] tensor of res x res: resized on its short side, then centre-cropped;
+    crop=False stretches it to the square instead."""
     img = Image.open(path).convert("RGB")
     if crop:
         img = TF.center_crop(TF.resize(img, res, antialias=True), res)
     else:
         img = TF.resize(img, [res, res], antialias=True)
     return TF.to_tensor(img) * 2 - 1
+
+
+def load_clean(path, res):
+    """A clean image the way the generator gets it: centre-cropped to a square, shrunk to 64x64, then upscaled
+    to res. ImageNet-ES originals (sampled_tin_no_resize: larger and not square) are cropped like their camera
+    photos, so a training pair lines up, and pass through 64x64 like the Tiny ImageNet images the generator
+    transforms at generation time, so training and generation inputs look the same."""
+    x = load_rgb(path, CLEAN_RES)
+    return F.interpolate(x[None], size=(res, res), mode="bilinear", align_corners=False)[0]
 
 
 class PairedCaptures(Dataset):
@@ -39,7 +51,7 @@ class PairedCaptures(Dataset):
 
     def __getitem__(self, i):
         r = self.rows[i]
-        clean = load_rgb(r["ref_path"], self.res, crop=False)
+        clean = load_clean(r["ref_path"], self.res)
         real = load_rgb(r["path"], self.res)
         if self.flip and torch.rand(()) < 0.5:  # the same flip for both keeps them aligned
             clean, real = clean.flip(-1), real.flip(-1)
