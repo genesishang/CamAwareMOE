@@ -15,5 +15,5 @@ nvidia-smi
 python build_index.py
 python -m gan.train_gan --device cuda --res 128 --batch 64 --epochs 30 --workers 8 --out runs/gan
 python -m gan.eval_gan --ckpt runs/gan/last.pt
-python -m gan.generate --ckpt runs/gan/last.pt --variants 2 --settings mix --out data/synth_es
-python -m gan.generate --ckpt runs/gan/last.pt --role tune --settings mix --out data/synth_es
+# python -m gan.generate --ckpt runs/gan/last.pt --variants 2 --settings mix --out data/synth_es
+# python -m gan.generate --ckpt runs/gan/last.pt --role tune --settings mix --out data/synth_es
