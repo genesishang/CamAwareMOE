@@ -7,6 +7,7 @@ Reads, for every folder under results/ (and results/tiny_only_sample100/):
     summary.json       best epoch and the full ES-tune check (train_baseline.py)
     history.json       Tiny held-out accuracy per epoch (train_baseline.py)
     test_summary.json  ES-test auto and VizWiz accuracy (eval_es.py)
+    test_summary_manual.json  ES-test manual accuracy (eval_es.py --tag manual)
 and writes:
     results/baseline_runs.csv      one line per run (seed)
     results/baseline_results.csv   one line per model (seeds averaged)
@@ -28,6 +29,7 @@ METRICS = [  # (column, key in the per-run record)
     ("ES-tune auto %", "es_tune_auto"),
     ("ES-test auto % (10,000)", "es_test_auto"),
     ("VizWiz % (55 classes)", "vizwiz"),
+    ("ES-test manual % (54,000)", "es_test_manual"),
 ]
 MODE_ORDER = ["clean", "mixed", "flaws", "camera"]
 
@@ -43,6 +45,7 @@ def run_record(folder):
     """Everything we know about one run folder, or None if it is not a run."""
     config = read_json(folder / "config.json")
     tests = read_json(folder / "test_summary.json") or {}
+    tests.update(read_json(folder / "test_summary_manual.json") or {})
     if folder.name == "pretrained_only":
         rec = {"train_data": "none (pretrained only)", "mode": "-", "seed": None}
     elif config is None:
@@ -116,7 +119,7 @@ def write(runs, table):
         w = csv.DictWriter(f, fieldnames=cols)
         w.writeheader()
         w.writerows(table)
-    run_cols = ["run", "train_data", "mode", "seed", "epochs_done"] + [k for _, k in METRICS] + ["es_test_manual"]
+    run_cols = ["run", "train_data", "mode", "seed", "epochs_done"] + [k for _, k in METRICS]
     with open(RESULTS / "baseline_runs.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=run_cols, extrasaction="ignore")
         w.writeheader()
@@ -124,7 +127,7 @@ def write(runs, table):
 
     sizes = {}
     for r in runs:
-        for k in ["es_test_auto", "vizwiz"]:
+        for k in ["es_test_auto", "vizwiz", "es_test_manual"]:
             if r.get(f"n_{k}"):
                 sizes[k] = r[f"n_{k}"]
     lines = ["# MobileNetV3 baselines", "",
@@ -138,6 +141,8 @@ def write(runs, table):
         f"{sizes.get('es_test_auto', 10000):,} photos (1,000 scenes, never trained on); "
         f"VizWiz-Classification {sizes.get('vizwiz', 2397):,} photos with at least one of the 55 classes "
         "shared with Tiny-ImageNet (prediction restricted to those 55; right if it matches any label). "
+        f"ES-test manual settings {sizes.get('es_test_manual', 54000):,} photos (same 1,000 test scenes, "
+        "54 camera settings each, never trained on). "
         "ES-tune: 200 validation scenes (2,000 auto photos), used to pick the best epoch. "
         "Tiny held-out: 10,000 images (50 per class), clean and with fixed damage.",
         "Values are mean ± standard deviation over seeds when there are several. "

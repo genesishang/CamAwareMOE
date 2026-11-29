@@ -27,6 +27,10 @@ Old behaviour: --source folders tests every ES folder under --es-root (the
     # shrink photos to 64x64 first, like the Tiny-ImageNet training images
     python scripts/eval_es.py --checkpoint .../best.pt --downsample 64
     -> files get a _down64 suffix (originals are kept)
+
+    # a separate test without touching the existing files
+    python scripts/eval_es.py --checkpoint .../best.pt --tests es_test_manual --tag manual
+    -> test_summary_manual.json / test_predictions_manual.csv
 """
 import argparse
 import json
@@ -175,6 +179,8 @@ def main():
     p.add_argument("--downsample", type=int, default=None, metavar="N",
                    help="first shrink each photo to NxN (e.g. 64, like Tiny-ImageNet), "
                         "then resize to --img-size; results get a _downN suffix")
+    p.add_argument("--tag", default=None,
+                   help="add _<tag> to the output file names, so earlier results are kept")
     p.add_argument("--batch-size", type=int, default=128)
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--device", default="auto")
@@ -199,6 +205,8 @@ def main():
         if args.source == "folders":
             tf = transforms.Compose([transforms.Resize((args.downsample, args.downsample),
                                                        antialias=True), tf])
+    if args.tag:
+        suffix += f"_{args.tag}"
     if args.source == "index":
         run_index(args, model, device, tf, out, suffix)
     else:
