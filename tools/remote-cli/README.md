@@ -22,7 +22,7 @@ On first launch it asks for your user, host, port and remote folder, and saves t
 | `f` | Full run | Starts the 115k-image run in tmux session `gen` on the remote; it survives quitting the UI or losing Wi-Fi |
 | `t` | Status | Live progress bar, img/h, ETA, peak VRAM, GPU use, last log lines (refreshes every 5 s; `p` = pilot) |
 | `a` | Attach | Opens the run's tmux window. Detach with Ctrl+b then d (Ctrl+c there stops the run) |
-| `l` | Filter | CLIP filter: report pass rates, or apply (keep best 500/class, move the rest to `rejected/`) |
+| `l` | Filter | CLIP filter: report pass rates, or apply (keep best 500/class, move the rest to `rejected/`). **Top up**: asks for a target per class, shows the plan, then generates more for classes below it in tmux `gen`, adds those that pass CLIP to the run and deletes the rest |
 | `p` | Experiments | **Check data** (which experiments are ready, how to get missing data), **Run all** / **Run what's ready** (checks the data, then trains and scores every experiment in tmux session `exp` and writes `results/summary.csv`; resumable; a day or more), **Attach** / **Stop** while running, **Report only** (rebuilds the report and copies `results/summary.csv` to your Mac) |
 | `g` | Download | Copies results to your Mac: reports, the training set, rejected images, the pilot, or any path. Runs land in your local data folder at the same path as on the server. Shows size first, checks free disk, resumable |
 | `x` | Stop run | Stops the full run cleanly; finished images are kept and Full run resumes |

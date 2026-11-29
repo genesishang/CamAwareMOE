@@ -534,3 +534,34 @@ and docs, the tests). These are the decisions taken on what they found. All are 
 - **Resume doesn't restore random-number state**, so a resumed seed isn't bit-identical to an
   uninterrupted one (a small effect on seed spread).
 
+---
+
+## 9. Topping up a run in place (2026-11-28)
+
+- **Decision:** `python -m generation.topup` fills classes the CLIP filter left short, inside the same
+  run: it reads `counts.csv`, generates `(target − kept) / pass_rate × 1.15` images per short class
+  (new ids `<idx>_t<round>_<k>`, new seeds, the run's prompts and settings), keeps those that pass the
+  same CLIP check as the filter (true class in the top 5; not a near-duplicate of the class's kept
+  images, old or new) up to the target, adds them to `images/`, `metadata.jsonl` and
+  `manifest_topup.jsonl`, rewrites `counts.csv`, logs the round in `topup_log.jsonl`, and deletes
+  everything else, including the images that failed.
+- **Why:** the first full img2img run kept only 57k of 115k images (49.7%); no class reached 500 and
+  classes ranged from 143 to 470. A look at the rejected images showed the filter is right: most don't
+  contain the object at all. So the fix is more images for the short classes, not a looser filter.
+  Adding them to the same run keeps one dataset per generation config, with no mix configs.
+- **This replaces 3.7 for top-ups only:** a top-up changes a dataset in place, so it is done **before
+  any experiment trains on the run**. The team ensures that; the log records every round. A run's own
+  `manifest.jsonl` is never changed, so Full run still resumes, and a later filter re-run includes
+  the added images.
+- **Rejected:**
+  - A separate top-up dataset plus a mix config: traceable, but two folders and a mix for what is one
+    dataset.
+  - Keeping the failed top-up images in `rejected/`: they lack the object, so they are deleted.
+  - Relaxing the filter (top-10/20): the rejected images really are wrong, so it would add label noise.
+- **Status:** done (2026-11-28). The cause of the low pass rate is still open: img2img strength 0.5 may
+  keep too much of the source photo for the object to appear; `metadata.jsonl` has each image's
+  strength, and `--strengths 0.65 0.8` limits a top-up to the higher ones if so.
+- **Where:** `generation/topup.py`, `generation/manifest.py` (`make_row`, shared with the manifest),
+  `generation/filter.py` (reads `manifest_topup.jsonl`), `scripts/remote_topup.sh`, remote UI
+  Filter → Top up.
+

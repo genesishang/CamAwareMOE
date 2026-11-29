@@ -7,6 +7,7 @@ cosine above the threshold), until kept_per_class is reached.
 
 Idempotent: it re-scores everything in images/ and rejected/ (embeddings are cached) and
 moves files to match the latest decision, so it can be re-run any time, including mid-run.
+Images added by a top-up (generation.topup, listed in manifest_topup.jsonl) are included.
 
     python -m generation.filter --pilot --no-move    # report pass rates only
     python -m generation.filter                       # full run: decide and move files
@@ -150,6 +151,7 @@ def main():
     manifest = read_jsonl(out / "manifest.jsonl")
     if not manifest:
         sys.exit(f"No manifest at {out / 'manifest.jsonl'}")
+    manifest += read_jsonl(out / "manifest_topup.jsonl")   # images added by generation.topup
 
     found = [(r, path) for r in manifest for _, path in [locate(out, r)] if path is not None]
     if not found:

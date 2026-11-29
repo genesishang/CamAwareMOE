@@ -111,6 +111,7 @@ expert/router labels are exact.
 | Manifest | `uv run python -m generation.manifest` | Writes every image's spec (id, class, prompt, seed, settings) to `manifest.jsonl` before any GPU work. Deterministic. |
 | Generate | `uv run python -m generation.generate` | FLUX on the GPU. Resumable: skips images that already exist. |
 | Filter | `uv run python -m generation.filter` | CLIP (ViT-L/14) zero-shot over all 200 classes: keeps images whose true class is top-5, drops near-duplicates, keeps the best 500/class, moves the rest to `rejected/`. Idempotent. |
+| Top up | `uv run python -m generation.topup --config <cfg> --target 300` | After the filter: generates more images for every class below the target (from `counts.csv`'s pass rates), keeps those that pass the same CLIP check, adds them to `images/`, deletes the rest. Resumable; `--dry-run` shows the plan. Before any experiment only (it changes the run in place). |
 | Contact sheet | `uv run python -m generation.contact_sheet` | Grid of images per class for visual review. |
 | ResNet-50 check | `uv run python -m generation.check_resnet` | Diagnostic: per class, how often an ImageNet ResNet-50 puts the true class in its top-5. Low = the class is drawn in a way ImageNet doesn't recognise. |
 
@@ -166,6 +167,7 @@ tmux new -s gen
 uv run python -m generation.manifest
 uv run python -m generation.generate     # re-run the same command to resume
 uv run python -m generation.filter
+uv run python -m generation.topup --target 500   # optional: fill classes the filter left short
 ```
 
 Target with schnell: ~12 h for 115k images on an RTX 5090. On a terminal (e.g. in tmux)

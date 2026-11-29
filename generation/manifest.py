@@ -51,7 +51,6 @@ def build_manifest(cfg, pilot):
     else:
         per_class = math.ceil(cfg["kept_per_class"] * cfg["overgenerate_factor"])
 
-    lo, hi = cfg["guidance_range"]
     version = cfg.get("prompt_version", 1)  # 1 = original prompts (kept for reproducibility)
     if version not in PROMPT_BUILDERS:
         sys.exit(f"Unknown prompt_version {version}; available: {sorted(PROMPT_BUILDERS)}")
@@ -61,37 +60,44 @@ def build_manifest(cfg, pilot):
     # Interleave classes (k-major order) so a partially finished run is still balanced.
     for k in range(per_class):
         for ci, cls in enumerate(classes):
+            src = deal(k * len(classes) + ci) if deal else None
             # String seeding is deterministic across Python processes and versions.
-            rng = random.Random(f"{cfg['seed']}:{cls['imagenet_idx']}:{k}")
-            prompt, parts = build_prompt(cls, rng)
-            image_id = f"{cls['imagenet_idx']:03d}_{k:04d}"
-            row = {
-                "id": image_id,
-                "class": cls["name"],
-                "imagenet_idx": cls["imagenet_idx"],
-                "wordnet_id": cls["wordnet_id"],
-                "prompt": prompt,
-                "prompt_parts": parts,
-                "seed": rng.randrange(2**32),
-                "guidance": round(rng.uniform(lo, hi), 2),
-                "steps": cfg["num_inference_steps"],
-                "width": cfg["width"],
-                "height": cfg["height"],
-                "image_path": f"images/{class_dir_name(cls)}/{image_id}.jpg",
-            }
-            if deal:
-                src = deal(k * len(classes) + ci)
-                row.update({
-                    "mode": "img2img",
-                    "strength": rng.choice(cfg["strengths"]),
-                    "source_id": src["id"],
-                    "source_image": src["file"],  # relative to the sources folder
-                    "source_split": src["split"],
-                    "source_flaws": src["flaws"],
-                    "source_unrecognizable": src["unrecognizable"],
-                })
-            rows.append(row)
+            rows.append(make_row(cfg, cls, f"{cfg['seed']}:{cls['imagenet_idx']}:{k}",
+                                 f"{cls['imagenet_idx']:03d}_{k:04d}", build_prompt, src))
     return rows
+
+
+def make_row(cfg, cls, seed_key, image_id, build_prompt, src=None, strengths=None):
+    """One image's spec. seed_key seeds everything random about it (prompt, seed, guidance,
+    strength); src is its img2img source photo (None for text-to-image)."""
+    lo, hi = cfg["guidance_range"]
+    rng = random.Random(seed_key)
+    prompt, parts = build_prompt(cls, rng)
+    row = {
+        "id": image_id,
+        "class": cls["name"],
+        "imagenet_idx": cls["imagenet_idx"],
+        "wordnet_id": cls["wordnet_id"],
+        "prompt": prompt,
+        "prompt_parts": parts,
+        "seed": rng.randrange(2**32),
+        "guidance": round(rng.uniform(lo, hi), 2),
+        "steps": cfg["num_inference_steps"],
+        "width": cfg["width"],
+        "height": cfg["height"],
+        "image_path": f"images/{class_dir_name(cls)}/{image_id}.jpg",
+    }
+    if src:
+        row.update({
+            "mode": "img2img",
+            "strength": rng.choice(strengths or cfg["strengths"]),
+            "source_id": src["id"],
+            "source_image": src["file"],  # relative to the sources folder
+            "source_split": src["split"],
+            "source_flaws": src["flaws"],
+            "source_unrecognizable": src["unrecognizable"],
+        })
+    return row
 
 
 def main():

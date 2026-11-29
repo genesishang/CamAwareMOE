@@ -19,7 +19,10 @@ sources/                 img2img only: the prepared source photos (generation.so
 manifest.jsonl           every planned image: class, prompt, seed, settings
 metadata.jsonl           manifest + CLIP score and kept / reject reason (written by the filter;
                          training needs it)
-counts.csv, progress.json, generate.log, generation_config.json, ...
+counts.csv               per class: generated, kept, rejected, pass rate (what generation.topup reads)
+manifest_topup.jsonl     images added by top-ups (generation.topup); topup_log.jsonl: one line per top-up
+topup/                   only while a top-up runs: its working folder, deleted at the end
+progress.json, generate.log, generation_config.json, ...
 pilot/                   the pilot run (Sample run), same layout
 ```
 

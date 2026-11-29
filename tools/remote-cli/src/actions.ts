@@ -65,7 +65,7 @@ const EXP_SESSION = "exp";
 const RUN_ALL = "uv run python -m camawaremoe.train.run_all";
 const MISSING_DATA = 3; // run_all's exit code when data is missing
 // pgrep patterns for the jobs themselves. The [x] keeps pgrep from matching the shell running it.
-const GEN_PATTERN = "[g]eneration\\.(sources|manifest|generate)";
+const GEN_PATTERN = "[g]eneration\\.(sources|manifest|generate|topup)";
 const EXP_PATTERN = "[c]amawaremoe\\.train\\.run_all";
 
 /** What's on the remote: the tmux windows (they stay open after their job ends, so the outcome can
@@ -106,6 +106,38 @@ async function removeStaleCode(ctx: Ctx): Promise<void> {
   for (const line of r.output.split("\n").filter((l) => l.startsWith("REMOVED "))) {
     ctx.print(`Removed the old ${line.slice(8)}/ (that code moved; see the README).`, "info");
   }
+}
+
+/** Filter → Top up: plan (dry run), confirm, then run generation.topup in the generation tmux session. */
+async function topUp(ctx: Ctx): Promise<void> {
+  const j = await jobs(ctx);
+  if (j.genActive) {
+    ctx.print(`A generation run is active in tmux session '${SESSION}'. Let it finish first.`, "warn");
+    return;
+  }
+  if (!(await gpuFree(ctx, "experiments", "A top-up"))) return;
+  const answer = await ctx.ask("Images per class to reach?", "500");
+  if (answer === null) return;
+  const target = Number(answer);
+  if (!Number.isInteger(target) || target < 1 || target > 5000) {
+    ctx.print("Enter a whole number from 1 to 5000.", "error");
+    return;
+  }
+  const base = `${PY}.topup --config ${q(ctx.cfg.genConfig)} --target ${target}`;
+  const dry = await ctx.remote(`${base} --dry-run`, { display: "plan the top-up" });
+  if (dry.code !== 0 || /Nothing to do/.test(dry.output)) return;
+  if (!(await ctx.confirm(`Start the top-up in tmux session '${SESSION}'? (adds images to the run in place)`))) return;
+  if (j.genSession) {
+    const k = await ctx.remote(`tmux kill-session -t ${SESSION}`, { cd: false, quiet: true });
+    if (k.code !== 0) return;
+    ctx.print("Closed the finished run's window.", "info");
+  }
+  const launch = `bash scripts/remote_topup.sh ${q(ctx.cfg.genConfig)} ${target}`;
+  const r = await ctx.remote(`tmux new-session -d -s ${SESSION} -c "$PWD" ${q(launch)}`, {
+    display: `tmux new-session -d -s ${SESSION} '${launch}'`,
+  });
+  if (r.code !== 0) return;
+  ctx.print("Started. Watch it with Attach (a); you can quit this UI meanwhile.", "ok");
 }
 
 /** Where Report only puts results/summary.csv on this Mac (tests point it elsewhere). */
@@ -660,6 +692,8 @@ export const ACTIONS: Action[] = [
       "Best run after the full run finishes; during a run it competes for GPU memory.",
       "ResNet-50 check: per-class rate at which an ImageNet ResNet-50 puts the true class in its",
       "top-5. Low classes are drawn in a way ImageNet doesn't recognise: improve their description.",
+      `Top up: after Apply, generates more images for every class below a target, keeps those that`,
+      `pass the same CLIP check, adds them to images/ and deletes the rest. Runs in tmux '${SESSION}'.`,
       "The first run downloads the CLIP model (~1.7 GB).",
     ],
     async run(ctx) {
@@ -668,8 +702,13 @@ export const ACTIONS: Action[] = [
         { label: "Full run: apply", value: "apply", hint: "keep best 500/class, move the rest" },
         { label: "Pilot: report only", value: "pilot", hint: "pass rates for the sample images" },
         { label: "Pilot: ResNet-50 check", value: "resnet", hint: "does an ImageNet ResNet-50 see the right class?" },
+        { label: "Full run: top up", value: "topup", hint: "generate more for classes below a target, add those that pass" },
       ]);
       if (!mode) return;
+      if (mode === "topup") {
+        await topUp(ctx);
+        return;
+      }
       if (mode === "resnet") {
         const r = await ctx.remote(`${PY}.check_resnet --config ${q(ctx.cfg.genConfig)} --pilot`, { tty: true });
         if (r.code === 0) ctx.print("ResNet-50 check finished (per-class results in resnet_check.csv; Download → Pilot copies it).", "ok");

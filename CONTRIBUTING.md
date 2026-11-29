@@ -96,6 +96,11 @@ code in `generation/generate.py`. Talk to the team first; it's the one part that
 
 Or by hand: `python -m generation.{sources,manifest,generate,filter} --config <yours>`.
 
+**Classes left short by the filter?** Top it up in place, before any experiment trains on it:
+`python -m generation.topup --config <yours> --target 300 --dry-run` shows how many images that
+takes, without `--dry-run` it runs (remote UI: Filter → Top up). It reads `counts.csv`, generates
+for the short classes only, keeps what passes the same CLIP check and deletes the rest.
+
 **5. A data config** so experiments can train on it: `configs/data/<name>.yaml`.
 
 ```yaml

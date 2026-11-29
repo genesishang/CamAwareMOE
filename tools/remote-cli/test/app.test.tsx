@@ -526,3 +526,56 @@ test("Experiments → Report only says when there are no results yet", async (t)
   assert.match(ui.lastFrame()!, /No results yet/);
   assert.ok(!calls.some((c) => c.cmd === "rsync"));
 });
+
+test("Filter → Top up plans first, then starts in the generation tmux session", async (t) => {
+  const { runner, calls } = fakeRunner(true, (c) => (c.remote.includes("--dry-run")
+    ? { code: 0, output: "Top-up round 1: 19007 images for 123 classes\n" } : { code: 0, output: "" }));
+  const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
+  await tick();
+  ui.stdin.write("l");
+  await tick();
+  ui.stdin.write("5"); // Full run: top up
+  await tick(300); // two remote checks run before the question appears
+  assert.match(ui.lastFrame()!, /Images per class to reach/);
+  ui.stdin.write("\r"); // the default, 500
+  await tick(250);
+  const dry = calls.find((c) => c.remote.includes("--dry-run"));
+  assert.ok(dry, "planned with a dry run first");
+  assert.match(dry.remote, /generation\.topup --config .*schnell\.yaml.* --target 500 --dry-run/);
+  assert.match(ui.lastFrame()!, /Start the top-up/);
+  ui.stdin.write("y");
+  await tick(250);
+  const launch = calls.find((c) => c.remote.includes("tmux new-session"));
+  assert.ok(launch && launch.remote.includes("-s gen") && launch.remote.includes("remote_topup.sh") && launch.remote.includes("500"));
+});
+
+test("Filter → Top up refuses a target that isn't a whole number", async (t) => {
+  const { runner, calls } = fakeRunner(true, () => ({ code: 0, output: "" }));
+  const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
+  await tick();
+  ui.stdin.write("l");
+  await tick();
+  ui.stdin.write("5");
+  await tick(300);
+  ui.stdin.write("x"); // "500x"
+  await tick();
+  ui.stdin.write("\r");
+  await tick(200);
+  assert.match(ui.lastFrame()!, /Enter a whole number/);
+  assert.ok(!calls.some((c) => c.remote.includes("generation.topup")));
+});
+
+test("Filter → Top up does nothing when every class is at the target", async (t) => {
+  const { runner, calls } = fakeRunner(true, (c) => (c.remote.includes("--dry-run")
+    ? { code: 0, output: "Every class already has at least 500 images. Nothing to do.\n" } : { code: 0, output: "" }));
+  const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
+  await tick();
+  ui.stdin.write("l");
+  await tick();
+  ui.stdin.write("5");
+  await tick(300);
+  ui.stdin.write("\r");
+  await tick(250);
+  assert.ok(calls.some((c) => c.remote.includes("--dry-run")));
+  assert.ok(!calls.some((c) => c.remote.includes("tmux new-session")));
+});
