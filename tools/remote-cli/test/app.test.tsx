@@ -581,11 +581,20 @@ test("Filter → Top up does nothing when every class is at the target", async (
 });
 
 /** A fake remote for the GANs menu: job state flags, whether the config is synced, the run folders. */
-function ganRemote(flags: string, opts: { synced?: boolean; modelDir?: boolean; dataRoot?: string } = {}) {
-  const { synced = true, modelDir = true, dataRoot = "/home/robel/diffusion/data" } = opts;
+/** Job-check output for GAN runs: an open window per name, and a running pipeline for each running one. */
+function ganJobs(running: string[], finished: string[] = []) {
+  return [
+    ...running.flatMap((n) => [`GANWIN=gan-${n}`, `GANRUN=1${n.length} bash scripts/gan_pipeline.sh configs/generate/${n}.yaml`]),
+    ...finished.map((n) => `GANWIN=gan-${n}`),
+    ...(running.length ? ["GAN_ACTIVE"] : []),
+  ].join("\n") + "\n";
+}
+
+function ganRemote(flags: string, opts: { synced?: boolean; modelDir?: boolean; dataRoot?: string; cores?: number } = {}) {
+  const { synced = true, modelDir = true, dataRoot = "/home/robel/diffusion/data", cores = 32 } = opts;
   return (c: Call): Result => {
     if (c.remote.includes("pgrep")) return { code: 0, output: flags };
-    if (c.remote.includes("command -v tmux")) return { code: 0, output: synced ? "CONFIG\nSCRIPT\n" : "SCRIPT\n" };
+    if (c.remote.includes("command -v tmux")) return { code: 0, output: (synced ? "CONFIG\nSCRIPT\n" : "SCRIPT\n") + `NPROC=${cores}\n` };
     if (c.remote.includes("generation.gan.common")) {
       const run = `${dataRoot}/synthetic/gan_es_v1`;
       return { code: 0, output: JSON.stringify({ dataRoot, run, model: `${run}/model` }) + "\n" };
@@ -604,20 +613,20 @@ async function openGans(t: TestContext, respond: (c: Call) => Result, openFile?:
   return { ui, calls, launched: () => calls.filter((c) => c.remote.includes("tmux new-session")) };
 }
 
-test("GANs → Run all steps asks which GAN, then starts it in tmux session 'gan'", async (t) => {
+test("GANs → Run all steps asks which GAN, then starts it in that GAN's own tmux session", async (t) => {
   const { ui, launched } = await openGans(t, ganRemote(""));
-  assert.match(ui.lastFrame()!, /GANs \(run: not running\)/);
+  assert.match(ui.lastFrame()!, /GANs \(nothing running\)/);
   ui.stdin.write("1"); // Run all steps
   await tick(200);
   assert.match(ui.lastFrame()!, /Run which GAN\?/);
   ui.stdin.write("3"); // VizWiz style
   await tick(250);
-  assert.match(ui.lastFrame()!, /Start cyclegan_vizwiz in tmux session 'gan'/);
+  assert.match(ui.lastFrame()!, /Start cyclegan_vizwiz in tmux session 'gan-cyclegan_vizwiz'/);
   assert.equal(launched().length, 0); // not before the confirmation
   ui.stdin.write("y");
   await tick(250);
   const [launch] = launched();
-  assert.ok(launch && launch.remote.includes("-s gan") && launch.remote.includes("remote_gan.sh"));
+  assert.ok(launch && launch.remote.includes("-s gan-cyclegan_vizwiz ") && launch.remote.includes("remote_gan.sh"));
   assert.ok(launch.remote.includes("configs/generate/cyclegan_vizwiz.yaml") && !launch.remote.includes("--force"));
 });
 
@@ -647,12 +656,14 @@ test("GANs → Other config takes a typed path and refuses one outside the proje
   assert.equal(launched().length, 0);
 });
 
-test("GANs refuses a second run, and says to sync when the config isn't on the remote", async (t) => {
-  const busy = await openGans(t, ganRemote("GAN_SESSION\nGAN_ACTIVE\n"));
-  assert.match(busy.ui.lastFrame()!, /run: running/);
-  busy.ui.stdin.write("1");
+test("GANs refuses to start the same GAN twice, and says to sync when the config isn't on the remote", async (t) => {
+  const busy = await openGans(t, ganRemote(ganJobs(["gan_es"])));
+  assert.match(busy.ui.lastFrame()!, /GANs \(running: gan_es\)/);
+  busy.ui.stdin.write("1"); // Run all steps
   await tick(200);
-  assert.match(busy.ui.lastFrame()!, /already running in tmux session 'gan'/);
+  busy.ui.stdin.write("1"); // ImageNet-ES style: the one already running
+  await tick(250);
+  assert.match(busy.ui.lastFrame()!, /gan_es is already running in tmux session 'gan-gan_es'/);
   assert.equal(busy.launched().length, 0);
 
   const unsynced = await openGans(t, ganRemote("", { synced: false }));
@@ -676,14 +687,78 @@ test("GANs warns before starting while an experiment batch is using the GPU", as
   assert.equal(launched().length, 0);
 });
 
-test("GANs → Stop asks, then ends the 'gan' session", async (t) => {
-  const { ui, calls } = await openGans(t, ganRemote("GAN_SESSION\nGAN_ACTIVE\n"));
+test("GANs → Stop with one run open asks, then ends that run's session", async (t) => {
+  const { ui, calls } = await openGans(t, ganRemote(ganJobs(["gan_es"])));
   ui.stdin.write("5");
   await tick();
-  assert.match(ui.lastFrame()!, /Stop the GAN run\?/);
+  assert.match(ui.lastFrame()!, /Stop gan_es\?/);
   ui.stdin.write("y");
   await tick(200);
-  assert.ok(calls.some((c) => c.remote.includes("tmux kill-session -t gan")));
+  assert.ok(calls.some((c) => c.remote.includes("tmux kill-session -t gan-gan_es")));
+});
+
+test("GANs starts a different GAN alongside a running one, warning when CPU cores are few", async (t) => {
+  const { ui, launched } = await openGans(t, ganRemote(ganJobs(["gan_es"]), { cores: 8 }));
+  assert.match(ui.lastFrame()!, /another GAN can run alongside/);
+  ui.stdin.write("1"); // Run all steps
+  await tick(200);
+  ui.stdin.write("3"); // VizWiz style
+  await tick(250);
+  const frame = ui.lastFrame()!;
+  assert.match(frame, /Also running: gan_es\. They'll share the GPU/);
+  assert.match(frame, /The remote has 8 CPU cores/);
+  assert.doesNotMatch(frame, /using the GPU\. A GAN run now/); // a GAN beside a GAN needs no extra confirmation
+  assert.match(frame, /Start cyclegan_vizwiz in tmux session 'gan-cyclegan_vizwiz'/);
+  ui.stdin.write("y");
+  await tick(250);
+  const [launch] = launched();
+  assert.ok(launch && launch.remote.includes("-s gan-cyclegan_vizwiz ") && launch.remote.includes("cyclegan_vizwiz.yaml"));
+  assert.ok(!launched().some((c) => c.remote.includes("kill-session"))); // the running GAN is left alone
+});
+
+test("GANs → Attach and Stop ask which run when several windows are open; Stop touches only that one", async (t) => {
+  const { ui, calls } = await openGans(t, ganRemote(ganJobs(["gan_es"], ["cyclegan_vizwiz"])));
+  assert.match(ui.lastFrame()!, /running: gan_es; finished: cyclegan_vizwiz/);
+  ui.stdin.write("5"); // Stop
+  await tick(200);
+  let frame = ui.lastFrame()!;
+  assert.match(frame, /Stop which GAN run\?/);
+  assert.match(frame, /gan_es\s+running \(tmux 'gan-gan_es'\)/);
+  assert.match(frame, /cyclegan_vizwiz\s+finished, window open/);
+  ui.stdin.write("2"); // the finished one
+  await tick(200);
+  assert.match(ui.lastFrame()!, /cyclegan_vizwiz has finished\. Close its window\?/);
+  ui.stdin.write("y");
+  await tick(200);
+  const kills = calls.filter((c) => c.remote.includes("kill-session"));
+  assert.equal(kills.length, 1);
+  assert.ok(kills[0].remote.includes("-t gan-cyclegan_vizwiz") && !kills[0].remote.includes("gan-gan_es"));
+
+  ui.stdin.write("n");
+  await tick(200);
+  ui.stdin.write("4"); // Attach
+  await tick(200);
+  frame = ui.lastFrame()!;
+  assert.match(frame, /Attach to which GAN run\?/);
+});
+
+test("GANs still recognises the older single 'gan' window", async (t) => {
+  const flags = "GANWIN=gan\nGANRUN=77 bash scripts/gan_pipeline.sh configs/generate/gan_es.yaml\nGAN_ACTIVE\n";
+  const { ui, calls, launched } = await openGans(t, ganRemote(flags));
+  assert.match(ui.lastFrame()!, /running: gan_es/);
+  ui.stdin.write("1");
+  await tick(200);
+  ui.stdin.write("1"); // gan_es: already running, in the old window
+  await tick(250);
+  assert.match(ui.lastFrame()!, /gan_es is already running in tmux session 'gan'/);
+  assert.equal(launched().length, 0);
+  ui.stdin.write("n");
+  await tick(200);
+  ui.stdin.write("5"); // Stop: the only window, the old one
+  await tick(200);
+  ui.stdin.write("y");
+  await tick(200);
+  assert.ok(calls.some((c) => /tmux kill-session -t gan 2>/.test(c.remote)));
 });
 
 test("Experiments and Full run warn while a GAN run is using the GPU", async (t) => {
@@ -773,7 +848,7 @@ test("GANs → Train and check starts the v2 config with --train-only", async (t
   assert.match(ui.lastFrame()!, /Train and check which GAN\?/);
   ui.stdin.write("2"); // ImageNet-ES style v2
   await tick(250);
-  assert.match(ui.lastFrame()!, /Train and check gan_es_v2 in tmux session 'gan'\? \(no images yet/);
+  assert.match(ui.lastFrame()!, /Train and check gan_es_v2 in tmux session 'gan-gan_es_v2'\? \(no images yet/);
   ui.stdin.write("y");
   await tick(250);
   const [launch] = launched();

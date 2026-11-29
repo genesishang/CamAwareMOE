@@ -216,8 +216,9 @@ Two GANs turn clean Tiny ImageNet photos into real-camera-looking ones (`generat
 
 Each step is `uv run python -m generation.gan.<step> --config <config>`; `scripts/gan_pipeline.sh
 <config>` runs them all in order (in tmux on the 5090; `sbatch scripts/slurm_gan.sh <config>` on Turing).
-In the remote UI (`scripts/remote`), **GANs** (`n`) starts, watches and stops a run and copies its sample
-grids and scores back (Results):
+In the remote UI (`scripts/remote`), **GANs** (`n`) starts, watches and stops runs and copies their sample
+grids and scores back (Results). Each GAN config runs in its own tmux session (`gan-<config>`), so the two
+GANs can train at the same time on the 5090; they share the GPU, so each is slower than alone:
 
 | Step | What it does |
 |---|---|
