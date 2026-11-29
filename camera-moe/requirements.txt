@@ -1,7 +1,0 @@
-torch
-torchvision
-pandas
-pillow
-numpy
-# optional: FID/KID in gan/eval_gan.py
-# torchmetrics[image]

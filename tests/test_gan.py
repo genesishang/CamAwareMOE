@@ -1,0 +1,193 @@
+"""generation.gan on tiny fake data: settings encoding, the index (with its test-photo exclusions), and
+both generators end to end (index -> train a few steps -> generate -> read back as a dataset)."""
+
+import json
+import random
+
+import numpy as np
+import pytest
+import yaml
+from PIL import Image
+
+from camawaremoe.classes import load_classes
+from camawaremoe.data.datasets import get_dataset, split_of
+from camawaremoe.utils.io import read_jsonl
+from generation.gan import settings as S
+from generation.gan.common import load_gan_config
+
+OTHER_WNID = "n99999999"  # a Tiny ImageNet / ImageNet-ES class that isn't ours
+
+
+def _img(path, size, seed):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    arr = np.random.default_rng(seed).integers(0, 256, (size, size, 3), dtype=np.uint8)
+    Image.fromarray(arr).save(path)
+
+
+@pytest.fixture
+def gan_data(tmp_path, monkeypatch):
+    """A data root with ImageNet-ES es-val (20 source photos x 3 shots + originals, 1 of them also in
+    es-test), Tiny ImageNet train (2 of our classes + 1 other, 6 images each), and VizWiz (30 photos; 4
+    are VizWiz-Classification test photos and 1 more is a renamed copy of one)."""
+    monkeypatch.setenv("CAMAWAREMOE_DATA_ROOT", str(tmp_path))
+    ours = [c["wordnet_id"] for c in load_classes()[:2]]
+    es = tmp_path / "imagenet_es"
+    photos = [(ours[k % 2], f"ILSVRC2012_val_{100 + k}") for k in range(20)]
+    for seed, (wnid, name) in enumerate(photos):
+        _img(es / "es-val/sampled_tin_no_resize" / wnid / f"{name}.JPEG", 64, seed)
+        for shot in ("param_control/l1/param_1", "param_control/l5/param_64", "auto_exposure/l1/param_2"):
+            _img(es / "es-val" / shot / wnid / f"{name}.JPEG", 80, seed)
+    _img(es / "es-test/sampled_tin_no_resize2" / ours[0] / "ILSVRC2012_val_100.JPEG", 64, 0)  # in both splits
+    (es / "es-test/.complete").touch()
+
+    for ci, wnid in enumerate([*ours, OTHER_WNID]):
+        for k in range(6):
+            _img(tmp_path / "tiny_imagenet/train" / wnid / "images" / f"{wnid}_{k}.JPEG", 64, 1000 + ci * 10 + k)
+
+    vz = tmp_path / "vizwiz"
+    names = []
+    for i in range(30):
+        split = ("train", "val", "test")[i % 3]
+        names.append(f"VizWiz_{split}_{i:08d}.jpg")
+        _img(vz / "images" / split / names[-1], 72, 2000 + i)
+    test = names[:4]
+    copy = vz / "images/train/VizWiz_train_99999999.jpg"   # same pixels as a test photo, different name
+    copy.write_bytes((vz / "images/train" / test[0]).read_bytes())
+    (vz / "classification").mkdir(parents=True)
+    (vz / "classification/annotations.json").write_text(json.dumps({"images": test}))
+    return {"root": tmp_path, "ours": ours, "vizwiz_test": test, "vizwiz_copy": copy.name}
+
+
+def small_config(tmp_path, name, **train):
+    """The repo's GAN config shrunk for a CPU test."""
+    cfg = load_gan_config(f"configs/generate/{name}.yaml")
+    cfg["train"].update(res=32, batch_size=2, num_workers=0, sample_every=1, **train)
+    cfg["generate"]["batch_size"] = 4
+    cfg["realism"].update(n=8, res=32, epochs=1)
+    if "vizwiz" in cfg["data"]:
+        cfg["data"]["vizwiz"]["tune_frac"] = 0.4   # enough held-out photos for the realism probe
+    path = tmp_path / f"{name}.yaml"
+    path.write_text(yaml.safe_dump(cfg))
+    return str(path), cfg
+
+
+def test_condition_scales_the_es_val_grid_to_unit_range():
+    g = S.grid()
+    assert (len(g["iso"]), len(g["shutter_s"]), len(g["aperture"])) == (4, 4, 4)
+    for iso in g["iso"]:
+        for t in g["shutter_s"]:
+            for n in g["aperture"]:
+                v = S.encode(iso, t, n, "l1")
+                assert v.shape == (S.META_DIM,) and np.all(np.abs(v) <= 1 + 1e-6)
+    auto = S.condition({"mode": "auto_exposure", "light": "l5", "iso": None, "shutter_s": None, "aperture": None})
+    assert auto.tolist() == [0, 0, 0, 0, -1, 1]
+    manual = S.condition({"mode": "param_control", "light": "l1", "iso": g["iso"][0], "shutter_s": g["shutter_s"][0],
+                          "aperture": g["aperture"][0]})
+    assert manual[-1] == 0 and manual[4] == 1
+
+
+def test_sample_camera():
+    g = S.grid()
+    cams = [S.sample_camera(random.Random(k), "mix", 0.25) for k in range(400)]
+    auto = [c for c in cams if c["mode"] == "auto_exposure"]
+    assert 50 < len(auto) < 150 and all(c["iso"] is None for c in auto)
+    assert all(c["iso"] in g["iso"] and c["aperture"] in g["aperture"] for c in cams if c not in auto)
+    assert S.sample_camera(random.Random("x"), "uniform") == S.sample_camera(random.Random("x"), "uniform")
+    with pytest.raises(ValueError):
+        S.sample_camera(random.Random(0), "nonsense")
+
+
+def test_index_gan_es(gan_data, tmp_path):
+    from generation.gan import index
+
+    path, cfg = small_config(tmp_path, "gan_es")
+    index.main(["--config", path, "--workers", "1"])
+    out = gan_data["root"] / cfg["output_dir"] / "index"
+    pairs = read_jsonl(out / "es_pairs.jsonl")
+    assert len(pairs) == 19 * 3                                     # the photo es-test also has is left out
+    assert "ILSVRC2012_val_100" not in {r["source_image"] for r in pairs}
+    for r in pairs:
+        assert r["ref_path"].startswith("imagenet_es/es-val/sampled_tin_no_resize/")  # relative to the data root
+        expected = "train" if split_of(f"es:{r['source_image']}", 0.1, 0.0) == "train" else "tune"
+        assert r["role"] == expected                                # the same split as es_val_train
+        assert (r["iso"] is None) == (r["mode"] == "auto_exposure")
+    tiny = read_jsonl(out / "tiny.jsonl")
+    assert len(tiny) == 18 and sum(r["label"] is not None for r in tiny) == 12
+
+
+def test_index_cyclegan_removes_test_photos(gan_data, tmp_path):
+    from generation.gan import index
+
+    path, cfg = small_config(tmp_path, "cyclegan_vizwiz")
+    index.main(["--config", path, "--workers", "1"])
+    out = gan_data["root"] / cfg["output_dir"] / "index"
+    pool = {r["path"].rsplit("/", 1)[1] for r in read_jsonl(out / "vizwiz_pool.jsonl")}
+    assert len(pool) == 31 - 5
+    assert not pool & set(gan_data["vizwiz_test"]) and gan_data["vizwiz_copy"] not in pool
+    reasons = {r["name"]: r["reason"] for r in read_jsonl(out / "vizwiz_excluded.jsonl")}
+    assert reasons[gan_data["vizwiz_copy"]] == "looks like a test image"
+
+
+def _read_back(run):
+    cfg = {"name": "t", "kind": "synthetic", "runs": [run], "val_frac": 0.05, "test_frac": 0.05}
+    return [it for split in ("train", "val", "test") for it in get_dataset(cfg, split, None).items]
+
+
+def test_gan_es_end_to_end(gan_data, tmp_path):
+    from generation.gan import check_pairs, evaluate, generate, index, realism, train
+
+    path, cfg = small_config(tmp_path, "gan_es")
+    index.main(["--config", path, "--workers", "1"])
+    check_pairs.main(["--config", path, "--res", "32", "--n", "2"])
+    train.main(["--config", path, "--max-steps", "2", "--device", "cpu"])
+    run = gan_data["root"] / cfg["output_dir"]
+    assert (run / "model/last.pt").exists() and (run / "model/sample_000001.png").exists()
+    with pytest.raises(SystemExit):                                  # never overwrites a model silently
+        train.main(["--config", path, "--max-steps", "1", "--device", "cpu"])
+    evaluate.main(["--config", path, "--workers", "0", "--device", "cpu"])
+    assert (run / "model/eval_per_setting.csv").exists()
+
+    generate.main(["--config", path, "--device", "cpu"])
+    rows = read_jsonl(run / "metadata.jsonl")
+    assert len(rows) == 12 * cfg["generate"]["variants"]           # our classes only
+    assert all((run / r["file"]).exists() and r["camera"]["light"] in S.LIGHTS for r in rows)
+    items = _read_back(cfg["output_dir"])
+    assert len(items) == len(rows)
+    assert {it.labels[0] for it in items} == {0, 1}
+    manual = [it for it in items if it.meta["mode"] == "param_control"]
+    assert manual and all(it.meta["iso"] in S.grid()["iso"] and it.meta["shutter"] for it in manual)
+
+    # A repeat is a no-op with the same cameras; a changed generation setting is refused.
+    generate.main(["--config", path, "--device", "cpu"])
+    assert read_jsonl(run / "metadata.jsonl") == rows
+    changed = yaml.safe_load(open(path))
+    changed["generate"]["p_auto"] = 0.9
+    (tmp_path / "changed.yaml").write_text(yaml.safe_dump(changed))
+    with pytest.raises(SystemExit):
+        generate.main(["--config", str(tmp_path / "changed.yaml"), "--device", "cpu"])
+
+    realism.main(["--config", path, "--workers", "0", "--device", "cpu"])
+    assert json.loads((run / "model/realism.json").read_text())["history"]
+
+
+def test_cyclegan_end_to_end(gan_data, tmp_path):
+    from generation.gan import generate, index, realism, train
+
+    path, cfg = small_config(tmp_path, "cyclegan_vizwiz", save_every=1)
+    index.main(["--config", path, "--workers", "1"])
+    train.main(["--config", path, "--max-steps", "2", "--device", "cpu"])
+    generate.main(["--config", path, "--device", "cpu"])
+    run = gan_data["root"] / cfg["output_dir"]
+    rows = read_jsonl(run / "metadata.jsonl")
+    assert len(rows) == 12 and all("camera" not in r for r in rows)
+    items = _read_back(cfg["output_dir"])
+    assert len(items) == 12 and all("iso" not in it.meta for it in items)
+    realism.main(["--config", path, "--workers", "0", "--device", "cpu"])
+
+
+def test_gan_data_configs_load():
+    from camawaremoe.utils.config import load_experiment
+
+    for name in ("r50_ft_i2i_gan_es", "r50_ft_i2i_gan_vizwiz"):
+        exp = load_experiment(f"configs/experiments/{name}.yaml")
+        assert exp["data"]["kind"] == "mix" and len(exp["data"]["parts"]) == 2

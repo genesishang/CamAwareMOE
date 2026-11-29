@@ -7,10 +7,10 @@ copy this folder's READMEs there if you want the signposts too.
 
 ```
 data/
-  synthetic/       generated training images, one folder per generation run (FLUX)
+  synthetic/       generated training images, one folder per generation run (FLUX or GAN)
   vizwiz/          VizWiz photos and annotations: the VizWiz-Classification test set, img2img sources
   imagenet_es/     ImageNet-ES: real camera and lighting shifts (es-val trainable, es-test test only)
-  tiny_imagenet/   Tiny ImageNet: 64x64 photos, 55 of our classes (not a training source yet)
+  tiny_imagenet/   Tiny ImageNet: 64x64 photos, 55 of our classes (the GAN runs' clean inputs)
   runs/            training and evaluation runs, one folder per experiment and seed
   runs_quick/      --limit-batches quick checks; never real results
 ```

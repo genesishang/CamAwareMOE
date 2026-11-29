@@ -8,7 +8,7 @@ taken by blind people, labelled with 200 ImageNet classes. The goal is to beat a
 baseline with a shared ResNet backbone, expert heads specialised for image-quality issues
 (blur, poor lighting, rotation, framing, occlusion), and a router that weighs the experts.
 
-Status: **synthetic data generation** (text-to-image and img2img) and the **training/evaluation
+Status: **synthetic data generation** (text-to-image, img2img and two GANs) and the **training/evaluation
 framework** (any torchvision model, as-is or fine-tuned, scored on VizWiz-Classification and
 ImageNet-ES) are implemented, with labelled on-the-fly degradation of training images (camera
 simulator + corruptions). The MoE is next.
@@ -19,6 +19,8 @@ simulator + corruptions). The MoE is next.
 generation/               synthetic images with FLUX (manifest, generate, filter, contact_sheet);
                           separate from the MoE package, imports its class list and utils (also
                           installed by `uv sync`)
+  gan/                    GAN-made images from Tiny ImageNet: ImageNet-ES style (with camera
+                          settings) and VizWiz style (CycleGAN)
 EXPERIMENT_CHOICES.md     why the experiments are set up the way they are (decision log)
 src/camawaremoe/          the package (installed by `uv sync`)
   classes.py              the 200-class label space shared by every dataset
@@ -33,7 +35,7 @@ configs/                  YAML configs: generate/, data/, model/, train/, experi
 results/                  comparison tables from eval/report.py (in git; runs themselves are not)
 tests/                    fast CPU tests: `uv run pytest`
 scripts/                  remote (terminal UI launcher), remote_full_run.sh, remote_experiments.sh,
-                          sync_to_remote.sh, download_*.sh
+                          sync_to_remote.sh, download_*.sh, gan_pipeline.sh, slurm_gan.sh
 tools/remote-cli/         terminal UI for running generation and experiments on the remote GPU machine (Node)
 notebooks/                exploration only; no code other modules depend on
 data/                     datasets and runs (not in git): each folder has a README saying what goes
@@ -200,6 +202,34 @@ clip_cache.npz           cached CLIP embeddings (fast re-filtering)
 Changing the config or prompt code changes the manifest. `manifest` refuses to overwrite a
 different existing manifest without `--force`, so a run in progress can't silently switch
 prompts.
+
+## GAN-made data
+
+Two GANs turn clean Tiny ImageNet photos into real-camera-looking ones (`generation/gan/`):
+
+| | `configs/generate/gan_es.yaml` | `configs/generate/cyclegan_vizwiz.yaml` |
+|---|---|---|
+| Learns from | **Paired** ImageNet-ES es-val photos and their originals, with known camera settings | **Unpaired** Tiny ImageNet and VizWiz photos |
+| Method | pix2pix-style U-Net, settings enter every layer (FiLM) | CycleGAN |
+| Output | ImageNet-ES-style photos **with the camera they were made for** (or auto-exposure style) | VizWiz-style photos, no settings |
+| Writes | `<data root>/synthetic/gan_es_v1/` | `<data root>/synthetic/cyclegan_vizwiz_v1/` |
+
+Each step is `uv run python -m generation.gan.<step> --config <config>`; `scripts/gan_pipeline.sh
+<config>` runs them all in order (in tmux on the 5090; `sbatch scripts/slurm_gan.sh <config>` on Turing):
+
+| Step | What it does |
+|---|---|
+| `index` | Image lists in `<run>/index/`. Test photos are kept out the same way as everywhere else: es-val photos es-test also has are dropped, and the GAN holds out the same es-val photos as `es_val_train`; VizWiz-Classification photos are removed by name and by dHash, as `generation.sources` does. |
+| `check_pairs` | gan_es: a grid to check that photos line up with their originals, and which light folder is "on". |
+| `train` | Trains the generator; checkpoint and sample grids in `<run>/model/`. Refuses to overwrite a checkpoint without `--force`. |
+| `evaluate` | gan_es: generated vs real photos of held-out scenes, per camera (brightness, noise, sharpness, L1; FID/KID with `torchmetrics[image]`). |
+| `generate` | `images/<class>/` + `metadata.jsonl` for Tiny ImageNet images of our 55 classes, like a filtered FLUX run, so `kind: synthetic` data configs read it. gan_es images carry their camera (`mode`, `light`, `iso`, `shutter`, `aperture` breakdowns). Resumable. |
+| `realism` | A small CNN tries to tell generated from real held-out photos; AUC ~0.5 = realistic. |
+
+Train on them with `configs/data/synth_gan_es.yaml` / `synth_gan_vizwiz.yaml` (alone, loss over their
+55 classes), or stacked onto img2img (`synth_i2i_gan_es`, `synth_i2i_gan_vizwiz`) as in experiments
+`r50_ft_i2i_gan_es` and `r50_ft_i2i_gan_vizwiz` (EXPERIMENT_CHOICES.md 3.9). Quick check on CPU:
+`uv run pytest tests/test_gan.py`.
 
 ## Training and evaluating models
 

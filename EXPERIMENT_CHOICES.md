@@ -82,6 +82,8 @@ Status values: **done** (in the code), **approved, in progress** (agreed, being 
   class-labelled images. It may help later for learning camera conditions, where no class label is
   needed.
 - **Status:** decided (2026-11-28). There is a Tiny ImageNet reader, but no dataset kind for training.
+  Update (2026-11-29): the GAN runs (3.9) now use it as their clean input, so its 55 classes reach
+  training through `synth_gan_es` / `synth_gan_vizwiz`, always as GAN output, never as the raw 64×64 photos.
 - **Where:** `src/camawaremoe/data/tiny_imagenet.py`, `data/__init__.py` (Planned section).
 
 ---
@@ -150,6 +152,38 @@ Status values: **done** (in the code), **approved, in progress** (agreed, being 
   train and val/test through a shared source photo.
 - **Status:** done.
 - **Where:** `src/camawaremoe/data/datasets.py` (`split_of`).
+
+### 3.9 GAN-made camera photos (2026-11-29)
+- **Decision:** Two GANs from the `genesis-gan` branch, brought into the generation pipeline as
+  `generation/gan/` with one config each: `gan_es` (pix2pix-style, learns clean original → camera photo
+  from ImageNet-ES es-val pairs, conditioned on ISO / shutter / aperture / light, or "auto") and
+  `cyclegan_vizwiz` (learns the VizWiz look from unpaired images). Both turn Tiny ImageNet train images
+  of our 55 classes into training images.
+- **Why:** gan_es gives camera photos *with known settings* for any image, which real ImageNet-ES can't
+  (only ~275 labelled source photos). The CycleGAN learns VizWiz's lighting, blur, noise and colour
+  instead of hand-coding them (the camera sim does that). Its cycle loss keeps the object, so labels stay
+  valid, but it can't learn framing problems, which change the layout the cycle loss protects.
+- **How it fits the pipeline:**
+  - Output is `images/<class>/` + `metadata.jsonl` (all `kept`, no filter), so `kind: synthetic` reads it.
+    `source_id` is the Tiny ImageNet image, so its variants share a split (3.8). gan_es images carry their
+    `camera`, read into the same `mode` / `light` / `iso` / `shutter` / `aperture` meta as ImageNet-ES.
+  - Leakage rules match the rest: the GAN holds out exactly the es-val photos `es_val_train` holds out
+    (same hash), drops es-val photos es-test also has, and removes VizWiz-Classification photos from the
+    CycleGAN's VizWiz side by name and dHash (3.4). Only Tiny ImageNet *train* is used (ImageNet-ES
+    re-shoots its val split).
+  - Settings encoding reads the ImageNet-ES settings tables (`camawaremoe.data.imagenet_es`) instead of a
+    second hard-coded copy of the grid.
+  - Run folders, refusing to overwrite (a retrained model or changed settings need `--force` or a new
+    `output_dir`), configs in `configs/generate/`, CPU tests in `tests/test_gan.py`.
+- **Dropped from the branch:** `meta.with_dropout` (feeding settings to the classifier as an input with
+  random dropout): unused by the GAN code, and it conflicts with 1.4 (camera settings are predicted, never
+  read). The `--role tune` generation pass: realism is measured on the run's own images against held-out
+  real photos instead. pandas: the few uses became plain Python, so no new dependency.
+- **Open:** the GAN output covers 55 classes only, so alone it uses `loss_classes: covered` like
+  `es_val_train`; the mixes with img2img don't need it.
+- **Status:** built and tested on fake data (2026-11-29); not trained on the real data yet.
+- **Where:** `generation/gan/`, `configs/generate/gan_es.yaml`, `configs/generate/cyclegan_vizwiz.yaml`,
+  `configs/data/synth_*gan*.yaml`, `scripts/gan_pipeline.sh`, `scripts/slurm_gan.sh`.
 
 ---
 
@@ -343,7 +377,7 @@ Status values: **done** (in the code), **approved, in progress** (agreed, being 
 - **Decision:** The experiments below, grouped by the question each answers. Every fine-tune uses
   3 seeds; everything is scored on VizWiz-Classification (the real judge), ImageNet-ES es-test and
   the training data's own test split.
-- **Status:** A, B, C and D are built (configs in `configs/experiments/`); none has been run yet.
+- **Status:** A, B, C, D and G are built (configs in `configs/experiments/`); none has been run yet.
   E waits for C/D to pick the best data recipe; F waits for the MoE.
 
 ### A. Starting points: no training
@@ -373,6 +407,12 @@ Status values: **done** (in the code), **approved, in progress** (agreed, being 
 | `r50_ft_i2i_es` | ResNet-50 | synthetic + ImageNet-ES | Adding real camera photos. Needed to read the combined run. | built, not run |
 | `r50_ft_i2i_camsim_es` | ResNet-50 | synthetic + camera sim + ImageNet-ES (not degraded) | Simulated and real together. | built, not run |
 
+### G. GAN-made photos (3.9)
+| Experiment | Model | Trained on | Why it's needed | Status |
+|---|---|---|---|---|
+| `r50_ft_i2i_gan_es` | ResNet-50 | synthetic + GAN ImageNet-ES-style photos | Can generated camera photos stand in for real ones? Read against `r50_ft_i2i_es`. | built, not run |
+| `r50_ft_i2i_gan_vizwiz` | ResNet-50 | synthetic + GAN VizWiz-style photos | Does a learned VizWiz look help? Read against `r50_ft_i2i` and `r50_ft_i2i_camsim`. | built, not run |
+
 ### E. A fair size comparison
 | Experiment | Model | Trained on | Why it's needed | Status |
 |---|---|---|---|---|
@@ -392,6 +432,8 @@ Status values: **done** (in the code), **approved, in progress** (agreed, being 
 | Do the corruptions help? | `r50_ft_i2i` → `r50_ft_i2i_corrupt` |
 | Do real camera photos help? | `r50_ft_i2i` → `r50_ft_i2i_es` |
 | Real or simulated, which is better? | `r50_ft_i2i_camsim` vs. `r50_ft_i2i_es` |
+| Can GAN camera photos replace real ones? | `r50_ft_i2i_es` vs. `r50_ft_i2i_gan_es` |
+| Does a learned VizWiz look help? | `r50_ft_i2i` → `r50_ft_i2i_gan_vizwiz` (and vs. `r50_ft_i2i_camsim`) |
 | Is the MoE better than a plain model? | `r50_ft_<best>`, `r152_ft_<best>` → `moe_<best>` |
 | Do the quality labels matter? | `moe_<best>_nolabels` → `moe_<best>` |
 

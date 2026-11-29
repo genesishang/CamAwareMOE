@@ -4,7 +4,7 @@ YAML files describing *what* to run. No code here. Pass one with `--config`.
 
 | Folder | Contents |
 |---|---|
-| `generate/` | Synthetic image generation (`schnell.yaml` = default, `dev.yaml` = slower, higher quality) |
+| `generate/` | Synthetic image generation (`schnell.yaml` = default, `dev.yaml` = slower, higher quality); `gan_es.yaml` and `cyclegan_vizwiz.yaml` are GAN runs (`generation.gan`) |
 | `data/` | Datasets for training and evaluation: `kind` (synthetic, vizwiz_cls, imagenet_es, or mix to stack several by name), location under the data root, `breakdowns` to report; `loss_classes: covered` limits the training loss to the classes the data has |
 | `model/` | One file per model: architecture, pretrained weights, input size, batch size, optimizer |
 | `sim/` | Camera simulator settings: phone exposure limits, shake, noise and JPEG strengths. `phone_v2.yaml` = `phone_v1` + overexposed shots (used by `finetune_degraded`) |

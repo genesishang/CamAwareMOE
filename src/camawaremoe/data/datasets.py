@@ -4,9 +4,11 @@ A dataset is a list of Items: an image file, its labels (classes in our 200-clas
 Classification images can have several, the first is the training target) and meta, the facts
 evaluation can break results down by. Meta values are plain values or lists of flags:
 
-    kind: synthetic    a filtered generation run (or several). Split 90/5/5 by a fixed hash;
-                       img2img images by source photo, so a photo never spans two splits.
-                       meta: origin (run name), source_flaws (QualityIssues flags with >= 3 of 5 votes)
+    kind: synthetic    a filtered generation run (or several), or a GAN run (generation.gan). Split
+                       90/5/5 by a fixed hash; img2img and GAN images by source photo, so a photo
+                       never spans two splits.
+                       meta: origin (run name), source_flaws (QualityIssues flags with >= 3 of 5 votes);
+                       GAN images with a chosen camera also mode, light, iso, shutter, aperture
     kind: vizwiz_cls   VizWiz-Classification, test only. meta: flaws (its quality flags)
     kind: imagenet_es  ImageNet-ES, our 55 overlapping classes. es-test is test only and used whole;
                        es-val can be trained on: split by source photo with val_frac/test_frac,
@@ -117,6 +119,11 @@ def synthetic_items(cfg, split):
                 continue
             flaws = [k for k, votes in (r.get("source_flaws") or {}).items() if votes >= VOTE_MAJORITY]
             meta = {"origin": folder.name, "source_flaws": flaws}
+            camera = r.get("camera")
+            if camera:  # GAN images made with a chosen camera (generation.gan, gan_es)
+                meta.update(mode=camera["mode"], light=camera["light"], iso=camera["iso"],
+                            aperture=camera["aperture"],
+                            shutter=shutter_label(camera["shutter_s"]) if camera["shutter_s"] else None)
             items.append(Item(folder / r["file"], [our_label(r["imagenet_idx"])], meta))
     return items
 

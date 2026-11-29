@@ -44,3 +44,6 @@ node_modules/
 *.zip
 /dataset/
 /dataset_small/
+
+# SLURM job logs (scripts/slurm_gan.sh)
+slurm-*.out

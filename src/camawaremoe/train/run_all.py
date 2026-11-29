@@ -49,6 +49,7 @@ ORDER = [
     "r50_ft_i2i", "mobilenet_ft_i2i",                                           # B: synthetic data
     "r50_ft_i2i_camsim", "r50_ft_i2i_corrupt", "r50_ft_i2i_degraded",           # C: which damage
     "r50_ft_es", "r50_ft_i2i_es", "r50_ft_i2i_camsim_es",                       # D: real vs simulated
+    "r50_ft_i2i_gan_es", "r50_ft_i2i_gan_vizwiz",                               # G: GAN-made photos
 ]
 
 

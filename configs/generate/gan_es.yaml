@@ -1,0 +1,46 @@
+# Generator 1: ImageNet-ES-style camera photos, with the camera settings they were "taken" at.
+# A pix2pix-style GAN learns clean original -> real camera photo from ImageNet-ES es-val (paired
+# data with known settings), then turns clean Tiny ImageNet images of our classes into photos.
+# Steps (python -m generation.gan.<step> --config this file; scripts/gan_pipeline.sh runs them all):
+#   index -> check_pairs -> train -> evaluate -> generate -> realism
+# Everything the run makes lives in <data root>/<output_dir>: index/, model/, images/, metadata.jsonl.
+
+mode: gan_es
+output_dir: synthetic/gan_es_v1   # relative to $CAMAWAREMOE_DATA_ROOT (default <repo>/data)
+seed: 0
+
+data:
+  imagenet_es: imagenet_es        # scripts/download_imagenet_es.sh (es-test must be complete: its
+                                  # source photos are left out of training, as in es_val_train)
+  tiny_imagenet: tiny_imagenet    # scripts/download_tiny_imagenet.sh
+  # GAN tune scenes = the es-val source photos this data config holds out for validation, so the GAN
+  # and the classifier agree on which ImageNet-ES photos are held out.
+  split_like: es_val_train
+  tiny_tune_frac: 0.1             # Tiny ImageNet train images held out of GAN training (by hash)
+
+train:
+  res: 128
+  batch_size: 64
+  epochs: 30
+  lr: 2.0e-4
+  l1_weight: 20.0                 # weight of the paired L1 loss
+  l1_down: 2                      # L1 on images average-pooled by this factor: tolerates slight misalignment
+  include_auto: true              # also learn auto_exposure photos (condition: "auto" + light)
+  auto_weight: 4.0                # sample auto_exposure pairs this many times more often (~25% of batches)
+  sample_every: 500               # steps between sample grids (rows: clean | real | generated)
+  num_workers: 8
+
+generate:
+  classes: ours                   # only Tiny ImageNet images of our classes (55 of 200) get labels
+  variants: 2                     # synthetic photos per clean image
+  # grid: one of the es-val settings; uniform: log-uniform within its ranges; auto: auto-exposure
+  # style (no settings); mix: auto with probability p_auto, otherwise grid
+  settings: mix
+  p_auto: 0.25
+  batch_size: 256
+  jpeg_quality: 95
+
+realism:
+  n: 4000                         # images per side (at most)
+  res: 64
+  epochs: 5
