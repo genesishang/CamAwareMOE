@@ -176,8 +176,19 @@ def test_cyclegan_end_to_end(gan_data, tmp_path):
     path, cfg = small_config(tmp_path, "cyclegan_vizwiz", save_every=1)
     index.main(["--config", path, "--workers", "1"])
     train.main(["--config", path, "--max-steps", "2", "--device", "cpu"])
-    generate.main(["--config", path, "--device", "cpu"])
     run = gan_data["root"] / cfg["output_dir"]
+
+    # A checkpoint without train_done.json is from a stopped training: generate won't use it, and train
+    # only starts over with --force (which writes the marker again).
+    (run / "model/train_done.json").unlink()
+    with pytest.raises(SystemExit, match="stopped before it finished"):
+        generate.main(["--config", path, "--device", "cpu"])
+    with pytest.raises(SystemExit, match="stopped before it finished"):
+        train.main(["--config", path, "--max-steps", "1", "--device", "cpu"])
+    train.main(["--config", path, "--max-steps", "2", "--device", "cpu", "--force"])
+    assert (run / "model/train_done.json").exists()
+
+    generate.main(["--config", path, "--device", "cpu"])
     rows = read_jsonl(run / "metadata.jsonl")
     assert len(rows) == 12 and all("camera" not in r for r in rows)
     items = _read_back(cfg["output_dir"])

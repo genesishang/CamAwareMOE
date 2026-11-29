@@ -23,6 +23,7 @@ On first launch it asks for your user, host, port and remote folder, and saves t
 | `t` | Status | Live progress bar, img/h, ETA, peak VRAM, GPU use, last log lines (refreshes every 5 s; `p` = pilot) |
 | `a` | Attach | Opens the run's tmux window. Detach with Ctrl+b then d (Ctrl+c there stops the run) |
 | `l` | Filter | CLIP filter: report pass rates, or apply (keep best 500/class, move the rest to `rejected/`). **Top up**: asks for a target per class, shows the plan, then generates more for classes below it in tmux `gen`, adds those that pass CLIP to the run and deletes the rest |
+| `n` | GANs | GAN-made training images from Tiny ImageNet (`generation.gan`). Pick **ImageNet-ES style** (`gan_es.yaml`, keeps each photo's camera settings), **VizWiz style** (`cyclegan_vizwiz.yaml`) or another GAN config. **Run all steps** (index, train, evaluate, generate, realism check) runs `scripts/remote_gan.sh` in tmux session `gan`; resumable (a trained model isn't retrained, images on disk are kept; a training stopped midway starts over). **Retrain from scratch** replaces the model and its images. **Attach** / **Stop** as for Experiments. **Results** copies the run's sample grids and scores (`model/`, not checkpoints) into your local data folder, prints the realism AUC and opens the latest sample grid |
 | `p` | Experiments | **Check data** (which experiments are ready, how to get missing data), **Run all** / **Run what's ready** (checks the data, then trains and scores every experiment in tmux session `exp` and writes `results/summary.csv`; resumable; a day or more), **Attach** / **Stop** while running, **Report only** (rebuilds the report and copies `results/summary.csv` to your Mac) |
 | `g` | Download | Copies results to your Mac: reports, the training set, rejected images, the pilot, or any path. Runs land in your local data folder at the same path as on the server. Shows size first, checks free disk, resumable |
 | `x` | Stop run | Stops the full run cleanly; finished images are kept and Full run resumes |
@@ -37,6 +38,8 @@ GPU out of memory, manifest mismatch, …).
 
 - **One SSH connection, reused.** Connect opens an SSH "control master" connection. Every
   other action runs over it, so there's no password per command. Uses `~/.ssh/camaware-*` sockets.
+- **GPU jobs check on each other.** Full run, Sample run, Filter, Top up, GANs and Experiments warn and ask
+  before starting while another of them is using the GPU (`pgrep` on the remote).
 - **The full run lives on the remote.** `scripts/remote_full_run.sh` runs inside tmux: it builds
   the manifest (refusing to change an existing one), then generates. The UI only starts,
   watches and stops it.

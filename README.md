@@ -215,13 +215,15 @@ Two GANs turn clean Tiny ImageNet photos into real-camera-looking ones (`generat
 | Writes | `<data root>/synthetic/gan_es_v1/` | `<data root>/synthetic/cyclegan_vizwiz_v1/` |
 
 Each step is `uv run python -m generation.gan.<step> --config <config>`; `scripts/gan_pipeline.sh
-<config>` runs them all in order (in tmux on the 5090; `sbatch scripts/slurm_gan.sh <config>` on Turing):
+<config>` runs them all in order (in tmux on the 5090; `sbatch scripts/slurm_gan.sh <config>` on Turing).
+In the remote UI (`scripts/remote`), **GANs** (`n`) starts, watches and stops a run and copies its sample
+grids and scores back (Results):
 
 | Step | What it does |
 |---|---|
 | `index` | Image lists in `<run>/index/`. Test photos are kept out the same way as everywhere else: es-val photos es-test also has are dropped, and the GAN holds out the same es-val photos as `es_val_train`; VizWiz-Classification photos are removed by name and by dHash, as `generation.sources` does. |
 | `check_pairs` | gan_es: a grid to check that photos line up with their originals, and which light folder is "on". |
-| `train` | Trains the generator; checkpoint and sample grids in `<run>/model/`. Refuses to overwrite a checkpoint without `--force`. |
+| `train` | Trains the generator; checkpoint and sample grids in `<run>/model/`, and `train_done.json` when it finishes. Refuses to overwrite a checkpoint without `--force`; a training stopped midway can't resume and restarts with `--force` (the pipeline script does this, and then remakes the images). |
 | `evaluate` | gan_es: generated vs real photos of held-out scenes, per camera (brightness, noise, sharpness, L1; FID/KID with `torchmetrics[image]`). |
 | `generate` | `images/<class>/` + `metadata.jsonl` for Tiny ImageNet images of our 55 classes, like a filtered FLUX run, so `kind: synthetic` data configs read it. gan_es images carry their camera (`mode`, `light`, `iso`, `shutter`, `aperture` breakdowns). Resumable. |
 | `realism` | A small CNN tries to tell generated from real held-out photos; AUC ~0.5 = realistic. |

@@ -334,8 +334,11 @@ function HelpScreen() {
       <Text color="cyan">
         {"  "}c Connection → y Sync code → e Setup env → r Sample run (check quality) → f Full run → t Status → l Filter → g Download
       </Text>
+      <Text color="cyan">
+        {"  "}GAN-made images: w Datasets (Tiny ImageNet + ImageNet-ES or VizWiz) → n GANs → Run all steps → Results
+      </Text>
       <Text dimColor>
-        The full run lives in tmux on the remote: quitting this UI, sleeping your laptop or losing Wi-Fi doesn't stop it.
+        Full runs, GAN runs and experiments live in tmux on the remote: quitting this UI, sleeping your laptop or losing Wi-Fi doesn't stop them.
       </Text>
       <Text> </Text>
       <Text bold>Actions</Text>

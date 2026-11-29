@@ -33,7 +33,8 @@ them the same way, but have no filter, no `rejected/` and no manifest. Instead:
 
 ```
 index/                   the image lists the GAN steps read (tiny, es_pairs or vizwiz_pool + vizwiz_excluded)
-model/                   last.pt, sample grids, train_config.json, eval_per_setting.csv, check_pairs.png, realism.json
+model/                   last.pt, sample grids, train_config.json, train_done.json (training finished),
+                         eval_per_setting.csv, check_pairs.png, realism.json
 generation_config.json   the config and checkpoint the images came from
 ```
 

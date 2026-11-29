@@ -67,10 +67,14 @@ const MISSING_DATA = 3; // run_all's exit code when data is missing
 // pgrep patterns for the jobs themselves. The [x] keeps pgrep from matching the shell running it.
 const GEN_PATTERN = "[g]eneration\\.(sources|manifest|generate|topup)";
 const EXP_PATTERN = "[c]amawaremoe\\.train\\.run_all";
+const GAN_SESSION = "gan";
+const GAN_PATTERN = "[g]eneration\\.gan\\.";
 
 /** What's on the remote: the tmux windows (they stay open after their job ends, so the outcome can
  * be read) and whether the jobs in them are actually still running. */
-export type Jobs = { genSession: boolean; genActive: boolean; expSession: boolean; expActive: boolean };
+export type Jobs = {
+  genSession: boolean; genActive: boolean; expSession: boolean; expActive: boolean; ganSession: boolean; ganActive: boolean;
+};
 
 async function jobs(ctx: Ctx): Promise<Jobs> {
   const r = await ctx.remote(
@@ -79,20 +83,31 @@ async function jobs(ctx: Ctx): Promise<Jobs> {
       `pgrep -f '${GEN_PATTERN}' >/dev/null && echo GEN_ACTIVE`,
       `tmux has-session -t ${EXP_SESSION} 2>/dev/null && echo EXP_SESSION`,
       `pgrep -f '${EXP_PATTERN}' >/dev/null && echo EXP_ACTIVE`,
+      `tmux has-session -t ${GAN_SESSION} 2>/dev/null && echo GAN_SESSION`,
+      `pgrep -f '${GAN_PATTERN}' >/dev/null && echo GAN_ACTIVE`,
       `true`,
     ].join("; "),
     { cd: false, quiet: true, hint: false },
   );
   const has = (flag: string) => r.output.split(/\s+/).includes(flag);
-  return { genSession: has("GEN_SESSION"), genActive: has("GEN_ACTIVE"), expSession: has("EXP_SESSION"), expActive: has("EXP_ACTIVE") };
+  return {
+    genSession: has("GEN_SESSION"), genActive: has("GEN_ACTIVE"), expSession: has("EXP_SESSION"), expActive: has("EXP_ACTIVE"),
+    ganSession: has("GAN_SESSION"), ganActive: has("GAN_ACTIVE"),
+  };
 }
 
-/** Confirm before starting GPU work while another GPU job is running. */
-async function gpuFree(ctx: Ctx, other: "generation" | "experiments", starting: string): Promise<boolean> {
+type GpuJob = "generation" | "experiments" | "gan";
+const GPU_JOB_NAMES: Record<GpuJob, string> = {
+  generation: "A generation run", experiments: "An experiment batch", gan: "A GAN run",
+};
+
+/** Confirm before starting GPU work while any of the other GPU jobs is running (one remote check). */
+async function gpuFree(ctx: Ctx, others: GpuJob[], starting: string): Promise<boolean> {
   const j = await jobs(ctx);
-  if (!(other === "generation" ? j.genActive : j.expActive)) return true;
-  const what = other === "generation" ? "A generation run" : "An experiment batch";
-  ctx.print(`${what} is using the GPU. ${starting} now would compete for GPU memory.`, "warn");
+  const active = { generation: j.genActive, experiments: j.expActive, gan: j.ganActive };
+  const busy = others.filter((o) => active[o]);
+  if (!busy.length) return true;
+  for (const o of busy) ctx.print(`${GPU_JOB_NAMES[o]} is using the GPU. ${starting} now would compete for GPU memory.`, "warn");
   return ctx.confirm(`${starting} anyway?`);
 }
 
@@ -115,7 +130,7 @@ async function topUp(ctx: Ctx): Promise<void> {
     ctx.print(`A generation run is active in tmux session '${SESSION}'. Let it finish first.`, "warn");
     return;
   }
-  if (!(await gpuFree(ctx, "experiments", "A top-up"))) return;
+  if (!(await gpuFree(ctx, ["experiments", "gan"], "A top-up"))) return;
   const answer = await ctx.ask("Images per class to reach?", "500");
   if (answer === null) return;
   const target = Number(answer);
@@ -294,6 +309,7 @@ export async function checkMachine(ctx: Ctx): Promise<void> {
     `if [ -x ${D}/.venv/bin/python ]; then echo "venv:        $(${D}/.venv/bin/python --version 2>&1)"; else echo "venv:        missing (run Setup env)"; fi`,
     `if pgrep -f '${GEN_PATTERN}' >/dev/null; then echo "full run:    running (tmux session '${SESSION}')"; elif tmux has-session -t ${SESSION} 2>/dev/null; then echo "full run:    finished (window '${SESSION}' still open)"; else echo "full run:    not running"; fi`,
     `if pgrep -f '${EXP_PATTERN}' >/dev/null; then echo "experiments: running (tmux session '${EXP_SESSION}')"; elif tmux has-session -t ${EXP_SESSION} 2>/dev/null; then echo "experiments: finished (window '${EXP_SESSION}' still open)"; else echo "experiments: not running"; fi`,
+    `if pgrep -f '${GAN_PATTERN}' >/dev/null; then echo "GAN run:     running (tmux session '${GAN_SESSION}')"; elif tmux has-session -t ${GAN_SESSION} 2>/dev/null; then echo "GAN run:     finished (window '${GAN_SESSION}' still open)"; else echo "GAN run:     not running"; fi`,
     ...DATASETS.map((d) => `pgrep -f '${scriptPattern(d.script)}' >/dev/null && echo "download:    ${d.name} running (tmux session '${d.session}')"`),
     `[ -d ${D}/synthetic_vizwiz ] && echo "WARNING:     old output folder synthetic_vizwiz/ found (see Full run help)"`,
     `true`,
@@ -375,6 +391,147 @@ async function runDownload(ctx: Ctx, ds: Dataset, sessionOpen: boolean, download
   });
   if (r.code !== 0) return;
   await attach();
+}
+
+/** The GANs menu's configs (configs/generate/); a copied GAN config can be typed in instead. */
+export const GAN_CONFIGS: Choice[] = [
+  { label: "ImageNet-ES style", value: "configs/generate/gan_es.yaml", hint: "learns from ImageNet-ES photo pairs; images keep their camera settings" },
+  { label: "VizWiz style", value: "configs/generate/cyclegan_vizwiz.yaml", hint: "CycleGAN from unpaired Tiny ImageNet and VizWiz photos" },
+  { label: "Other config…", value: "other", hint: "a copied GAN config in configs/generate/" },
+];
+/** What GANs → Results copies from a run's model/ folder: sample grids, scores, settings (not checkpoints). */
+export const GAN_RESULT_FILES = ["/*.png", "/*.csv", "/*.json"];
+
+const ganName = (config: string) => path.posix.basename(config).replace(/\.ya?ml$/, "");
+
+async function chooseGanConfig(ctx: Ctx, question: string): Promise<string | null> {
+  const choice = await ctx.choose(question, GAN_CONFIGS);
+  if (choice !== "other") return choice;
+  const answer = await ctx.ask("GAN config (relative to the project folder):", "configs/generate/");
+  if (!answer) return null;
+  if (!/^[\w./-]+\.ya?ml$/.test(answer) || answer.split("/").includes("..")) {
+    ctx.print("Give a .yaml path relative to the project folder: letters, digits, . _ - / (no spaces or ..).", "error");
+    return null;
+  }
+  return answer;
+}
+
+/** A GAN config's data root, run folder and model folder on the remote, or null (saying why). */
+async function ganPaths(ctx: Ctx, config: string): Promise<{ dataRoot: string; run: string; model: string } | null> {
+  const py =
+    `.venv/bin/python -c 'import json; ` +
+    `from generation.gan.common import load_gan_config as L, model_dir, run_dir; ` +
+    `from camawaremoe.utils.paths import data_root; c = L(${JSON.stringify(config)}); ` +
+    `print(json.dumps({"dataRoot": str(data_root()), "run": str(run_dir(c)), "model": str(model_dir(c))}))'`;
+  const r = await ctx.remote(py, { quiet: true, display: `find ${ganName(config)}'s folders on the remote` });
+  if (r.code !== 0) {
+    ctx.print("Couldn't read the GAN config on the remote. Sync code (y) and Setup env (e), then try again.", "error");
+    return null;
+  }
+  try {
+    return JSON.parse(r.output.trim().split("\n").pop()!);
+  } catch {
+    ctx.print("Couldn't read the GAN run folders from the remote.", "error");
+    return null;
+  }
+}
+
+async function attachGan(ctx: Ctx): Promise<void> {
+  await ctx.interactive(
+    "Showing the GAN run. Detach with Ctrl+b, then d (it keeps going).",
+    "ssh",
+    [...sshBase(ctx.cfg), "-tt", target(ctx.cfg), `tmux attach -t ${GAN_SESSION}`],
+  );
+  ctx.print("Detached. Press n again to check on the GAN run.", "info");
+}
+
+/** GANs → Run all steps / Retrain: scripts/remote_gan.sh in tmux session 'gan', then attach. */
+async function startGan(ctx: Ctx, j: Jobs, retrain: boolean): Promise<void> {
+  if (j.ganActive) {
+    ctx.print(`A GAN run is already running in tmux session '${GAN_SESSION}'. Attach (3) to watch it, or Stop (4) it first.`, "warn");
+    return;
+  }
+  const config = await chooseGanConfig(ctx, retrain ? "Retrain which GAN from scratch?" : "Run which GAN?");
+  if (!config) return;
+  const name = ganName(config);
+  const pre = await ctx.remote(
+    `command -v tmux >/dev/null || echo NO_TMUX; [ -f ${q(config)} ] && echo CONFIG; [ -f scripts/remote_gan.sh ] && echo SCRIPT; true`,
+    { quiet: true, display: "pre-flight checks" },
+  );
+  if (pre.code !== 0) return;
+  if (pre.output.includes("NO_TMUX")) {
+    ctx.print("tmux isn't installed on the remote. Install it with: sudo apt install tmux", "error");
+    return;
+  }
+  if (!pre.output.includes("CONFIG") || !pre.output.includes("SCRIPT")) {
+    ctx.print(`${!pre.output.includes("CONFIG") ? config : "scripts/remote_gan.sh"} isn't on the remote yet: Sync code (y) first.`, "error");
+    return;
+  }
+  if (!(await gpuFree(ctx, ["generation", "experiments"], "A GAN run"))) return;
+  if (retrain) {
+    ctx.print(`Retraining replaces ${name}'s model and remakes every image in its run folder. Experiments already`, "warn");
+    ctx.print("trained on the old images can't be compared with ones trained on the new.", "warn");
+  }
+  const question = retrain
+    ? `Retrain ${name} from scratch in tmux session '${GAN_SESSION}'? (replaces its model and images)`
+    : `Start ${name} in tmux session '${GAN_SESSION}'? (training takes hours; re-running resumes)`;
+  if (!(await ctx.confirm(question))) return;
+  if (j.ganSession) {
+    // The last run's window, kept open so its outcome could be read.
+    const k = await ctx.remote(`tmux kill-session -t ${GAN_SESSION}`, { cd: false, quiet: true });
+    if (k.code !== 0) return;
+    ctx.print("Closed the finished GAN run's window.", "info");
+  }
+  const launch = `bash scripts/remote_gan.sh ${retrain ? "--force " : ""}${q(config)}`;
+  const r = await ctx.remote(`tmux new-session -d -s ${GAN_SESSION} -c "$PWD" ${q(launch)}`, {
+    display: `tmux new-session -d -s ${GAN_SESSION} '${launch}'`,
+  });
+  if (r.code !== 0) return;
+  ctx.print("Started. You can quit this UI: the GAN run keeps going on the remote.", "ok");
+  await attachGan(ctx);
+}
+
+/** GANs → Results: copy a run's model/ folder (sample grids, scores) here, summarise it, open the latest grid. */
+async function ganResults(ctx: Ctx): Promise<void> {
+  const config = await chooseGanConfig(ctx, "Results of which GAN?");
+  if (!config) return;
+  const name = ganName(config);
+  const paths = await ganPaths(ctx, config);
+  if (!paths) return;
+  const exists = await ctx.remote(`[ -d ${q(paths.model)} ] && echo MODEL_DIR; true`, { cd: false, quiet: true, display: `look for ${name}'s model folder` });
+  if (exists.code !== 0) return;
+  if (!exists.output.includes("MODEL_DIR")) {
+    ctx.print(`${name} has no results yet: start it with Run all steps.`, "warn");
+    return;
+  }
+  const local = localRunDir(paths.dataRoot, paths.model);
+  fs.mkdirSync(local, { recursive: true });
+  const r = await ctx.exec(`rsync ← ${paths.model}`, "rsync", downloadArgs(ctx.cfg, paths.model, local, { include: GAN_RESULT_FILES }), { quiet: true });
+  if (r.code !== 0) return;
+  const copied = countFiles(r.output);
+  ctx.print(`${copied ? `Copied ${copied} new file(s)` : "Already up to date"}: ${displayPath(local)}`, "ok");
+
+  const read = (file: string) => {
+    try {
+      return fs.readFileSync(path.join(local, file), "utf8");
+    } catch {
+      return null;
+    }
+  };
+  const done = read("train_done.json");
+  ctx.print(done ? `Training finished (${JSON.parse(done).steps.toLocaleString()} steps).` : "Training hasn't finished (still running, or stopped).", done ? "info" : "warn");
+  const realism = read("realism.json");
+  if (realism) {
+    const last = JSON.parse(realism).history?.at(-1);
+    if (last) ctx.print(`Realism probe: AUC ${Number(last.auc).toFixed(3)} (0.5 = can't tell from real, 1.0 = easy to spot).`, "info");
+  }
+  if (read("eval_per_setting.csv") !== null) ctx.print("Generated vs real, per camera: eval_per_setting.csv (in that folder).", "info");
+  ctx.print(`The images: Download (g) → Custom path → ${paths.run}/images`, "info");
+  const grids = fs.readdirSync(local).filter((f) => /^sample_\d+\.png$/.test(f)).sort();
+  if (grids.length) {
+    ctx.print(`Opening the latest sample grid: ${grids.at(-1)}`, "ok");
+    ctx.openFile(path.join(local, grids.at(-1)!));
+  }
 }
 
 export const ACTIONS: Action[] = [
@@ -472,8 +629,9 @@ export const ACTIONS: Action[] = [
       if (mode === "rebuild" && !(await ctx.confirm("Delete the remote .venv and rebuild it?"))) return;
       if (mode === "rebuild") {
         const j = await jobs(ctx);
-        if (j.genActive || j.expActive) {
-          ctx.print(`${j.genActive ? "A generation run" : "An experiment batch"} is using this environment. Stop it first.`, "error");
+        if (j.genActive || j.expActive || j.ganActive) {
+          const who = j.genActive ? "A generation run" : j.expActive ? "An experiment batch" : "A GAN run";
+          ctx.print(`${who} is using this environment. Stop it first.`, "error");
           return;
         }
       }
@@ -559,8 +717,7 @@ export const ACTIONS: Action[] = [
         ctx.print("Enter a whole number from 1 to 1000.", "error");
         return;
       }
-      if (!(await gpuFree(ctx, "generation", "A sample run"))) return;
-      if (!(await gpuFree(ctx, "experiments", "A sample run"))) return;
+      if (!(await gpuFree(ctx, ["generation", "experiments", "gan"], "A sample run"))) return;
       if (!(await buildManifest(ctx, true))) return;
       const g = await ctx.remote(gen(ctx, "generate", `--pilot --limit ${n}`), { tty: true });
       if (g.code !== 0) return;
@@ -597,6 +754,7 @@ export const ACTIONS: Action[] = [
           `tmux has-session -t ${SESSION} 2>/dev/null && echo SESSION_OPEN`,
           `pgrep -f '${GEN_PATTERN}' >/dev/null && echo GEN_ACTIVE`,
           `pgrep -f '${EXP_PATTERN}' >/dev/null && echo EXP_ACTIVE`,
+          `pgrep -f '${GAN_PATTERN}' >/dev/null && echo GAN_ACTIVE`,
           `[ -d synthetic_vizwiz ] && echo OLD_OUTPUT`,
           `[ -e data/synthetic/schnell_v1 ] && echo NEW_OUTPUT`,
           `true`,
@@ -615,8 +773,9 @@ export const ACTIONS: Action[] = [
         ctx.print(`A run is already active in tmux session '${SESSION}'. Use Status (t), Attach (a) or Stop run (x).`, "warn");
         return;
       }
-      if (pre.output.includes("EXP_ACTIVE")) {
-        ctx.print("An experiment batch is using the GPU. A full run now would compete for GPU memory.", "warn");
+      if (pre.output.includes("EXP_ACTIVE") || pre.output.includes("GAN_ACTIVE")) {
+        const who = pre.output.includes("EXP_ACTIVE") ? "An experiment batch" : "A GAN run";
+        ctx.print(`${who} is using the GPU. A full run now would compete for GPU memory.`, "warn");
         if (!(await ctx.confirm("Start the full run anyway?"))) return;
       }
       if (pre.output.includes("OLD_OUTPUT")) {
@@ -718,11 +877,58 @@ export const ACTIONS: Action[] = [
         ctx.print("A full run is still generating. Filtering now uses extra GPU memory and only covers images so far.", "warn");
         if (!(await ctx.confirm("Filter anyway?"))) return;
       }
-      if (!(await gpuFree(ctx, "experiments", "Filtering"))) return;
+      if (!(await gpuFree(ctx, ["experiments", "gan"], "Filtering"))) return;
       if (mode === "apply" && !(await ctx.confirm("Move images that don't make the cut into rejected/?"))) return;
       const flags = mode === "apply" ? "" : mode === "pilot" ? "--pilot --no-move" : "--no-move";
       const r = await ctx.remote(gen(ctx, "filter", flags), { tty: true });
       if (r.code === 0) ctx.print("Filter finished.", "ok");
+    },
+  },
+  {
+    id: "gans", key: "n", label: "GANs", needsConnection: true,
+    summary: "Train a GAN and make its images (ImageNet-ES or VizWiz style)",
+    help: [
+      "GAN-made training images from Tiny ImageNet photos: ImageNet-ES style (keeps the camera settings",
+      "it made each photo for) or VizWiz style. Run all steps: index, train, evaluate, generate and the",
+      `realism check (scripts/gan_pipeline.sh) in a tmux session named '${GAN_SESSION}' (survives logout);`,
+      "training takes hours. Re-running resumes: a trained model isn't retrained, images on disk are kept.",
+      "Retrain from scratch replaces the model and every image. Attach shows the run (detach: Ctrl+b then",
+      "d); Stop ends it (a training stopped midway starts over next time). Results copies the sample grids",
+      "and scores to your Mac and opens the latest grid. Needs Tiny ImageNet plus ImageNet-ES or VizWiz (w).",
+    ],
+    async run(ctx) {
+      const j = await jobs(ctx);
+      const state = j.ganActive ? "running" : j.ganSession ? "finished, window open" : "not running";
+      const choice = await ctx.choose(`GANs (run: ${state}): what should it do?`, [
+        { label: "Run all steps", value: "run", hint: j.ganActive ? "a GAN run is already running" : "index, train, evaluate, generate, realism (tmux; resumable)" },
+        { label: "Retrain from scratch", value: "retrain", hint: "replaces the model and remakes its images" },
+        { label: "Attach", value: "attach", hint: j.ganSession ? "show the run's window (detach: Ctrl+b, d)" : "no GAN window" },
+        { label: "Stop", value: "stop", hint: j.ganActive ? "end the run; finished steps are kept" : j.ganSession ? "close the finished run's window" : "nothing running" },
+        { label: "Results", value: "results", hint: "copy sample grids and scores to your Mac, open the latest grid" },
+      ]);
+      if (choice === null) return;
+      if (choice === "run" || choice === "retrain") {
+        await startGan(ctx, j, choice === "retrain");
+      } else if (choice === "attach") {
+        if (!j.ganSession) ctx.print("No GAN window. Start one with Run all steps.", "info");
+        else await attachGan(ctx);
+      } else if (choice === "stop") {
+        if (!j.ganSession) {
+          ctx.print("No GAN run is running.", "info");
+          return;
+        }
+        const question = j.ganActive
+          ? "Stop the GAN run? (A trained model and images on disk are kept; a training stopped midway starts over.)"
+          : "The GAN run has finished. Close its window? (Attach first to read its outcome.)";
+        if (!(await ctx.confirm(question))) return;
+        const r = await ctx.remote(
+          `tmux send-keys -t ${GAN_SESSION} C-c; sleep ${j.ganActive ? 5 : 1}; tmux kill-session -t ${GAN_SESSION} 2>/dev/null; true`,
+          { cd: false, display: `stop tmux session '${GAN_SESSION}'` },
+        );
+        if (r.code === 0) ctx.print(j.ganActive ? "Stopped." : "Closed.", "ok");
+      } else {
+        await ganResults(ctx);
+      }
     },
   },
   {
@@ -776,7 +982,7 @@ export const ACTIONS: Action[] = [
           ctx.print("A batch is already running. Attach (4) to watch it, or Stop (5) it first.", "warn");
           return;
         }
-        if (!(await gpuFree(ctx, "generation", "Experiments"))) return;
+        if (!(await gpuFree(ctx, ["generation", "gan"], "Experiments"))) return;
         const check = await ctx.remote(`${RUN_ALL} --check`, { tty: true, display: "check the data" });
         if (check.code === 130) return; // cancelled with Esc
         if (check.code === MISSING_DATA && choice === "all") {

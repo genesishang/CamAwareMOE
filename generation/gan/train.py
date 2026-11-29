@@ -12,11 +12,13 @@ cyclegan (generator 2): clean Tiny ImageNet <-> VizWiz, from unpaired images. Le
     and identity loss. Sample grids: rows clean | clean->VizWiz | real VizWiz | VizWiz->clean.
 
 An existing checkpoint is never overwritten silently: retraining needs --force (and then the run's
-images must be regenerated with generate --force).
+images must be regenerated with generate --force). model/train_done.json marks a finished training;
+a checkpoint without it is from a stopped one (there is no resume: retrain with --force).
 """
 
 import argparse
 import itertools
+import json
 import random
 import sys
 import time
@@ -29,7 +31,7 @@ from torchvision.utils import save_image
 from camawaremoe.utils.device import pick_device
 
 from .amp import Precision, step
-from .common import checkpoint, guard_settings, load_gan_config, model_dir, read_index
+from .common import checkpoint, done_marker, guard_settings, load_gan_config, model_dir, read_index
 from .data import ImageSet, PairedCaptures
 from .models import Generator, ImageDiscriminator, PatchDiscriminator, ResnetGenerator
 from .settings import COND_DIM
@@ -217,8 +219,12 @@ def main(argv=None):
     cfg = load_gan_config(args.config)
     out = model_dir(cfg)
     if checkpoint(cfg).exists() and not args.force:
+        if not done_marker(cfg).exists():
+            sys.exit(f"{checkpoint(cfg)} is from a training that was stopped before it finished. Training can't "
+                     "resume: start it again with --force.")
         sys.exit(f"{checkpoint(cfg)} exists. Retrain with --force (then regenerate the images with "
                  "generate --force), or use a new output_dir in a new config.")
+    done_marker(cfg).unlink(missing_ok=True)
     guard_settings(out / "train_config.json", {"mode": cfg["mode"], "seed": cfg["seed"], "data": cfg["data"],
                                                "train": cfg["train"]}, args.force, "a model")
     torch.manual_seed(cfg["seed"])
@@ -229,6 +235,7 @@ def main(argv=None):
     workers = cfg["train"]["num_workers"] if args.workers is None else args.workers
     trainer = train_gan_es if cfg["mode"] == "gan_es" else train_cyclegan
     n = trainer(cfg, dev, prec, out, args.max_steps, workers)
+    done_marker(cfg).write_text(json.dumps({"steps": n, "max_steps": args.max_steps or None}))
     print(f"done: {n} steps, checkpoint at {checkpoint(cfg)}")
 
 

@@ -30,7 +30,7 @@ from camawaremoe.utils.device import pick_device
 from camawaremoe.utils.io import write_jsonl
 
 from .amp import Precision
-from .common import checkpoint, guard_settings, load_gan_config, read_index, run_dir
+from .common import checkpoint, done_marker, guard_settings, load_gan_config, read_index, run_dir
 from .data import load_rgb
 from .models import Generator, ResnetGenerator
 from .settings import COND_DIM, condition, sample_camera
@@ -85,6 +85,9 @@ def main(argv=None):
 
     cfg = load_gan_config(args.config)
     out = run_dir(cfg)
+    if checkpoint(cfg).exists() and not done_marker(cfg).exists():
+        sys.exit(f"{checkpoint(cfg)} is from a training that was stopped before it finished: train again "
+                 "(python -m generation.gan.train --config <this config> --force) before generating.")
     dev = pick_device(args.device)
     prec = Precision(dev)
     G, res = load_generator(cfg, dev)

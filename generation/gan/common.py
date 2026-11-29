@@ -37,6 +37,12 @@ def checkpoint(cfg):
     return model_dir(cfg) / "last.pt"
 
 
+def done_marker(cfg):
+    """Written when training finishes. A checkpoint without it is from a stopped training (the
+    trainers save as they go), which generate refuses to use."""
+    return model_dir(cfg) / "train_done.json"
+
+
 def data_path(path):
     """A path as stored in the index: relative to the data root when under it, so an index made on one
     machine works on another with the data root elsewhere."""
