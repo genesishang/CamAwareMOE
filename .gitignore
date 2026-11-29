@@ -1,0 +1,18 @@
+# Datasets, outputs and model weights stay local
+data/
+results/
+*.pt
+*.pth
+*.ckpt
+*.zip
+*.tar
+*.tar.gz
+
+# Python environments and caches
+.venv/
+venv/
+__pycache__/
+
+# OS / prompts
+.DS_Store
+claude_code_prompt_*.md
