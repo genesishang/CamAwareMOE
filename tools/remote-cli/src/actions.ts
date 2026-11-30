@@ -257,7 +257,7 @@ async function fetchReport(ctx: Ctx): Promise<void> {
 
 /** Build a manifest; if it conflicts with an existing pilot manifest, offer --force. */
 async function buildManifest(ctx: Ctx, pilot: boolean): Promise<boolean> {
-  // img2img configs need their source photos prepared first (a no-op for text-to-image configs).
+  // The source photos have to be prepared first (does nothing if they already are).
   const s = await ctx.remote(gen(ctx, "sources"), { tty: true });
   if (s.code !== 0) return false;
   const flags = pilot ? "--pilot --show 3" : "--show 3";
@@ -512,7 +512,6 @@ export async function checkMachine(ctx: Ctx): Promise<void> {
       `gw=$(tmux ls -F '#{session_name}' 2>/dev/null | grep -E '^gan(-|$)' | tr '\\n' ' '); ` +
       `echo "GAN runs:    running: \${gr:-none}  (windows: \${gw:-none})"`,
     ...DATASETS.map((d) => `pgrep -f '${scriptPattern(d.script)}' >/dev/null && echo "download:    ${d.name} running (tmux session '${d.session}')"`),
-    `[ -d ${D}/synthetic_vizwiz ] && echo "WARNING:     old output folder synthetic_vizwiz/ found (see Full run help)"`,
     `true`,
   ].join("\n");
   const r = await ctx.remote(script, { cd: false, display: "check GPU, driver, disk, tools, project" });
@@ -991,8 +990,6 @@ export const ACTIONS: Action[] = [
       "on the remote, so it keeps running if you quit this UI, close the laptop or lose Wi-Fi.",
       "Target: ~115k images in ~12 h. Watch it with Status (t); stop it with Stop run (x).",
       "Resumable: if it stops for any reason, Full run continues where it left off.",
-      "Older code wrote to synthetic_vizwiz/; if that folder exists, this offers to move it",
-      "to data/synthetic/schnell_v1/ so the run resumes from those images instead of restarting.",
     ],
     async run(ctx) {
       const pre = await ctx.remote(
@@ -1002,8 +999,6 @@ export const ACTIONS: Action[] = [
           `pgrep -f '${GEN_PATTERN}' >/dev/null && echo GEN_ACTIVE`,
           `pgrep -f '${EXP_PATTERN}' >/dev/null && echo EXP_ACTIVE`,
           `pgrep -f '${GAN_PATTERN}' >/dev/null && echo GAN_ACTIVE`,
-          `[ -d synthetic_vizwiz ] && echo OLD_OUTPUT`,
-          `[ -e data/synthetic/schnell_v1 ] && echo NEW_OUTPUT`,
           `true`,
         ].join("; "),
         { quiet: true, display: "pre-flight checks" },
@@ -1024,17 +1019,6 @@ export const ACTIONS: Action[] = [
         const who = pre.output.includes("EXP_ACTIVE") ? "An experiment batch" : "A GAN run";
         ctx.print(`${who} is using the GPU. A full run now would compete for GPU memory.`, "warn");
         if (!(await ctx.confirm("Start the full run anyway?"))) return;
-      }
-      if (pre.output.includes("OLD_OUTPUT")) {
-        ctx.print("Found synthetic_vizwiz/ from the older code: images generated there would be ignored.", "warn");
-        if (pre.output.includes("NEW_OUTPUT")) {
-          ctx.print("data/synthetic/schnell_v1 also exists, so it can't be moved automatically. Merge or rename one of them on the remote first.", "error");
-          return;
-        }
-        if (!(await ctx.confirm("Move synthetic_vizwiz → data/synthetic/schnell_v1 now?"))) return;
-        const mv = await ctx.remote("mkdir -p data/synthetic && mv synthetic_vizwiz data/synthetic/schnell_v1");
-        if (mv.code !== 0) return;
-        ctx.print("Moved. The run will resume from those images.", "ok");
       }
       if (!(await ctx.confirm(`Start the full run in tmux session '${SESSION}'? (~115k images, ~12 h)`))) return;
       if (pre.output.includes("SESSION_OPEN")) {

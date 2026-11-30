@@ -6,7 +6,7 @@ deletes the rest:
 
     python -m generation.topup --config configs/generate/schnell_i2i.yaml --target 300
     python -m generation.topup --config ... --target 300 --dry-run          # just show the plan
-    python -m generation.topup --config ... --strengths 0.65 0.8            # img2img: these strengths only
+    python -m generation.topup --config ... --strengths 0.65 0.8            # these strengths only
 
 Steps, all in a temporary folder <run>/topup/ until the end:
   1. plan     per class, (target - kept) / pass_rate x margin images, with new ids (<idx>_t<round>_<k>)
@@ -39,8 +39,8 @@ import numpy as np
 from camawaremoe.classes import load_classes
 from camawaremoe.utils.io import read_jsonl, write_jsonl
 
-from .common import is_img2img, load_generation_config, run_dir
-from .manifest import PROMPT_BUILDERS, SourceDealer, make_row
+from .common import load_generation_config, run_dir
+from .manifest import SourceDealer, make_row
 from .sources import load_sources
 
 STAGING = "topup"
@@ -68,17 +68,16 @@ def plan(cfg, counts, target, round_no, margin=1.15, strengths=None):
         if kept < target:
             needed[c["name"]] = target - kept
             per_class[c["name"]] = math.ceil((target - kept) / max(pass_rate, MIN_PASS_RATE) * margin)
-    build_prompt = PROMPT_BUILDERS[cfg.get("prompt_version", 1)]
-    deal = SourceDealer(load_sources(cfg), f"{cfg['seed']}:topup{round_no}") if is_img2img(cfg) else None
+    deal = SourceDealer(load_sources(cfg), f"{cfg['seed']}:topup{round_no}")
     todo = [c for c in classes if c["name"] in per_class]
     rows, n = [], 0
     for k in range(max(per_class.values(), default=0)):
         for c in todo:
             if k < per_class[c["name"]]:
-                src = deal(n) if deal else None
+                src = deal(n)
                 n += 1
                 row = make_row(cfg, c, f"{cfg['seed']}:topup{round_no}:{c['imagenet_idx']}:{k}",
-                               f"{c['imagenet_idx']:03d}_t{round_no}_{k:04d}", build_prompt, src, strengths)
+                               f"{c['imagenet_idx']:03d}_t{round_no}_{k:04d}", src, strengths)
                 rows.append({**row, "topup": round_no})
     return rows, needed
 
@@ -289,7 +288,7 @@ def main():
     p.add_argument("--target", type=int, help="images wanted per class (default: the config's kept_per_class)")
     p.add_argument("--margin", type=float, default=1.15, help="extra images to generate, for the CLIP rejects")
     p.add_argument("--strengths", type=float, nargs="+",
-                   help="img2img: use only these strengths (default: the config's)")
+                   help="use only these strengths (default: the config's)")
     p.add_argument("--dry-run", action="store_true", help="show the plan; generate nothing")
     args = p.parse_args()
     cfg = load_generation_config(args.config)

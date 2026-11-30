@@ -7,7 +7,7 @@ way that doesn't match ImageNet's idea of that class: fix its description and re
 This is a diagnostic. Filtering the training set on ResNet-50 alone would keep only images it
 already finds easy, so the CLIP filter stays the main filter.
 
-    python -m generation.check_resnet --config configs/generate/schnell_v2.yaml --pilot
+    python -m generation.check_resnet --config configs/generate/schnell_i2i.yaml --pilot
 
 Writes resnet_check.csv (per class) and resnet_check.jsonl (per image) next to the images.
 First run downloads the torchvision weights (~100 MB).
@@ -48,7 +48,7 @@ def summarize(per_image):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--config", help="YAML config (default: configs/generate/schnell.yaml)")
+    p.add_argument("--config", help="YAML config (default: configs/generate/schnell_i2i.yaml)")
     p.add_argument("--pilot", action="store_true")
     p.add_argument("--weights", default="IMAGENET1K_V1",
                    help="torchvision ResNet-50 weights: IMAGENET1K_V1 (classic) or IMAGENET1K_V2")

@@ -1,7 +1,7 @@
 // Connection settings form: shown on first launch and from the Settings action.
 import { Box, Text, useInput } from "ink";
 import React, { useState } from "react";
-import type { RemoteConfig } from "./config.js";
+import { DEFAULTS, type RemoteConfig } from "./config.js";
 
 type Field = { key: keyof RemoteConfig; label: string; help: string };
 
@@ -10,7 +10,7 @@ const FIELDS: Field[] = [
   { key: "host", label: "Host", help: "IP address or name of the machine, e.g. 192.168.1.50" },
   { key: "port", label: "Port", help: "SSH port (8092 for the lab machine)" },
   { key: "remoteDir", label: "Remote folder", help: "Project folder on the remote; relative = inside your home folder" },
-  { key: "genConfig", label: "Gen config", help: "Generation config to run (schnell = fast default, dev = slower/higher quality)" },
+  { key: "genConfig", label: "Gen config", help: "FLUX img2img config to run (default configs/generate/schnell_i2i.yaml)" },
 ];
 
 type Props = { initial: RemoteConfig; firstRun: boolean; onSave(cfg: RemoteConfig): void; onCancel(): void };
@@ -30,7 +30,7 @@ export function SettingsForm({ initial, firstRun, onSave, onCancel }: Props) {
     if (!values.remoteDir.trim()) return setError("Remote folder is required."), null;
     return {
       user: values.user.trim(), host: values.host.trim(), port,
-      remoteDir: values.remoteDir.trim(), genConfig: values.genConfig.trim() || "configs/generate/schnell.yaml",
+      remoteDir: values.remoteDir.trim(), genConfig: values.genConfig.trim() || DEFAULTS.genConfig,
     };
   };
 

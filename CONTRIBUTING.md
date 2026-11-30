@@ -70,19 +70,18 @@ with different settings is refused rather than resumed: use a new experiment nam
 
 ## Add a generation option
 
-New synthetic images (another prompt style, img2img strength, image size, step count, model)
+New synthetic images (another prompt style, strength, image size, step count, model)
 become a new dataset next to the existing ones, never a change to one.
 
 **1. A generation config**: copy one in `configs/generate/` to a new name and change it there.
 Give it a **new `output_dir`** (e.g. `synthetic/schnell_i2i_v2`), so it can't overwrite an existing
-dataset. `schnell.yaml` (text-to-image) and `schnell_i2i.yaml` (img2img from real VizWiz photos)
-explain each field.
+dataset. `schnell_i2i.yaml` explains each field.
 
-**2. Only for a new prompt style**: add `build_prompt_vN` in `generation/prompts.py`, register it
-in `PROMPT_BUILDERS`, and set `prompt_version: N`. Don't change an existing version: every manifest
+**2. Only for a new prompt style**: add a builder in `generation/prompts.py`, register it as a new
+version N in `PROMPT_BUILDERS` (1 and 2 are retired: don't reuse them), and set `prompt_version: N`. Don't change an existing version: every manifest
 built with it would change (`manifest` refuses to overwrite a different one).
 
-**3. Only for a different diffusion model or mode** (not FLUX, not text2img/img2img): that needs
+**3. Only for a different diffusion model or mode** (not FLUX img2img): that needs
 code in `generation/generate.py`. Talk to the team first; it's the one part that isn't config.
 GAN runs are the exception: `configs/generate/gan_es.yaml` and `cyclegan_vizwiz.yaml` run with
 `generation.gan` (`scripts/gan_pipeline.sh <config>`, see the README), and a new GAN setting is again a

@@ -1,14 +1,14 @@
 #!/bin/bash
 # Full generation run, meant to be started inside tmux (the remote terminal UI does this).
-# Prepares img2img sources (if the config uses them), builds the manifest (refuses if it would
+# Prepares the img2img source photos, builds the manifest (refuses if it would
 # change an existing one), then generates.
 # Re-running resumes. The tmux window stays open afterwards so the outcome can be read.
-# Usage: scripts/remote_full_run.sh [CONFIG]     (default configs/generate/schnell.yaml)
+# Usage: scripts/remote_full_run.sh [CONFIG]     (default configs/generate/schnell_i2i.yaml)
 cd "$(dirname "$0")/.." || exit 1
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
-CONFIG="${1:-configs/generate/schnell.yaml}"
+CONFIG="${1:-configs/generate/schnell_i2i.yaml}"
 
-# sources: prepares img2img source photos (does nothing for text-to-image configs)
+# sources: prepares the img2img source photos
 uv run python -m generation.sources --config "$CONFIG" &&
   uv run python -m generation.manifest --config "$CONFIG" --show 0 &&
   uv run python -m generation.generate --config "$CONFIG"

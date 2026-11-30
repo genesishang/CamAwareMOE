@@ -90,30 +90,29 @@ Status values: **done** (in the code), **approved, in progress** (agreed, being 
 
 ## 3. Synthetic data generation
 
+Text-to-image (prompt v1/v2, `synthetic/schnell_v1` and `schnell_v2`, FLUX.1-dev) was dropped for img2img (3.3) on 2026-11-29, and its code and configs were removed.
+
 ### 3.1 FLUX.1-schnell, not FLUX.1-dev
 - **Decision:** Generate with FLUX.1-schnell: 4 steps, 512×512, batched and compiled.
 - **Why:** dev took ~30 s/image (~40 days for the dataset). schnell targets ~115k images in ~12 h on
   the RTX 5090.
-- **Rejected:** FLUX.1-dev (quality, but too slow). It's kept as `configs/generate/dev.yaml`.
+- **Rejected:** FLUX.1-dev (quality, but too slow).
 - **Status:** done (2026-11-26).
-- **Where:** `configs/generate/schnell*.yaml`, `generation/`.
+- **Where:** `configs/generate/schnell_i2i.yaml`, `generation/`.
 
 ### 3.2 Prompt versions are frozen
-- **Decision:**
-  - v1: original prompts (`schnell.yaml`).
-  - v2: subject-first prompts from each class's `detail` and plausible `settings` (`schnell_v2.yaml`).
-  - v3: subject and setting only, for img2img.
-  - Each version writes to its own dataset folder, and tests pin the manifests.
+- **Decision:** A prompt version never changes once used; a new prompt style is a new version
+  written to its own dataset folder. v3 (subject and setting only, for img2img) is the one in use,
+  and a test pins its manifest.
 - **Why:** Results must trace back to the exact prompts. Changing prompts creates a new dataset;
   it never silently changes an old one.
 - **Status:** done (2026-11-27).
-- **Where:** `generation/prompts.py`, `tests/test_prompts_v2.py`.
+- **Where:** `generation/prompts.py`, `tests/test_prompts.py`.
 
 ### 3.3 img2img from real VizWiz photos
 - **Decision:** Start each image from a real blind-user photo (from VizWiz-QualityIssues train/val),
   noised to strength 0.5, 0.65 or 0.8, and let the v3 prompt draw the class into it.
-- **Why:** This keeps the real camera look and quality problems of VizWiz photos, which text-to-image
-  doesn't produce.
+- **Why:** This keeps the real camera look and quality problems of VizWiz photos.
 - **Status:** done (2026-11-27). Dataset `synthetic/schnell_i2i_v1`.
 - **Where:** `configs/generate/schnell_i2i.yaml`, `generation/sources.py`.
 
@@ -140,7 +139,7 @@ Status values: **done** (in the code), **approved, in progress** (agreed, being 
 - **Status:** done (2026-11-26). The degradation was added 2026-11-28 (see section 5).
 
 ### 3.7 Datasets are versioned folders
-- **Decision:** A regenerated or re-filtered dataset gets a new folder (`synthetic/schnell_v2`) and
+- **Decision:** A regenerated or re-filtered dataset gets a new folder (`synthetic/schnell_i2i_v2`) and
   never overwrites an old one.
 - **Status:** done.
 - **Where:** `configs/README.md`.
@@ -382,7 +381,6 @@ Status values: **done** (in the code), **approved, in progress** (agreed, being 
   class, but nothing uses it yet.
 - **The report is thin on spread:** a seed standard deviation for top-1 only, nothing for top-5 or
   the breakdowns.
-- **Unused data configs:** `synth_t2i_v2` and `synth_t2i_i2i` aren't used by any experiment.
 - **ResNet-152** runs as-is only, so its optimizer settings are unused, and there's no `r152_ft_i2i`.
   That's needed if the MoE should be compared with a bigger model trained on the same data.
 - **Reproducibility:** mixed precision, and cuDNN determinism isn't forced, so seeds may not

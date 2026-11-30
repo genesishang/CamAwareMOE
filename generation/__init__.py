@@ -1,5 +1,5 @@
-"""Synthetic VizWiz-style training images with diffusion models (FLUX).
+"""Synthetic VizWiz-style training images: FLUX img2img from real VizWiz photos (GANs in gan/).
 
-Pipeline: manifest -> generate -> filter -> contact_sheet (img2img: sources first; label_sources
-guesses each source photo's class). See the README.
+Pipeline: sources -> manifest -> generate -> filter -> contact_sheet (label_sources guesses each
+source photo's class). See the README.
 """

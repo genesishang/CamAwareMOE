@@ -1,12 +1,15 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { findHint } from "../src/errors.js";
 import { OutputBuffer } from "../src/output.js";
 import { q, remoteArgs, remoteDirExpr, syncArgs, wrapRemote } from "../src/ssh.js";
 import { describe as describeState, parseSnapshot, statusCommand } from "../src/status.js";
-import type { RemoteConfig } from "../src/config.js";
+import { DEFAULTS, loadConfig, type RemoteConfig } from "../src/config.js";
 
-const cfg: RemoteConfig = { user: "robel", host: "10.0.0.5", port: 8092, remoteDir: "diffusion", genConfig: "configs/generate/schnell.yaml" };
+const cfg: RemoteConfig = { user: "robel", host: "10.0.0.5", port: 8092, remoteDir: "diffusion", genConfig: "configs/generate/schnell_i2i.yaml" };
 const texts = (b: OutputBuffer) => b.lines.map((l) => l.text);
 
 test("progress bar redraws (\\r) update one line instead of adding lines", () => {
@@ -112,7 +115,16 @@ test("download helpers: sizes, bar, local folder mirrors the remote layout", asy
   assert.match(progressBar(50, 200, 10), /^Downloading ██▌?░+ 50\/200 files 25%$|^Downloading ███░{7} 50\/200 files 25%$/);
   const prev = process.env.CAMAWAREMOE_DATA_ROOT;
   process.env.CAMAWAREMOE_DATA_ROOT = "/tmp/dr";
-  assert.equal(localRunDir("/home/robel/diffusion/data", "/home/robel/diffusion/data/synthetic/schnell_v1"), "/tmp/dr/synthetic/schnell_v1");
+  assert.equal(localRunDir("/home/robel/diffusion/data", "/home/robel/diffusion/data/synthetic/schnell_i2i_v1"), "/tmp/dr/synthetic/schnell_i2i_v1");
   assert.equal(localRunDir("/home/robel/diffusion/data", "/scratch/elsewhere/run7"), "/tmp/dr/synthetic/run7");
   if (prev === undefined) delete process.env.CAMAWAREMOE_DATA_ROOT; else process.env.CAMAWAREMOE_DATA_ROOT = prev;
+});
+
+test("a saved text-to-image gen config falls back to the img2img default", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cfg-"));
+  const file = path.join(dir, "remote.json");
+  fs.writeFileSync(file, JSON.stringify({ user: "robel", host: "h", genConfig: "configs/generate/schnell_v2.yaml" }));
+  assert.equal(loadConfig(file)?.genConfig, DEFAULTS.genConfig);
+  fs.writeFileSync(file, JSON.stringify({ user: "robel", host: "h", genConfig: "configs/generate/mine.yaml" }));
+  assert.equal(loadConfig(file)?.genConfig, "configs/generate/mine.yaml");
 });

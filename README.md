@@ -8,7 +8,7 @@ taken by blind people, labelled with 200 ImageNet classes. The goal is to beat a
 baseline with a shared ResNet backbone, expert heads specialised for image-quality issues
 (blur, poor lighting, rotation, framing, occlusion), and a router that weighs the experts.
 
-Status: **synthetic data generation** (text-to-image, img2img and two GANs) and the **training/evaluation
+Status: **synthetic data generation** (FLUX img2img from real VizWiz photos, and two GANs) and the **training/evaluation
 framework** (any torchvision model, as-is or fine-tuned, scored on VizWiz-Classification and
 ImageNet-ES) are implemented, with labelled on-the-fly degradation of training images (camera
 simulator + corruptions). The MoE is next.
@@ -16,7 +16,7 @@ simulator + corruptions). The MoE is next.
 ## Repository layout
 
 ```
-generation/               synthetic images with FLUX (manifest, generate, filter, contact_sheet);
+generation/               synthetic images with FLUX img2img (sources, manifest, generate, filter);
                           separate from the MoE package, imports its class list and utils (also
                           installed by `uv sync`)
   gan/                    GAN-made images from Tiny ImageNet: ImageNet-ES style (with camera
@@ -24,7 +24,7 @@ generation/               synthetic images with FLUX (manifest, generate, filter
 EXPERIMENT_CHOICES.md     why the experiments are set up the way they are (decision log)
 src/camawaremoe/          the package (installed by `uv sync`)
   classes.py              the 200-class label space shared by every dataset
-  class_descriptions.json   per-class ImageNet index, WordNet id, category, prompt description
+  class_descriptions.json   per-class ImageNet index, WordNet id, category, prompt detail and settings
   data/                   datasets (synthetic, VizWiz-Classification, ImageNet-ES, Tiny ImageNet), transforms
   models/                 build_model(cfg): torchvision models + 200-class head (MoE planned)
   train/                  python -m camawaremoe.train --config <experiment>: fine-tune + evaluate;
@@ -104,34 +104,29 @@ status (img/h, ETA, VRAM). Press `?` inside for help. See `tools/remote-cli/READ
 
 ## Synthetic data generation
 
-Generates ~100k VizWiz-style photos of the 200 classes: casual phone snapshots of everyday
-things at home. Images are **clean**: quality corruptions are applied later in code, so the
-expert/router labels are exact.
+Generates ~100k VizWiz-style photos of the 200 classes with FLUX.1-schnell image-to-image
+(`configs/generate/schnell_i2i.yaml`, writes `synthetic/schnell_i2i_v1`). Each image starts from
+a real blind-user photo, noised to a strength of 0.5/0.65/0.8, so it keeps that photo's camera
+look and quality issues while the prompt (subject and setting only) draws the class into it.
+Every manifest row carries its source's VizWiz-QualityIssues votes (`source_flaws`).
 
 | Step | Command | What it does |
 |---|---|---|
-| Manifest | `uv run python -m generation.manifest` | Writes every image's spec (id, class, prompt, seed, settings) to `manifest.jsonl` before any GPU work. Deterministic. |
+| Sources | `uv run python -m generation.sources` | Prepares the source photos (VizWiz-QualityIssues train + val, minus every VizWiz-Classification test photo): `sources/sources.jsonl`. Does nothing if already prepared. |
+| Manifest | `uv run python -m generation.manifest` | Writes every image's spec (id, class, prompt, seed, source, strength) to `manifest.jsonl` before any GPU work. Deterministic. |
 | Generate | `uv run python -m generation.generate` | FLUX on the GPU. Resumable: skips images that already exist. |
 | Filter | `uv run python -m generation.filter` | CLIP (ViT-L/14) zero-shot over all 200 classes: keeps images whose true class is top-5, drops near-duplicates, keeps the best 500/class, moves the rest to `rejected/`. Idempotent. |
-| Top up | `uv run python -m generation.topup --config <cfg> --target 300` | After the filter: generates more images for every class below the target (from `counts.csv`'s pass rates), keeps those that pass the same CLIP check, adds them to `images/`, deletes the rest. Resumable; `--dry-run` shows the plan. Before any experiment only (it changes the run in place). |
+| Top up | `uv run python -m generation.topup --target 300` | After the filter: generates more images for every class below the target (from `counts.csv`'s pass rates), keeps those that pass the same CLIP check, adds them to `images/`, deletes the rest. Resumable; `--dry-run` shows the plan. Before any experiment only (it changes the run in place). |
 | Contact sheet | `uv run python -m generation.contact_sheet` | Grid of images per class for visual review. |
 | ResNet-50 check | `uv run python -m generation.check_resnet` | Diagnostic: per class, how often an ImageNet ResNet-50 puts the true class in its top-5. Low = the class is drawn in a way ImageNet doesn't recognise. |
 
-- **Prompt versions.** `schnell.yaml` uses the original prompts (v1); `schnell_v2.yaml` uses
-  v2: subject-first prompts built from each class's detailed `detail` description and its
-  plausible `settings` (large things in rooms, small things on surfaces), with animal/scene
-  forms weighted toward what renders reliably. v2 writes to `synthetic/schnell_v2`, so the two
-  datasets can be compared. v1 and v2 prompts are frozen (tests pin their manifests).
-- **Image-to-image from real VizWiz photos** (`schnell_i2i.yaml`, writes `synthetic/schnell_i2i_v1`).
-  Each image starts from a real blind-user photo, noised to a strength of 0.5/0.65/0.8, so it
-  keeps that photo's camera look and quality issues while the v3 prompt (subject and setting
-  only) draws the class into it. Run `uv run python -m generation.sources --config
-  configs/generate/schnell_i2i.yaml` before the manifest (the remote UI and
-  `remote_full_run.sh` do it automatically). Every manifest row carries its source's
-  VizWiz-QualityIssues votes (`source_flaws`). Get the data first with
-  `scripts/download_vizwiz.sh` (or **Datasets → VizWiz** in the remote UI). It needs ~30 GB of disk at
-  peak and is resumable; `download_vizwiz.sh val test` gets only those splits, `--status` shows what's
-  there, and messages go to `vizwiz/download.log`. It creates, under the data root:
+Every step takes `--config` (default `configs/generate/schnell_i2i.yaml`); the remote UI and
+`remote_full_run.sh` run sources, manifest and generate in order.
+
+- **Source data.** Get it first with `scripts/download_vizwiz.sh` (or **Datasets → VizWiz** in the
+  remote UI). It needs ~30 GB of disk at peak and is resumable; `download_vizwiz.sh val test` gets
+  only those splits, `--status` shows what's there, and messages go to `vizwiz/download.log`. It
+  creates, under the data root:
 
   ```
   vizwiz/images/{train,val,test}/VizWiz_*.jpg     all VizWiz images (23,431 / 7,750 / 8,000)
@@ -140,26 +135,24 @@ expert/router labels are exact.
   vizwiz/classification/ground_truth.json         their labels and quality flags (local evaluation)
   ```
 
-  v1 pairs each source with a random class. To see how many sources could instead be redrawn
-  as their own class, `uv run python -m generation.label_sources` (after the sources
-  step) guesses each source's class with the filter's CLIP model and reports, per confidence
-  cut-off, how many classes get enough photos. It writes `source_labels.jsonl`,
-  `source_class_counts.csv` and a contact sheet next to `sources.jsonl`, and changes nothing else.
-
-  **VizWiz-Classification images are VizWiz photos too:** 7,147 of them are in train/val. The
+- **VizWiz-Classification images are VizWiz photos too:** 7,147 of them are in train/val. The
   sources step removes every one of them by name, plus any source whose perceptual hash matches
   a test image. `excluded.jsonl` lists what was removed and why, and the step refuses to run
   without the Classification list, so test photos can never end up in training data.
-- `--config configs/generate/dev.yaml` switches model. The default is `schnell.yaml`
-  (FLUX.1-schnell: 512px, 4 steps, Apache 2.0, no login). `dev.yaml` is FLUX.1-dev:
-  1024px, 32 steps, ~10× slower, gated (accept the license on Hugging Face, then
-  `uv run hf auth login`).
-- `--pilot` works on a 5-class × 10-image pilot in `<output>/pilot/`.
+- **Source classes.** Each source is currently paired with a random class. To see how many
+  sources could instead be redrawn as their own class, `uv run python -m generation.label_sources`
+  (after the sources step) guesses each source's class with the filter's CLIP model and reports,
+  per confidence cut-off, how many classes get enough photos. It writes `source_labels.jsonl`,
+  `source_class_counts.csv` and a contact sheet next to `sources.jsonl`, and changes nothing else.
+- **Prompts are frozen.** A test pins the manifest, so prompts, seeds and strengths can't change
+  under a run in progress.
+- `--pilot` works on the config's pilot classes (10 classes × 10 images) in `<output>/pilot/`.
 - `generate --limit N` stops after N images; `--dry-run` shows pending work without the model.
 - `filter --no-move` reports pass rates without moving files.
 
 ```bash
 # Pilot, then review the contact sheet before the full run
+uv run python -m generation.sources
 uv run python -m generation.manifest --pilot
 uv run python -m generation.generate --pilot
 uv run python -m generation.contact_sheet --pilot
@@ -172,27 +165,27 @@ uv run python -m generation.filter
 uv run python -m generation.topup --target 500   # optional: fill classes the filter left short
 ```
 
-Target with schnell: ~12 h for 115k images on an RTX 5090. On a terminal (e.g. in tmux)
-`generate` shows a live progress bar with img/h, ETA and peak VRAM. Progress is also written
-to `generate.log` every 1,000 images and to `progress.json` after every batch.
-The first batch is slow while `torch.compile` compiles. If the rate is
-low and VRAM allows, raise `batch_size`. If compile fails, set `compile: false`. Classes
-are interleaved, so stopping early still gives a balanced dataset.
+On a terminal (e.g. in tmux) `generate` shows a live progress bar with img/h, ETA and peak VRAM.
+Progress is also written to `generate.log` every 1,000 images and to `progress.json` after every
+batch. The first batch is slow while `torch.compile` compiles. If the rate is low and VRAM
+allows, raise `batch_size`. If compile fails, set `compile: false`. Classes are interleaved, so
+stopping early still gives a balanced dataset.
 
 `class_descriptions.json` decides what each class looks like in the prompts (e.g. ImageNet's
-`pot` is a flowerpot, `Windsor tie` is a necktie). `description` feeds v1 prompts; `detail`
-(a string, or variants with their own settings) and `settings` feed v2. Review it before large runs.
-`generation/prompts.py` holds the prompt components per category.
+`pot` is a flowerpot, `Windsor tie` is a necktie): `detail` (a string, or variants with their
+own settings) and `settings`. Review it before large runs. `generation/prompts.py` holds the
+prompt components per category.
 
-### Output: `<data root>/synthetic/schnell_v1/`
+### Output: `<data root>/synthetic/schnell_i2i_v1/`
 
 ```
 images/<idx>_<class>/    kept images (JPEG q95): the training set
 rejected/<idx>_<class>/  filtered-out images (never deleted)
-manifest.jsonl           every planned image: id, class, imagenet_idx, wordnet_id, prompt, seed, settings
+sources/                 prepared source photos + sources.jsonl (flaw votes), excluded.jsonl
+manifest.jsonl           every planned image: id, class, prompt, seed, source photo + flaws, strength
 metadata.jsonl           manifest + clip_score, clip_rank, kept, reject_reason (written by the filter)
 counts.csv               per-class generated / kept / rejected / pass rate
-generation_config.json   config, model commit, library versions, GPU (one entry per start)
+generation_config.json   config, model commit, sources hash, library versions, GPU (one entry per start)
 generation_log.jsonl     per-image timing
 progress.json            live progress (state, done/total, img/h, ETA, VRAM), rewritten every batch
 generate.log             progress log

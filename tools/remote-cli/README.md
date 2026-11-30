@@ -46,8 +46,8 @@ GPU out of memory, manifest mismatch, …).
 - **The full run lives on the remote.** `scripts/remote_full_run.sh` runs inside tmux: it builds
   the manifest (refusing to change an existing one), then generates. The UI only starts,
   watches and stops it.
-- **Downloads mirror the server.** A run at `<data root>/synthetic/schnell_v1/` on the remote lands at
-  `data/synthetic/schnell_v1/` locally (or under `$CAMAWAREMOE_DATA_ROOT`), so training code uses the same
+- **Downloads mirror the server.** A run at `<data root>/synthetic/schnell_i2i_v1/` on the remote lands at
+  `data/synthetic/schnell_i2i_v1/` locally (or under `$CAMAWAREMOE_DATA_ROOT`), so training code uses the same
   relative paths everywhere. rsync skips files you already have, so a stopped download just continues.
 - **Status reads files the generator writes:** `progress.json` (updated every batch),
   `generate.log`, plus `tmux` and `nvidia-smi`.

@@ -4,7 +4,7 @@ YAML files describing *what* to run. No code here. Pass one with `--config`.
 
 | Folder | Contents |
 |---|---|
-| `generate/` | Synthetic image generation (`schnell.yaml` = default, `dev.yaml` = slower, higher quality); `gan_es.yaml` and `cyclegan_vizwiz.yaml` are GAN runs (`generation.gan`) |
+| `generate/` | Synthetic image generation: `schnell_i2i.yaml` = FLUX img2img from real VizWiz photos (`generation.generate`, the default); `gan_es*.yaml` and `cyclegan_vizwiz.yaml` are GAN runs (`generation.gan`) |
 | `data/` | Datasets for training and evaluation: `kind` (synthetic, vizwiz_cls, imagenet_es, or mix to stack several by name), location under the data root, `breakdowns` to report; `loss_classes: covered` limits the training loss to the classes the data has |
 | `model/` | One file per model: architecture, pretrained weights, input size, batch size, optimizer |
 | `sim/` | Camera simulator settings: phone exposure limits, shake, noise and JPEG strengths. `phone_v2.yaml` = `phone_v1` + overexposed shots (used by `finetune_degraded`) |
@@ -19,5 +19,5 @@ Conventions:
 - Paths to data are relative to `$CAMAWAREMOE_DATA_ROOT` (default `<repo>/data`).
 - Never edit a config after a run has used it. Copy it to a new name instead, so every
   result stays traceable to the exact settings that produced it.
-- Datasets are versioned by folder name (`synthetic/schnell_v1`). A regenerated or
+- Datasets are versioned by folder name (`synthetic/schnell_i2i_v1`). A regenerated or
   re-filtered dataset gets a new version, never overwrites the old one.

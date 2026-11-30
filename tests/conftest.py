@@ -4,8 +4,16 @@ from generation.common import load_generation_config
 
 
 @pytest.fixture
-def gen_cfg(tmp_path):
-    """The default generation config, writing into a temporary folder."""
+def gen_cfg(tmp_path, monkeypatch):
+    """The default generation config, writing into a temporary folder, with a fake source pool
+    (12 photos) in place of the prepared sources.jsonl."""
+    import generation.manifest
+    import generation.topup
+
+    pool = [{"id": f"src{i}", "file": f"images/src{i}.jpg", "split": "train", "flaws": {"BLR": i % 3},
+             "unrecognizable": 0} for i in range(12)]
+    for module in (generation.manifest, generation.topup):
+        monkeypatch.setattr(module, "load_sources", lambda cfg: pool)
     cfg = load_generation_config()
     cfg["output_dir"] = str(tmp_path / "synthetic")
     return cfg
@@ -15,7 +23,7 @@ def gen_cfg(tmp_path):
 def fake_data(tmp_path, monkeypatch):
     """A tiny data root with every dataset kind the trainer reads, as small real JPEGs:
 
-    synthetic/fake_t2i   3 classes x 40 kept images (+ 1 rejected), like a filtered generation run
+    synthetic/fake_synth 3 classes x 40 kept images (+ 1 rejected), like a filtered generation run
     synthetic/fake_i2i   3 classes x 20 kept images from 12 source photos
     vizwiz/              6 VizWiz-Classification images across train/val/test, 1-2 labels each
     imagenet_es/         es-test: 4 shots, 3 of them in our classes, its originals folder and the
@@ -36,10 +44,10 @@ def fake_data(tmp_path, monkeypatch):
         path.parent.mkdir(parents=True, exist_ok=True)
         Image.new("RGB", (40, 40), (shade % 256, 80, 160)).save(path)
 
-    for run, per_class in (("fake_t2i", 40), ("fake_i2i", 20)):
+    for run, per_class in (("fake_synth", 40), ("fake_i2i", 20)):
         meta = []
         for ci, c in enumerate(classes):
-            for k in range(per_class + (1 if run == "fake_t2i" else 0)):
+            for k in range(per_class + (1 if run == "fake_synth" else 0)):
                 rel = f"images/{class_dir_name(c)}/{c['imagenet_idx']:03d}_{k:04d}.jpg"
                 img(tmp_path / "synthetic" / run / rel, ci * 60 + k)
                 row = {"id": f"{c['imagenet_idx']:03d}_{k:04d}", "imagenet_idx": c["imagenet_idx"], "class": c["name"],

@@ -4,7 +4,7 @@ import torch
 
 from camawaremoe.train import run_all
 
-T2I = {"name": "fake_t2i", "kind": "synthetic", "runs": ["synthetic/fake_t2i"], "breakdowns": ["origin"]}
+SYNTH = {"name": "fake_synth", "kind": "synthetic", "runs": ["synthetic/fake_synth"], "breakdowns": ["origin"]}
 VIZWIZ = {"name": "vizwiz_cls", "kind": "vizwiz_cls", "images": "vizwiz/images",
           "ground_truth": "vizwiz/classification/ground_truth.json", "breakdowns": ["flaws"]}
 MISSING = {"name": "not_generated", "kind": "synthetic", "runs": ["synthetic/not_generated"]}
@@ -13,7 +13,7 @@ MODEL = {"name": "resnet18", "pretrained": None, "head": "imagenet_rows", "input
                                         "weight_decay": 1.0e-4}}
 
 
-def experiment(name, epochs, data=T2I, seeds=(0,)):
+def experiment(name, epochs, data=SYNTH, seeds=(0,)):
     return {"experiment": name, "seeds": list(seeds), "model": MODEL,
             "train": {"name": "tiny" if epochs else "none", "epochs": epochs, "warmup_epochs": 1,
                       "label_smoothing": 0.1, "num_workers": 0},
@@ -62,7 +62,7 @@ def test_skip_missing_runs_the_rest_and_writes_the_report(fake_data, monkeypatch
     assert (runs / "asis/seed0/done").exists() and (runs / "ft/seed0/done").exists()
     assert not (runs / "gap").exists()
     text = out.read_text()
-    assert "asis,vizwiz_cls" in text and "ft,fake_t2i" in text
+    assert "asis,vizwiz_cls" in text and "ft,fake_synth" in text
     log = (runs / "run_all.log").read_text()
     assert "Skipped (missing data): gap" in log and "VizWiz top-1" in log
     # A second batch skips the finished runs.

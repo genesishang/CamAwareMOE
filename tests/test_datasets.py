@@ -10,14 +10,14 @@ from camawaremoe.data.datasets import covered_classes, get_dataset, shutter_labe
 from camawaremoe.data.transforms import QUALITY_FLAWS, build_degraded_eval, build_transform
 from camawaremoe.utils.config import load_piece
 
-T2I = {"name": "fake_t2i", "kind": "synthetic", "runs": ["synthetic/fake_t2i"]}
+SYNTH = {"name": "fake_synth", "kind": "synthetic", "runs": ["synthetic/fake_synth"]}
 I2I = {"name": "fake_i2i", "kind": "synthetic", "runs": ["synthetic/fake_i2i"]}
 VIZWIZ = {"name": "vizwiz_cls", "kind": "vizwiz_cls", "images": "vizwiz/images",
           "ground_truth": "vizwiz/classification/ground_truth.json"}
 ES = {"name": "es", "kind": "imagenet_es", "root": "imagenet_es", "splits": ["es-test"], "modes": ["param_control"]}
 ES_VAL = {"name": "es_val", "kind": "imagenet_es", "root": "imagenet_es", "splits": ["es-val"],
           "modes": ["param_control", "auto_exposure"], "val_frac": 0.1, "test_frac": 0.0}
-MIX = {"name": "mix", "kind": "mix", "parts": [T2I, ES_VAL]}
+MIX = {"name": "mix", "kind": "mix", "parts": [SYNTH, ES_VAL]}
 EVAL = build_transform({"input_size": 32, "resize": 36}, train=False)
 
 
@@ -32,7 +32,7 @@ def test_split_of_is_fixed_and_roughly_90_5_5():
 
 
 def test_synthetic_splits_hold_every_kept_image_once(fake_data):
-    paths = [it.path for split in ("train", "val", "test") for it in items(T2I, split)]
+    paths = [it.path for split in ("train", "val", "test") for it in items(SYNTH, split)]
     assert len(paths) == len(set(paths)) == 120  # 3 classes x 40 kept; the rejected image is left out
 
 
@@ -51,7 +51,7 @@ def test_img2img_flaws_are_the_majority_votes(fake_data):
 
 
 def test_loader_gives_images_targets_and_indices(fake_data):
-    dataset = get_dataset(T2I, "train", build_transform({"input_size": 32}, train=True))
+    dataset = get_dataset(SYNTH, "train", build_transform({"input_size": 32}, train=True))
     images, targets, index = next(iter(DataLoader(dataset, batch_size=4)))
     assert images.shape == (4, 3, 32, 32) and targets.dtype == torch.int64
     assert [dataset.items[i].labels[0] for i in index] == targets.tolist()
@@ -88,7 +88,7 @@ def test_synthetic_without_filter_explains(fake_data):
 
 def test_degraded_training_images_carry_quality_labels(fake_data):
     recipe = {"camera_sim": load_piece("sim", "phone_v1"), "corruptions": load_piece("corrupt", "vizwiz_v1")}
-    dataset = get_dataset(T2I, "train", build_transform({"input_size": 32}, train=True, degrade=recipe))
+    dataset = get_dataset(SYNTH, "train", build_transform({"input_size": 32}, train=True, degrade=recipe))
     images, targets, index, quality = next(iter(DataLoader(dataset, batch_size=8)))
     assert images.shape == (8, 3, 32, 32) and targets.dtype == torch.int64
     assert quality["camera"].shape == (8, 3) and not quality["camera"].isnan().any()
@@ -97,7 +97,7 @@ def test_degraded_training_images_carry_quality_labels(fake_data):
 
 def test_corruptions_alone_leave_the_camera_label_unknown(fake_data):
     recipe = {"corruptions": load_piece("corrupt", "vizwiz_v1")}
-    dataset = get_dataset(T2I, "train", build_transform({"input_size": 32}, train=True, degrade=recipe))
+    dataset = get_dataset(SYNTH, "train", build_transform({"input_size": 32}, train=True, degrade=recipe))
     _, _, _, quality = dataset[0]
     assert quality["camera"].isnan().all()
 
@@ -126,8 +126,8 @@ def test_es_test_refuses_training(fake_data):
 
 def test_mix_stacks_its_parts_and_keeps_their_origin(fake_data):
     train = items(MIX, "train")
-    assert len(train) == len(items(T2I, "train")) + len(items(ES_VAL, "train"))
-    assert {it.meta["origin"] for it in train} == {"fake_t2i", "imagenet_es"}
+    assert len(train) == len(items(SYNTH, "train")) + len(items(ES_VAL, "train"))
+    assert {it.meta["origin"] for it in train} == {"fake_synth", "imagenet_es"}
 
 
 def test_covered_classes(fake_data):
@@ -148,8 +148,8 @@ SMALL = {"input_size": 32, "resize": 36}
 
 
 def test_fixed_damage_follows_the_image_not_its_position(fake_data):
-    a = get_dataset(T2I, "val", build_degraded_eval(SMALL, recipe()))
-    b = get_dataset(T2I, "val", build_degraded_eval(SMALL, recipe()))
+    a = get_dataset(SYNTH, "val", build_degraded_eval(SMALL, recipe()))
+    b = get_dataset(SYNTH, "val", build_degraded_eval(SMALL, recipe()))
     b.items = list(reversed(b.items))   # same images, other positions (e.g. data added or re-filtered)
     n = len(a)
     for i in range(min(5, n)):
@@ -157,7 +157,7 @@ def test_fixed_damage_follows_the_image_not_its_position(fake_data):
         assert torch.equal(xa, xb) and torch.equal(qa["camera"], qb["camera"])
     cameras = {tuple(a[i][3]["camera"].tolist()) for i in range(n)}
     assert len(cameras) > 1   # different images get different damage
-    clean = get_dataset(T2I, "val", EVAL)
+    clean = get_dataset(SYNTH, "val", EVAL)
     assert any(not torch.equal(a[i][0], clean[i][0]) for i in range(n))   # and damage is really applied
 
 
@@ -216,7 +216,7 @@ def test_source_photo_layout_flaws_are_unknown_not_absent():
 
 
 def test_camera_sim_only_never_adds_occlusion_or_rotation(fake_data):
-    dataset = get_dataset(T2I, "train", build_transform({"input_size": 32}, train=True, degrade=recipe(corrupt=None)))
+    dataset = get_dataset(SYNTH, "train", build_transform({"input_size": 32}, train=True, degrade=recipe(corrupt=None)))
     for i in range(10):
         _, _, _, quality = dataset[i]
         flaws = dict(zip(QUALITY_FLAWS, quality["flaws"].tolist(), strict=True))

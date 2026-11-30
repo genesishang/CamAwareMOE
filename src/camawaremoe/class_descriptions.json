@@ -6,7 +6,6 @@
   "synonyms": "Crock Pot",
   "category": "household",
   "clip_label": "slow cooker",
-  "description": "an electric slow cooker (Crock-Pot) with a glass lid and ceramic pot",
   "detail": "An electric slow cooker (Crock-Pot) with an oval ceramic pot inside a metal housing, a clear glass lid and a front control dial",
   "settings": [
    "kitchen"
@@ -19,7 +18,6 @@
   "synonyms": "desk",
   "category": "household",
   "clip_label": "desk",
-  "description": "a home office desk with a writing surface and drawers",
   "detail": "A wooden home office desk with a flat writing surface and a set of drawers",
   "settings": [
    "office",
@@ -33,7 +31,6 @@
   "synonyms": "desktop computer",
   "category": "household",
   "clip_label": "desktop computer",
-  "description": "a desktop computer tower with its monitor and keyboard",
   "detail": "A desktop computer: a tower case next to a monitor, keyboard and mouse",
   "settings": [
    "office",
@@ -47,7 +44,6 @@
   "synonyms": "diaper, nappy, napkin",
   "category": "handheld",
   "clip_label": "diaper",
-  "description": "a disposable baby diaper",
   "detail": "A white disposable baby diaper with elastic leg cuffs and tape tabs",
   "settings": [
    "bedroom",
@@ -61,7 +57,6 @@
   "synonyms": "digital clock",
   "category": "household",
   "clip_label": "digital clock",
-  "description": "a digital alarm clock with an LED display showing the time",
   "detail": "A digital alarm clock with large glowing red LED numbers showing the time",
   "settings": [
    "bedroom",
@@ -75,7 +70,6 @@
   "synonyms": "digital watch",
   "category": "handheld",
   "clip_label": "digital watch",
-  "description": "a digital wristwatch with an LCD time display",
   "detail": "A digital wristwatch with a rectangular LCD screen showing the time and a rubber strap",
   "settings": [
    "bedroom",
@@ -90,7 +84,6 @@
   "synonyms": "dishwasher, dish washer, dishwashing machine",
   "category": "household",
   "clip_label": "dishwasher",
-  "description": "a built-in kitchen dishwasher, door open with dish racks visible",
   "detail": "A built-in kitchen dishwasher with its door open, showing wire racks holding plates and cups",
   "settings": [
    "kitchen"
@@ -103,7 +96,6 @@
   "synonyms": "doormat, welcome mat",
   "category": "household",
   "clip_label": "doormat",
-  "description": "a welcome doormat in front of a front door",
   "detail": "A coir doormat with the word WELCOME on it, lying in front of a front door",
   "settings": [
    "hallway",
@@ -117,7 +109,6 @@
   "synonyms": "electric fan, blower",
   "category": "household",
   "clip_label": "electric fan",
-  "description": "an electric desk or pedestal fan with a round grille",
   "detail": "An electric fan with a round wire grille over plastic blades, on a stand",
   "settings": [
    "living",
@@ -132,7 +123,6 @@
   "synonyms": "electric guitar",
   "category": "handheld",
   "clip_label": "electric guitar",
-  "description": "a solid-body electric guitar",
   "detail": "A solid-body electric guitar with metal pickups, volume knobs and six strings",
   "settings": [
    "living",
@@ -146,7 +136,6 @@
   "synonyms": "envelope",
   "category": "handheld",
   "clip_label": "envelope",
-  "description": "a paper mail envelope with an address and stamp",
   "detail": "A white paper mail envelope with a handwritten address and a postage stamp",
   "settings": [
    "dining",
@@ -161,7 +150,6 @@
   "synonyms": "espresso maker",
   "category": "household",
   "clip_label": "espresso machine",
-  "description": "a home espresso machine with a portafilter",
   "detail": "A home espresso machine with a metal portafilter handle, a steam wand and a drip tray",
   "settings": [
    "kitchen"
@@ -174,7 +162,6 @@
   "synonyms": "file, file cabinet, filing cabinet",
   "category": "household",
   "clip_label": "filing cabinet",
-  "description": "a metal office filing cabinet with drawers",
   "detail": "A grey metal filing cabinet with three drawers and handles",
   "settings": [
    "office"
@@ -187,7 +174,6 @@
   "synonyms": "fire screen, fireguard",
   "category": "household",
   "clip_label": "fireplace screen",
-  "description": "a metal mesh fire screen standing in front of a fireplace",
   "detail": "A black metal mesh fire screen standing in front of a fireplace",
   "settings": [
    "living"
@@ -200,7 +186,6 @@
   "synonyms": "folding chair",
   "category": "household",
   "clip_label": "folding chair",
-  "description": "a metal or plastic folding chair",
   "detail": "A metal folding chair with a flat seat and backrest",
   "settings": [
    "living",
@@ -215,7 +200,6 @@
   "synonyms": "fountain",
   "category": "scene",
   "clip_label": "water fountain",
-  "description": "an outdoor decorative fountain with jets of water",
   "detail": "A stone fountain with jets of water spraying into a round basin",
   "settings": [
    "park"
@@ -228,7 +212,6 @@
   "synonyms": "frying pan, frypan, skillet",
   "category": "handheld",
   "clip_label": "frying pan",
-  "description": "a frying pan (skillet)",
   "detail": "A black non-stick frying pan with a long handle",
   "settings": [
    "kitchen"
@@ -241,7 +224,6 @@
   "synonyms": "goblet",
   "category": "handheld",
   "clip_label": "goblet",
-  "description": "a stemmed glass goblet",
   "detail": "A stemmed glass goblet with a wide bowl on a thin stem",
   "settings": [
    "dining",
@@ -255,7 +237,6 @@
   "synonyms": "grand piano, grand",
   "category": "household",
   "clip_label": "grand piano",
-  "description": "a black grand piano",
   "detail": "A black grand piano with its curved lid propped open",
   "settings": [
    "living"
@@ -268,7 +249,6 @@
   "synonyms": "grocery store, grocery, food market, market",
   "category": "scene",
   "clip_label": "grocery store",
-  "description": "a grocery store aisle with shelves of packaged food",
   "detail": "A grocery store aisle lined with shelves of packaged food, boxes and cans",
   "settings": []
  },
@@ -279,7 +259,6 @@
   "synonyms": "hair spray",
   "category": "handheld",
   "clip_label": "hair spray can",
-  "description": "an aerosol can of hair spray",
   "detail": "A tall aerosol can of hair spray with a printed label",
   "settings": [
    "bathroom",
@@ -293,7 +272,6 @@
   "synonyms": "hamper",
   "category": "household",
   "clip_label": "hamper",
-  "description": "a woven basket hamper with a lid",
   "detail": "A woven wicker hamper basket with a hinged lid",
   "settings": [
    "bedroom",
@@ -308,7 +286,6 @@
   "synonyms": "handkerchief, hankie, hanky, hankey",
   "category": "handheld",
   "clip_label": "handkerchief",
-  "description": "a folded cloth handkerchief",
   "detail": "A folded cotton handkerchief with a printed pattern",
   "settings": [
    "bedroom",
@@ -322,7 +299,6 @@
   "synonyms": "hook, claw",
   "category": "household",
   "clip_label": "hook",
-  "description": "a metal wall hook or coat hook",
   "detail": "A metal coat hook screwed to a wall",
   "settings": [
    "hallway",
@@ -336,7 +312,6 @@
   "synonyms": "iPod",
   "category": "handheld",
   "clip_label": "iPod",
-  "description": "an Apple iPod portable music player",
   "detail": "An Apple iPod music player with a small screen and a round click wheel",
   "settings": [
    "office",
@@ -351,7 +326,6 @@
   "synonyms": "iron, smoothing iron",
   "category": "handheld",
   "clip_label": "clothes iron",
-  "description": "an electric clothes iron",
   "detail": "An electric clothes iron with a steel soleplate and a water tank",
   "settings": [
    "laundry",
@@ -365,7 +339,6 @@
   "synonyms": "jean, blue jean, denim",
   "category": "clothing",
   "clip_label": "jeans",
-  "description": "a pair of blue denim jeans",
   "detail": "A pair of blue denim jeans",
   "settings": [
    "bedroom",
@@ -379,7 +352,6 @@
   "synonyms": "jersey, T-shirt, tee shirt",
   "category": "clothing",
   "clip_label": "T-shirt",
-  "description": "a cotton T-shirt",
   "detail": "A plain cotton crew-neck T-shirt",
   "settings": [
    "bedroom",
@@ -393,7 +365,6 @@
   "synonyms": "joystick",
   "category": "handheld",
   "clip_label": "joystick",
-  "description": "a computer game joystick controller",
   "detail": "A computer joystick with a tall stick, a trigger button and a heavy base",
   "settings": [
    "office",
@@ -407,7 +378,6 @@
   "synonyms": "lampshade, lamp shade",
   "category": "household",
   "clip_label": "lampshade",
-  "description": "a fabric lampshade on a lamp",
   "detail": "A lamp with a fabric drum lampshade, switched on",
   "settings": [
    "living",
@@ -421,7 +391,6 @@
   "synonyms": "laptop, laptop computer",
   "category": "handheld",
   "clip_label": "laptop computer",
-  "description": "an open laptop computer",
   "detail": "An open laptop computer showing its screen and keyboard",
   "settings": [
    "office",
@@ -436,7 +405,6 @@
   "synonyms": "library",
   "category": "scene",
   "clip_label": "library",
-  "description": "the inside of a library with rows of bookshelves",
   "detail": "The inside of a library with tall rows of bookshelves full of books",
   "settings": []
  },
@@ -447,7 +415,6 @@
   "synonyms": "lighter, light, igniter, ignitor",
   "category": "handheld",
   "clip_label": "lighter",
-  "description": "a plastic cigarette lighter",
   "detail": "A plastic disposable cigarette lighter with a metal top",
   "settings": [
    "dining",
@@ -462,7 +429,6 @@
   "synonyms": "lipstick, lip rouge",
   "category": "handheld",
   "clip_label": "lipstick",
-  "description": "a tube of lipstick",
   "detail": "A tube of lipstick with the cap off, showing the colored stick",
   "settings": [
    "bathroom",
@@ -476,7 +442,6 @@
   "synonyms": "Loafer",
   "category": "clothing",
   "clip_label": "loafer shoe",
-  "description": "a slip-on leather loafer shoe",
   "detail": "A brown leather loafer, a slip-on shoe with a low heel",
   "settings": [
    "closet",
@@ -491,7 +456,6 @@
   "synonyms": "lotion",
   "category": "handheld",
   "clip_label": "lotion bottle",
-  "description": "a bottle of skin lotion",
   "detail": "A plastic pump bottle of body lotion with a printed label",
   "settings": [
    "bathroom",
@@ -505,7 +469,6 @@
   "synonyms": "loudspeaker, speaker, speaker unit, loudspeaker system, speaker system",
   "category": "household",
   "clip_label": "loudspeaker",
-  "description": "a loudspeaker (bookshelf speaker or portable Bluetooth speaker)",
   "detail": [
    "A loudspeaker: a wooden speaker cabinet with round speaker cones",
    "A portable Bluetooth speaker with a fabric grille"
@@ -522,7 +485,6 @@
   "synonyms": "mailbox, letter box",
   "category": "scene",
   "clip_label": "mailbox",
-  "description": "a residential mailbox by the street",
   "detail": "A residential mailbox on a wooden post",
   "settings": [
    "yard",
@@ -536,7 +498,6 @@
   "synonyms": "measuring cup",
   "category": "handheld",
   "clip_label": "measuring cup",
-  "description": "a measuring cup with printed measurement lines",
   "detail": "A clear glass measuring cup with red measurement markings and a spout",
   "settings": [
    "kitchen"
@@ -549,7 +510,6 @@
   "synonyms": "microphone, mike",
   "category": "handheld",
   "clip_label": "microphone",
-  "description": "a microphone",
   "detail": "A handheld microphone with a round metal mesh head",
   "settings": [
    "living",
@@ -563,7 +523,6 @@
   "synonyms": "microwave, microwave oven",
   "category": "household",
   "clip_label": "microwave oven",
-  "description": "a countertop microwave oven",
   "detail": "A countertop microwave oven with a glass door and a keypad",
   "settings": [
    "kitchen"
@@ -576,7 +535,6 @@
   "synonyms": "mixing bowl",
   "category": "handheld",
   "clip_label": "mixing bowl",
-  "description": "a large kitchen mixing bowl",
   "detail": "A large stainless steel mixing bowl",
   "settings": [
    "kitchen"
@@ -589,7 +547,6 @@
   "synonyms": "modem",
   "category": "household",
   "clip_label": "modem",
-  "description": "an internet modem or router box with status lights",
   "detail": "An internet modem with a row of small green status lights and cables plugged into the back",
   "settings": [
    "office",
@@ -603,7 +560,6 @@
   "synonyms": "monitor",
   "category": "household",
   "clip_label": "computer monitor",
-  "description": "a flat-screen computer monitor",
   "detail": "A flat-screen computer monitor on a stand",
   "settings": [
    "office"
@@ -616,7 +572,6 @@
   "synonyms": "mouse, computer mouse",
   "category": "handheld",
   "clip_label": "computer mouse",
-  "description": "a computer mouse",
   "detail": "A computer mouse",
   "settings": [
    "office"
@@ -629,7 +584,6 @@
   "synonyms": "necklace",
   "category": "handheld",
   "clip_label": "necklace",
-  "description": "a necklace with a pendant",
   "detail": "A necklace: a thin gold chain with a small pendant",
   "settings": [
    "bedroom",
@@ -643,7 +597,6 @@
   "synonyms": "packet",
   "category": "handheld",
   "clip_label": "packet",
-  "description": "a small retail packet of food, such as a box or sachet with printed labels",
   "detail": "A small cardboard packet of food, such as a box of tea bags or snack bars, with a printed label",
   "settings": [
    "kitchen",
@@ -658,7 +611,6 @@
   "synonyms": "pajama, pyjama, pj's, jammies",
   "category": "clothing",
   "clip_label": "pajamas",
-  "description": "a set of pajamas",
   "detail": "A set of patterned pajamas: a button-up top and matching pants",
   "settings": [
    "bedroom"
@@ -671,7 +623,6 @@
   "synonyms": "paper towel",
   "category": "household",
   "clip_label": "paper towel roll",
-  "description": "a roll of paper towels",
   "detail": "A roll of white paper towels on a holder",
   "settings": [
    "kitchen"
@@ -684,7 +635,6 @@
   "synonyms": "patio, terrace",
   "category": "scene",
   "clip_label": "patio",
-  "description": "a paved backyard patio with outdoor furniture",
   "detail": "A paved backyard patio with outdoor chairs and a table",
   "settings": []
  },
@@ -695,7 +645,6 @@
   "synonyms": "pedestal, plinth, footstall",
   "category": "household",
   "clip_label": "pedestal",
-  "description": "a stone or wooden pedestal (plinth) supporting a statue or vase",
   "detail": "A stone pedestal (plinth) with a statue on top",
   "settings": [
    "living",
@@ -709,7 +658,6 @@
   "synonyms": "perfume, essence",
   "category": "handheld",
   "clip_label": "perfume bottle",
-  "description": "a glass bottle of perfume",
   "detail": "A glass perfume bottle with a spray cap",
   "settings": [
    "bathroom",
@@ -723,7 +671,6 @@
   "synonyms": "picket fence, paling",
   "category": "scene",
   "clip_label": "picket fence",
-  "description": "a white wooden picket fence",
   "detail": "A white wooden picket fence in front of a house",
   "settings": []
  },
@@ -734,7 +681,6 @@
   "synonyms": "pickup, pickup truck",
   "category": "vehicle",
   "clip_label": "pickup truck",
-  "description": "a pickup truck",
   "detail": "A pickup truck with an open cargo bed",
   "settings": [
    "street",
@@ -749,7 +695,6 @@
   "synonyms": "piggy bank, penny bank",
   "category": "handheld",
   "clip_label": "piggy bank",
-  "description": "a ceramic piggy bank",
   "detail": "A pink ceramic piggy bank with a coin slot on its back",
   "settings": [
    "bedroom",
@@ -763,7 +708,6 @@
   "synonyms": "pill bottle",
   "category": "handheld",
   "clip_label": "pill bottle",
-  "description": "an orange plastic prescription pill bottle with a label",
   "detail": "An orange plastic prescription pill bottle with a white cap and a printed label",
   "settings": [
    "bathroom",
@@ -778,7 +722,6 @@
   "synonyms": "pillow",
   "category": "household",
   "clip_label": "pillow",
-  "description": "a bed pillow",
   "detail": "A white bed pillow",
   "settings": [
    "bedroom"
@@ -791,7 +734,6 @@
   "synonyms": "pitcher, ewer",
   "category": "handheld",
   "clip_label": "pitcher",
-  "description": "a pitcher (jug) with a handle and spout",
   "detail": "A pitcher (jug) with a handle and a pouring spout",
   "settings": [
    "kitchen",
@@ -805,7 +747,6 @@
   "synonyms": "plastic bag",
   "category": "handheld",
   "clip_label": "plastic bag",
-  "description": "a plastic shopping bag",
   "detail": "A crumpled plastic shopping bag",
   "settings": [
    "kitchen",
@@ -820,7 +761,6 @@
   "synonyms": "pole",
   "category": "scene",
   "clip_label": "pole",
-  "description": "a tall pole, such as a wooden utility pole or metal post",
   "detail": "A tall wooden utility pole with power lines",
   "settings": []
  },
@@ -831,7 +771,6 @@
   "synonyms": "pop bottle, soda bottle",
   "category": "handheld",
   "clip_label": "soda bottle",
-  "description": "a plastic bottle of soda",
   "detail": "A plastic bottle of soda with a colorful label",
   "settings": [
    "kitchen",
@@ -846,7 +785,6 @@
   "synonyms": "pot, flowerpot",
   "category": "household",
   "clip_label": "flowerpot",
-  "description": "a flowerpot with a plant growing in it",
   "detail": "A terracotta flowerpot with a green plant growing in it",
   "settings": [
    "living",
@@ -861,7 +799,6 @@
   "synonyms": "printer",
   "category": "household",
   "clip_label": "printer",
-  "description": "a home inkjet printer",
   "detail": "A home inkjet printer with paper in its tray",
   "settings": [
    "office"
@@ -874,7 +811,6 @@
   "synonyms": "projector",
   "category": "household",
   "clip_label": "projector",
-  "description": "a video projector",
   "detail": "A video projector with a round lens on the front",
   "settings": [
    "living",
@@ -888,7 +824,6 @@
   "synonyms": "purse",
   "category": "handheld",
   "clip_label": "handbag",
-  "description": "a small purse or handbag",
   "detail": "A leather handbag (purse) with a shoulder strap",
   "settings": [
    "bedroom",
@@ -903,7 +838,6 @@
   "synonyms": "quilt, comforter, comfort, puff",
   "category": "household",
   "clip_label": "quilt",
-  "description": "a patchwork quilt on a bed",
   "detail": "A colorful patchwork quilt spread on a bed",
   "settings": [
    "bedroom"
@@ -916,7 +850,6 @@
   "synonyms": "racer, race car, racing car",
   "category": "vehicle",
   "clip_label": "race car",
-  "description": "a racing car",
   "detail": "A low racing car with a rear wing and sponsor decals",
   "settings": [
    "street",
@@ -930,7 +863,6 @@
   "synonyms": "radiator",
   "category": "household",
   "clip_label": "radiator",
-  "description": "a home heating radiator under a window",
   "detail": "A white metal heating radiator with vertical fins under a window",
   "settings": [
    "living",
@@ -945,7 +877,6 @@
   "synonyms": "radio, wireless",
   "category": "household",
   "clip_label": "radio",
-  "description": "a portable radio receiver with a tuning dial and antenna",
   "detail": "A portable radio with a speaker grille, a tuning dial and a telescopic antenna",
   "settings": [
    "kitchen",
@@ -959,7 +890,6 @@
   "synonyms": "refrigerator, icebox",
   "category": "household",
   "clip_label": "refrigerator",
-  "description": "a kitchen refrigerator",
   "detail": "A tall kitchen refrigerator",
   "settings": [
    "kitchen"
@@ -972,7 +902,6 @@
   "synonyms": "remote control, remote",
   "category": "handheld",
   "clip_label": "remote control",
-  "description": "a TV remote control",
   "detail": "A black TV remote control with rows of rubber buttons",
   "settings": [
    "living",
@@ -986,7 +915,6 @@
   "synonyms": "restaurant, eating house, eating place, eatery",
   "category": "scene",
   "clip_label": "restaurant",
-  "description": "the dining room of a restaurant with tables",
   "detail": "The dining room of a restaurant with set tables and chairs",
   "settings": []
  },
@@ -997,7 +925,6 @@
   "synonyms": "rocking chair, rocker",
   "category": "household",
   "clip_label": "rocking chair",
-  "description": "a wooden rocking chair",
   "detail": "A wooden rocking chair with curved rockers",
   "settings": [
    "living",
@@ -1011,7 +938,6 @@
   "synonyms": "rule, ruler",
   "category": "handheld",
   "clip_label": "ruler",
-  "description": "a ruler with measurement markings",
   "detail": "A ruler with centimeter and inch markings",
   "settings": [
    "office",
@@ -1025,7 +951,6 @@
   "synonyms": "running shoe",
   "category": "clothing",
   "clip_label": "running shoe",
-  "description": "a running shoe (sneaker)",
   "detail": "A running shoe (sneaker) with laces and a cushioned sole",
   "settings": [
    "closet",
@@ -1040,7 +965,6 @@
   "synonyms": "saltshaker, salt shaker",
   "category": "handheld",
   "clip_label": "salt shaker",
-  "description": "a salt shaker",
   "detail": "A glass salt shaker with a perforated metal cap",
   "settings": [
    "dining",
@@ -1054,7 +978,6 @@
   "synonyms": "sandal",
   "category": "clothing",
   "clip_label": "sandal",
-  "description": "a sandal",
   "detail": "A sandal with straps over the foot",
   "settings": [
    "closet",
@@ -1069,7 +992,6 @@
   "synonyms": "scale, weighing machine",
   "category": "household",
   "clip_label": "weighing scale",
-  "description": "a weighing scale (bathroom scale or kitchen scale)",
   "detail": [
    {
     "text": "A digital bathroom scale",
@@ -1096,7 +1018,6 @@
   "synonyms": "screwdriver",
   "category": "handheld",
   "clip_label": "screwdriver",
-  "description": "a screwdriver",
   "detail": "A screwdriver with a plastic handle and a metal shaft",
   "settings": [
    "garage",
@@ -1110,7 +1031,6 @@
   "synonyms": "seat belt, seatbelt",
   "category": "vehicle",
   "clip_label": "seat belt",
-  "description": "a car seat belt and buckle inside a car",
   "detail": "A car seat belt with its metal buckle",
   "settings": [
    "car"
@@ -1123,7 +1043,6 @@
   "synonyms": "shopping cart",
   "category": "scene",
   "clip_label": "shopping cart",
-  "description": "a metal shopping cart",
   "detail": "A metal shopping cart",
   "settings": [
    "store",
@@ -1137,7 +1056,6 @@
   "synonyms": "shower curtain",
   "category": "household",
   "clip_label": "shower curtain",
-  "description": "a shower curtain on a rod",
   "detail": "A shower curtain hanging from a rod around a bathtub",
   "settings": [
    "bathroom"
@@ -1150,7 +1068,6 @@
   "synonyms": "sliding door",
   "category": "household",
   "clip_label": "sliding door",
-  "description": "a sliding glass patio door",
   "detail": "A sliding glass patio door in a metal frame",
   "settings": [
    "living",
@@ -1164,7 +1081,6 @@
   "synonyms": "lion, king of beasts, Panthera leo",
   "category": "animal",
   "clip_label": "lion",
-  "description": "a lion",
   "detail": "A lion with a thick mane",
   "settings": [
    "zoo"
@@ -1177,7 +1093,6 @@
   "synonyms": "soap dispenser",
   "category": "handheld",
   "clip_label": "soap dispenser",
-  "description": "a liquid soap pump dispenser",
   "detail": "A liquid soap pump dispenser",
   "settings": [
    "bathroom",
@@ -1191,7 +1106,6 @@
   "synonyms": "tiger, Panthera tigris",
   "category": "animal",
   "clip_label": "tiger",
-  "description": "a tiger",
   "detail": "A tiger with orange fur and black stripes",
   "settings": [
    "zoo"
@@ -1204,7 +1118,6 @@
   "synonyms": "sock",
   "category": "clothing",
   "clip_label": "sock",
-  "description": "a pair of socks",
   "detail": "A pair of socks",
   "settings": [
    "bedroom",
@@ -1218,7 +1131,6 @@
   "synonyms": "soccer ball",
   "category": "handheld",
   "clip_label": "soccer ball",
-  "description": "a soccer ball",
   "detail": "A black and white soccer ball",
   "settings": [
    "yard",
@@ -1233,7 +1145,6 @@
   "synonyms": "ice bear, polar bear, Ursus Maritimus, Thalarctos maritimus",
   "category": "animal",
   "clip_label": "polar bear",
-  "description": "a polar bear",
   "detail": "A white polar bear",
   "settings": [
    "zoo"
@@ -1246,7 +1157,6 @@
   "synonyms": "soup bowl",
   "category": "handheld",
   "clip_label": "soup bowl",
-  "description": "a bowl of soup",
   "detail": "A bowl of soup with a spoon",
   "settings": [
    "dining",
@@ -1260,7 +1170,6 @@
   "synonyms": "space heater",
   "category": "household",
   "clip_label": "space heater",
-  "description": "a portable electric space heater",
   "detail": "A small portable electric space heater with glowing heating elements",
   "settings": [
    "living",
@@ -1275,7 +1184,6 @@
   "synonyms": "sports car, sport car",
   "category": "vehicle",
   "clip_label": "sports car",
-  "description": "a sports car",
   "detail": "A low two-door sports car",
   "settings": [
    "street",
@@ -1289,7 +1197,6 @@
   "synonyms": "stage",
   "category": "scene",
   "clip_label": "stage",
-  "description": "a stage in a theater or concert hall",
   "detail": "A stage in a theater with spotlights and curtains",
   "settings": []
  },
@@ -1300,7 +1207,6 @@
   "synonyms": "fly",
   "category": "animal",
   "clip_label": "fly",
-  "description": "a housefly (insect)",
   "detail": "A housefly, a small black insect with clear wings",
   "settings": [
    "window",
@@ -1314,7 +1220,6 @@
   "synonyms": "bee",
   "category": "animal",
   "clip_label": "bee",
-  "description": "a honeybee (insect)",
   "detail": "A honeybee with yellow and black stripes",
   "settings": [
    "garden"
@@ -1327,7 +1232,6 @@
   "synonyms": "stove",
   "category": "household",
   "clip_label": "stove",
-  "description": "a stove (kitchen range or wood-burning stove)",
   "detail": [
    {
     "text": "A kitchen stove with four burners and an oven door",
@@ -1354,7 +1258,6 @@
   "synonyms": "strainer",
   "category": "handheld",
   "clip_label": "strainer",
-  "description": "a kitchen strainer (colander or mesh sieve)",
   "detail": [
    "A metal mesh kitchen strainer with a handle",
    "A metal colander full of holes"
@@ -1370,7 +1273,6 @@
   "synonyms": "studio couch, day bed",
   "category": "household",
   "clip_label": "couch",
-  "description": "a couch (sofa or daybed) with cushions",
   "detail": "A sofa bed (studio couch) with cushions",
   "settings": [
    "living",
@@ -1384,7 +1286,6 @@
   "synonyms": "suit, suit of clothes",
   "category": "clothing",
   "clip_label": "suit",
-  "description": "a man's suit with jacket and trousers",
   "detail": "A man's dark suit, jacket and trousers",
   "settings": [
    "closet",
@@ -1398,7 +1299,6 @@
   "synonyms": "sunglasses, dark glasses, shades",
   "category": "handheld",
   "clip_label": "sunglasses",
-  "description": "a pair of sunglasses",
   "detail": "A pair of sunglasses with dark lenses",
   "settings": [
    "car",
@@ -1413,7 +1313,6 @@
   "synonyms": "sunscreen, sunblock, sun blocker",
   "category": "handheld",
   "clip_label": "sunscreen bottle",
-  "description": "a bottle or tube of sunscreen",
   "detail": "A plastic tube of sunscreen lotion with SPF on the label",
   "settings": [
    "bathroom",
@@ -1428,7 +1327,6 @@
   "synonyms": "sweatshirt",
   "category": "clothing",
   "clip_label": "sweatshirt",
-  "description": "a sweatshirt",
   "detail": "A cotton sweatshirt",
   "settings": [
    "bedroom",
@@ -1442,7 +1340,6 @@
   "synonyms": "swing",
   "category": "scene",
   "clip_label": "swing",
-  "description": "a playground or porch swing",
   "detail": "A swing hanging from chains",
   "settings": [
    "park",
@@ -1456,7 +1353,6 @@
   "synonyms": "table lamp",
   "category": "household",
   "clip_label": "table lamp",
-  "description": "a table lamp",
   "detail": "A table lamp with a shade, switched on",
   "settings": [
    "living",
@@ -1471,7 +1367,6 @@
   "synonyms": "tape player",
   "category": "household",
   "clip_label": "tape player",
-  "description": "a cassette tape player or tape deck",
   "detail": "A cassette tape deck (tape player) with play and stop buttons",
   "settings": [
    "living",
@@ -1485,7 +1380,6 @@
   "synonyms": "teapot",
   "category": "handheld",
   "clip_label": "teapot",
-  "description": "a teapot",
   "detail": "A ceramic teapot with a spout, a handle and a lid",
   "settings": [
    "kitchen",
@@ -1499,7 +1393,6 @@
   "synonyms": "teddy, teddy bear",
   "category": "handheld",
   "clip_label": "teddy bear",
-  "description": "a plush teddy bear",
   "detail": "A brown plush teddy bear",
   "settings": [
    "bedroom",
@@ -1513,7 +1406,6 @@
   "synonyms": "television, television system",
   "category": "household",
   "clip_label": "television",
-  "description": "a television set",
   "detail": "A flat-screen television showing a picture",
   "settings": [
    "living",
@@ -1527,7 +1419,6 @@
   "synonyms": "hog, pig, grunter, squealer, Sus scrofa",
   "category": "animal",
   "clip_label": "pig",
-  "description": "a pig",
   "detail": "A pink pig",
   "settings": [
    "farm"
@@ -1540,7 +1431,6 @@
   "synonyms": "tile roof",
   "category": "scene",
   "clip_label": "tile roof",
-  "description": "a house roof covered in clay tiles",
   "detail": "A house roof covered in curved red clay tiles",
   "settings": []
  },
@@ -1551,7 +1441,6 @@
   "synonyms": "toaster",
   "category": "household",
   "clip_label": "toaster",
-  "description": "a kitchen toaster",
   "detail": "A metal kitchen toaster with two bread slots",
   "settings": [
    "kitchen"
@@ -1564,7 +1453,6 @@
   "synonyms": "toilet seat",
   "category": "household",
   "clip_label": "toilet seat",
-  "description": "a toilet seat and lid",
   "detail": "A white toilet seat and lid on a toilet",
   "settings": [
    "bathroom"
@@ -1577,7 +1465,6 @@
   "synonyms": "trailer truck, tractor trailer, trucking rig, rig, articulated lorry, semi",
   "category": "vehicle",
   "clip_label": "semi truck",
-  "description": "a semi-trailer truck (tractor trailer)",
   "detail": "A semi-trailer truck: a tractor cab pulling a long trailer",
   "settings": [
    "street",
@@ -1591,7 +1478,6 @@
   "synonyms": "tray",
   "category": "handheld",
   "clip_label": "tray",
-  "description": "a serving tray",
   "detail": "A serving tray with a few things on it",
   "settings": [
    "dining",
@@ -1606,7 +1492,6 @@
   "synonyms": "tub, vat",
   "category": "household",
   "clip_label": "tub",
-  "description": "a large open tub or vat",
   "detail": [
    "A large round wooden washtub",
    "A large open plastic storage tub"
@@ -1624,7 +1509,6 @@
   "synonyms": "umbrella",
   "category": "handheld",
   "clip_label": "umbrella",
-  "description": "an umbrella",
   "detail": "An open umbrella",
   "settings": [
    "hallway",
@@ -1638,7 +1522,6 @@
   "synonyms": "upright, upright piano",
   "category": "household",
   "clip_label": "upright piano",
-  "description": "an upright piano",
   "detail": "An upright piano against a wall with its keyboard lid open",
   "settings": [
    "living"
@@ -1651,7 +1534,6 @@
   "synonyms": "vacuum, vacuum cleaner",
   "category": "household",
   "clip_label": "vacuum cleaner",
-  "description": "a vacuum cleaner",
   "detail": "An upright vacuum cleaner",
   "settings": [
    "living",
@@ -1666,7 +1548,6 @@
   "synonyms": "vase",
   "category": "handheld",
   "clip_label": "vase",
-  "description": "a vase",
   "detail": "A ceramic vase with flowers in it",
   "settings": [
    "living",
@@ -1680,7 +1561,6 @@
   "synonyms": "vending machine",
   "category": "scene",
   "clip_label": "vending machine",
-  "description": "a vending machine with snacks or drinks",
   "detail": "A vending machine filled with snacks and drinks",
   "settings": []
  },
@@ -1691,7 +1571,6 @@
   "synonyms": "wall clock",
   "category": "household",
   "clip_label": "wall clock",
-  "description": "a round wall clock",
   "detail": "A round wall clock with hands and numbers, hanging on a wall",
   "settings": [
    "kitchen",
@@ -1706,7 +1585,6 @@
   "synonyms": "wallet, billfold, notecase, pocketbook",
   "category": "handheld",
   "clip_label": "wallet",
-  "description": "a wallet",
   "detail": "A folded leather wallet with cards inside",
   "settings": [
    "dining",
@@ -1721,7 +1599,6 @@
   "synonyms": "wardrobe, closet, press",
   "category": "household",
   "clip_label": "wardrobe",
-  "description": "a wooden wardrobe (armoire) for clothes",
   "detail": "A tall wooden wardrobe (armoire) with two doors",
   "settings": [
    "bedroom"
@@ -1734,7 +1611,6 @@
   "synonyms": "washbasin, handbasin, washbowl, lavabo, wash-hand basin",
   "category": "household",
   "clip_label": "bathroom sink",
-  "description": "a bathroom sink (washbasin) with a faucet",
   "detail": "A white bathroom sink (washbasin) with a faucet",
   "settings": [
    "bathroom"
@@ -1747,7 +1623,6 @@
   "synonyms": "washer, automatic washer, washing machine",
   "category": "household",
   "clip_label": "washing machine",
-  "description": "a washing machine",
   "detail": "A front-loading washing machine with a round glass door",
   "settings": [
    "laundry",
@@ -1762,7 +1637,6 @@
   "synonyms": "water bottle",
   "category": "handheld",
   "clip_label": "water bottle",
-  "description": "a water bottle",
   "detail": "A plastic bottle of drinking water with a label",
   "settings": [
    "kitchen",
@@ -1778,7 +1652,6 @@
   "synonyms": "water jug",
   "category": "handheld",
   "clip_label": "water jug",
-  "description": "a water jug",
   "detail": "A large plastic water jug with a handle",
   "settings": [
    "kitchen",
@@ -1792,7 +1665,6 @@
   "synonyms": "window screen",
   "category": "household",
   "clip_label": "window screen",
-  "description": "a mesh insect screen on a window",
   "detail": "A window with a fine mesh insect screen",
   "settings": [
    "living",
@@ -1807,7 +1679,6 @@
   "synonyms": "window shade",
   "category": "household",
   "clip_label": "window shade",
-  "description": "a roller window shade (blind) partly pulled down",
   "detail": "A window with a roller shade pulled halfway down",
   "settings": [
    "living",
@@ -1821,7 +1692,6 @@
   "synonyms": "Windsor tie",
   "category": "clothing",
   "clip_label": "necktie",
-  "description": "a necktie",
   "detail": "A silk necktie",
   "settings": [
    "closet",
@@ -1835,7 +1705,6 @@
   "synonyms": "wine bottle",
   "category": "handheld",
   "clip_label": "wine bottle",
-  "description": "a bottle of wine",
   "detail": "A glass bottle of wine with a label",
   "settings": [
    "kitchen",
@@ -1850,7 +1719,6 @@
   "synonyms": "wok",
   "category": "handheld",
   "clip_label": "wok",
-  "description": "a wok",
   "detail": "A carbon steel wok with a handle",
   "settings": [
    "kitchen"
@@ -1863,7 +1731,6 @@
   "synonyms": "wooden spoon",
   "category": "handheld",
   "clip_label": "wooden spoon",
-  "description": "a wooden spoon",
   "detail": "A wooden spoon",
   "settings": [
    "kitchen"
@@ -1876,7 +1743,6 @@
   "synonyms": "acoustic guitar",
   "category": "handheld",
   "clip_label": "acoustic guitar",
-  "description": "an acoustic guitar",
   "detail": "An acoustic guitar with a round sound hole",
   "settings": [
    "living",
@@ -1890,7 +1756,6 @@
   "synonyms": "comic book",
   "category": "handheld",
   "clip_label": "comic book",
-  "description": "a comic book",
   "detail": "A comic book with a colorful illustrated cover",
   "settings": [
    "bedroom",
@@ -1905,7 +1770,6 @@
   "synonyms": "street sign",
   "category": "scene",
   "clip_label": "street sign",
-  "description": "a street sign or traffic sign",
   "detail": "A street sign on a metal pole",
   "settings": [
    "street"
@@ -1918,7 +1782,6 @@
   "synonyms": "analog clock",
   "category": "household",
   "clip_label": "analog clock",
-  "description": "an analog clock with hands",
   "detail": "An analog clock with a round face, numbers and hands",
   "settings": [
    "living",
@@ -1933,7 +1796,6 @@
   "synonyms": "menu",
   "category": "handheld",
   "clip_label": "restaurant menu",
-  "description": "a printed restaurant menu",
   "detail": "A printed restaurant menu listing dishes and prices",
   "settings": [
    "restaurant",
@@ -1947,7 +1809,6 @@
   "synonyms": "plate",
   "category": "food",
   "clip_label": "plate of food",
-  "description": "a plate with a main course meal on it",
   "detail": "A plate with a main course meal on it",
   "settings": [
    "dining",
@@ -1961,7 +1822,6 @@
   "synonyms": "ashcan, trash can, garbage can, wastebin, ash bin, ash-bin, ashbin, dustbin, trash barrel, trash bin",
   "category": "household",
   "clip_label": "trash can",
-  "description": "a trash can (garbage bin)",
   "detail": "A trash can (garbage bin) with a lid",
   "settings": [
    "kitchen",
@@ -1977,7 +1837,6 @@
   "synonyms": "book jacket, dust cover, dust jacket, dust wrapper",
   "category": "handheld",
   "clip_label": "book dust jacket",
-  "description": "a hardcover book with a printed dust jacket",
   "detail": "A hardcover book with a glossy printed dust jacket",
   "settings": [
    "living",
@@ -1992,7 +1851,6 @@
   "synonyms": "backpack, back pack, knapsack, packsack, rucksack, haversack",
   "category": "handheld",
   "clip_label": "backpack",
-  "description": "a backpack",
   "detail": "A backpack with zippers and shoulder straps",
   "settings": [
    "hallway",
@@ -2007,7 +1865,6 @@
   "synonyms": "ice cream, icecream",
   "category": "food",
   "clip_label": "ice cream",
-  "description": "ice cream (a cone, cup, or carton)",
   "detail": [
    "An ice cream cone with a scoop of ice cream",
    "A cup of ice cream with a spoon",
@@ -2026,7 +1883,6 @@
   "synonyms": "ballpoint, ballpoint pen, ballpen, Biro",
   "category": "handheld",
   "clip_label": "ballpoint pen",
-  "description": "a ballpoint pen",
   "detail": "A ballpoint pen with a clicker",
   "settings": [
    "office",
@@ -2040,7 +1896,6 @@
   "synonyms": "pretzel",
   "category": "food",
   "clip_label": "pretzel",
-  "description": "a soft or crunchy pretzel",
   "detail": "A large soft pretzel with coarse salt",
   "settings": [
    "kitchen",
@@ -2055,7 +1910,6 @@
   "synonyms": "cheeseburger",
   "category": "food",
   "clip_label": "cheeseburger",
-  "description": "a cheeseburger",
   "detail": "A cheeseburger with melted cheese in a sesame bun",
   "settings": [
    "dining",
@@ -2069,7 +1923,6 @@
   "synonyms": "hotdog, hot dog, red hot",
   "category": "food",
   "clip_label": "hot dog",
-  "description": "a hot dog in a bun",
   "detail": "A hot dog in a bun with mustard",
   "settings": [
    "dining",
@@ -2084,7 +1937,6 @@
   "synonyms": "mashed potato",
   "category": "food",
   "clip_label": "mashed potatoes",
-  "description": "mashed potatoes",
   "detail": "A bowl of mashed potatoes",
   "settings": [
    "dining",
@@ -2098,7 +1950,6 @@
   "synonyms": "broccoli",
   "category": "food",
   "clip_label": "broccoli",
-  "description": "broccoli",
   "detail": "Fresh green broccoli florets",
   "settings": [
    "kitchen",
@@ -2112,7 +1963,6 @@
   "synonyms": "cauliflower",
   "category": "food",
   "clip_label": "cauliflower",
-  "description": "a head of cauliflower",
   "detail": "A whole head of white cauliflower",
   "settings": [
    "kitchen",
@@ -2126,7 +1976,6 @@
   "synonyms": "barrel, cask",
   "category": "household",
   "clip_label": "barrel",
-  "description": "a barrel (wooden cask or plastic drum)",
   "detail": [
    "A wooden barrel (cask) with metal hoops",
    "A blue plastic barrel (drum)"
@@ -2143,7 +1992,6 @@
   "synonyms": "baseball",
   "category": "handheld",
   "clip_label": "baseball",
-  "description": "a baseball",
   "detail": "A white baseball with red stitching",
   "settings": [
    "yard",
@@ -2158,7 +2006,6 @@
   "synonyms": "basketball",
   "category": "handheld",
   "clip_label": "basketball",
-  "description": "a basketball",
   "detail": "An orange basketball",
   "settings": [
    "yard",
@@ -2173,7 +2020,6 @@
   "synonyms": "cucumber, cuke",
   "category": "food",
   "clip_label": "cucumber",
-  "description": "a cucumber",
   "detail": "A green cucumber",
   "settings": [
    "kitchen",
@@ -2187,7 +2033,6 @@
   "synonyms": "artichoke, globe artichoke",
   "category": "food",
   "clip_label": "artichoke",
-  "description": "a globe artichoke",
   "detail": "A green globe artichoke",
   "settings": [
    "kitchen",
@@ -2201,7 +2046,6 @@
   "synonyms": "bell pepper",
   "category": "food",
   "clip_label": "bell pepper",
-  "description": "a bell pepper",
   "detail": [
    "A red bell pepper",
    "A yellow bell pepper",
@@ -2219,7 +2063,6 @@
   "synonyms": "bath towel",
   "category": "household",
   "clip_label": "bath towel",
-  "description": "a bath towel",
   "detail": "A folded bath towel",
   "settings": [
    "bathroom"
@@ -2232,7 +2075,6 @@
   "synonyms": "mushroom",
   "category": "food",
   "clip_label": "mushroom",
-  "description": "mushrooms",
   "detail": "Fresh white button mushrooms",
   "settings": [
    "kitchen",
@@ -2246,7 +2088,6 @@
   "synonyms": "Granny Smith",
   "category": "food",
   "clip_label": "green apple",
-  "description": "a green Granny Smith apple",
   "detail": "A green Granny Smith apple",
   "settings": [
    "kitchen",
@@ -2261,7 +2102,6 @@
   "synonyms": "strawberry",
   "category": "food",
   "clip_label": "strawberry",
-  "description": "strawberries",
   "detail": "Ripe red strawberries",
   "settings": [
    "kitchen",
@@ -2276,7 +2116,6 @@
   "synonyms": "orange",
   "category": "food",
   "clip_label": "orange",
-  "description": "an orange (fruit)",
   "detail": "An orange, the round citrus fruit",
   "settings": [
    "kitchen",
@@ -2291,7 +2130,6 @@
   "synonyms": "lemon",
   "category": "food",
   "clip_label": "lemon",
-  "description": "a lemon",
   "detail": "A yellow lemon",
   "settings": [
    "kitchen",
@@ -2305,7 +2143,6 @@
   "synonyms": "beer bottle",
   "category": "handheld",
   "clip_label": "beer bottle",
-  "description": "a bottle of beer",
   "detail": "A brown glass bottle of beer with a label",
   "settings": [
    "kitchen",
@@ -2320,7 +2157,6 @@
   "synonyms": "pineapple, ananas",
   "category": "food",
   "clip_label": "pineapple",
-  "description": "a pineapple",
   "detail": "A whole pineapple with spiky green leaves",
   "settings": [
    "kitchen",
@@ -2334,7 +2170,6 @@
   "synonyms": "banana",
   "category": "food",
   "clip_label": "banana",
-  "description": "a banana",
   "detail": "A bunch of yellow bananas",
   "settings": [
    "kitchen",
@@ -2349,7 +2184,6 @@
   "synonyms": "bathtub, bathing tub, bath, tub",
   "category": "household",
   "clip_label": "bathtub",
-  "description": "a bathtub",
   "detail": "A white bathtub",
   "settings": [
    "bathroom"
@@ -2362,7 +2196,6 @@
   "synonyms": "pomegranate",
   "category": "food",
   "clip_label": "pomegranate",
-  "description": "a pomegranate",
   "detail": "A red pomegranate",
   "settings": [
    "kitchen",
@@ -2376,7 +2209,6 @@
   "synonyms": "binder, ring-binder",
   "category": "handheld",
   "clip_label": "ring binder",
-  "description": "a ring binder folder",
   "detail": "A ring binder, a hard-cover folder with metal rings holding papers",
   "settings": [
    "office"
@@ -2389,7 +2221,6 @@
   "synonyms": "dough",
   "category": "food",
   "clip_label": "dough",
-  "description": "a ball of raw bread or pizza dough",
   "detail": "A ball of raw bread dough on a floured surface",
   "settings": [
    "kitchen"
@@ -2402,7 +2233,6 @@
   "synonyms": "pizza, pizza pie",
   "category": "food",
   "clip_label": "pizza",
-  "description": "a pizza",
   "detail": "A pizza with melted cheese",
   "settings": [
    "dining",
@@ -2417,7 +2247,6 @@
   "synonyms": "bookcase",
   "category": "household",
   "clip_label": "bookcase",
-  "description": "a bookcase filled with books",
   "detail": "A bookcase full of books",
   "settings": [
    "living",
@@ -2432,7 +2261,6 @@
   "synonyms": "red wine",
   "category": "food",
   "clip_label": "red wine",
-  "description": "a glass of red wine",
   "detail": "A glass of red wine",
   "settings": [
    "dining",
@@ -2446,7 +2274,6 @@
   "synonyms": "espresso",
   "category": "food",
   "clip_label": "espresso",
-  "description": "a small cup of espresso coffee",
   "detail": "A small cup of espresso with crema on top",
   "settings": [
    "kitchen",
@@ -2461,7 +2288,6 @@
   "synonyms": "cup",
   "category": "handheld",
   "clip_label": "cup",
-  "description": "a small drinking cup or teacup",
   "detail": "A small teacup on a saucer",
   "settings": [
    "dining",
@@ -2475,7 +2301,6 @@
   "synonyms": "bow tie, bow-tie, bowtie",
   "category": "clothing",
   "clip_label": "bow tie",
-  "description": "a bow tie",
   "detail": "A bow tie",
   "settings": [
    "closet",
@@ -2489,7 +2314,6 @@
   "synonyms": "bucket, pail",
   "category": "handheld",
   "clip_label": "bucket",
-  "description": "a bucket (pail)",
   "detail": "A plastic bucket with a handle",
   "settings": [
    "garage",
@@ -2504,7 +2328,6 @@
   "synonyms": "buckle",
   "category": "clothing",
   "clip_label": "belt buckle",
-  "description": "a belt buckle",
   "detail": "A metal belt buckle on a leather belt",
   "settings": [
    "bedroom",
@@ -2518,7 +2341,6 @@
   "synonyms": "valley, vale",
   "category": "scene",
   "clip_label": "valley",
-  "description": "a valley landscape with hills and a river",
   "detail": "A valley with green hills and a river",
   "settings": []
  },
@@ -2529,7 +2351,6 @@
   "synonyms": "ballplayer, baseball player",
   "category": "person",
   "clip_label": "baseball player",
-  "description": "a baseball player in uniform",
   "detail": "A baseball player in uniform",
   "settings": []
  },
@@ -2540,7 +2361,6 @@
   "synonyms": "candle, taper, wax light",
   "category": "handheld",
   "clip_label": "candle",
-  "description": "a candle",
   "detail": "A lit candle",
   "settings": [
    "dining",
@@ -2555,7 +2375,6 @@
   "synonyms": "can opener, tin opener",
   "category": "handheld",
   "clip_label": "can opener",
-  "description": "a manual can opener",
   "detail": "A manual can opener",
   "settings": [
    "kitchen"
@@ -2568,7 +2387,6 @@
   "synonyms": "cardigan",
   "category": "clothing",
   "clip_label": "cardigan",
-  "description": "a knitted cardigan sweater",
   "detail": "A knitted cardigan sweater with buttons",
   "settings": [
    "bedroom",
@@ -2582,7 +2400,6 @@
   "synonyms": "car mirror",
   "category": "vehicle",
   "clip_label": "car mirror",
-  "description": "a car side mirror or rear-view mirror",
   "detail": "A car's side mirror",
   "settings": [
    "car",
@@ -2596,7 +2413,6 @@
   "synonyms": "corn",
   "category": "food",
   "clip_label": "ear of corn",
-  "description": "an ear of corn (corn on the cob)",
   "detail": "An ear of corn",
   "settings": [
    "kitchen",
@@ -2610,7 +2426,6 @@
   "synonyms": "carton",
   "category": "handheld",
   "clip_label": "cardboard box",
-  "description": "a cardboard carton (box)",
   "detail": "A brown cardboard box with flaps",
   "settings": [
    "hallway",
@@ -2625,7 +2440,6 @@
   "synonyms": "car wheel",
   "category": "vehicle",
   "clip_label": "car wheel",
-  "description": "a car wheel with tire and hubcap",
   "detail": "A car wheel: a tire on a metal rim",
   "settings": [
    "street",
@@ -2640,7 +2454,6 @@
   "synonyms": "cassette",
   "category": "handheld",
   "clip_label": "cassette tape",
-  "description": "an audio cassette tape",
   "detail": "An audio cassette tape",
   "settings": [
    "living",
@@ -2655,7 +2468,6 @@
   "synonyms": "cassette player",
   "category": "household",
   "clip_label": "cassette player",
-  "description": "a portable cassette player",
   "detail": "A portable cassette player (Walkman) with headphones",
   "settings": [
    "bedroom",
@@ -2670,7 +2482,6 @@
   "synonyms": "CD player",
   "category": "household",
   "clip_label": "CD player",
-  "description": "a CD player",
   "detail": "A CD player with its disc tray open",
   "settings": [
    "living",
@@ -2684,7 +2495,6 @@
   "synonyms": "cellular telephone, cellular phone, cellphone, cell, mobile phone",
   "category": "handheld",
   "clip_label": "mobile phone",
-  "description": "a mobile phone (smartphone)",
   "detail": "A smartphone",
   "settings": [
    "dining",
@@ -2700,7 +2510,6 @@
   "synonyms": "toilet tissue, toilet paper, bathroom tissue",
   "category": "household",
   "clip_label": "toilet paper",
-  "description": "a roll of toilet paper",
   "detail": "A roll of toilet paper",
   "settings": [
    "bathroom"
@@ -2713,7 +2522,6 @@
   "synonyms": "chain",
   "category": "handheld",
   "clip_label": "metal chain",
-  "description": "a metal chain",
   "detail": "A heavy metal chain",
   "settings": [
    "garage",
@@ -2727,7 +2535,6 @@
   "synonyms": "chainlink fence",
   "category": "scene",
   "clip_label": "chain-link fence",
-  "description": "a chain-link fence",
   "detail": "A chain-link fence",
   "settings": []
  },
@@ -2738,7 +2545,6 @@
   "synonyms": "chest",
   "category": "household",
   "clip_label": "storage chest",
-  "description": "a large wooden storage chest with a lid",
   "detail": "A large wooden storage chest with a lid",
   "settings": [
    "bedroom",
@@ -2753,7 +2559,6 @@
   "synonyms": "chiffonier, commode",
   "category": "household",
   "clip_label": "chest of drawers",
-  "description": "a tall chest of drawers (chiffonier)",
   "detail": "A tall chest of drawers",
   "settings": [
    "bedroom"
@@ -2766,7 +2571,6 @@
   "synonyms": "chime, bell, gong",
   "category": "household",
   "clip_label": "wind chime",
-  "description": "a hanging wind chime or set of bells",
   "detail": [
    "A hanging wind chime with metal tubes",
    "A brass hand bell"
@@ -2784,7 +2588,6 @@
   "synonyms": "china cabinet, china closet",
   "category": "household",
   "clip_label": "china cabinet",
-  "description": "a china cabinet with glass doors displaying dishes",
   "detail": "A china cabinet with glass doors displaying plates and cups",
   "settings": [
    "dining",
@@ -2798,7 +2601,6 @@
   "synonyms": "Christmas stocking",
   "category": "household",
   "clip_label": "Christmas stocking",
-  "description": "a Christmas stocking",
   "detail": "A red Christmas stocking with a white cuff",
   "settings": [
    "living"
@@ -2811,7 +2613,6 @@
   "synonyms": "coffee mug",
   "category": "handheld",
   "clip_label": "coffee mug",
-  "description": "a coffee mug",
   "detail": "A ceramic coffee mug",
   "settings": [
    "kitchen",
@@ -2826,7 +2627,6 @@
   "synonyms": "computer keyboard, keypad",
   "category": "household",
   "clip_label": "computer keyboard",
-  "description": "a computer keyboard",
   "detail": "A computer keyboard",
   "settings": [
    "office"

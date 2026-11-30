@@ -19,8 +19,7 @@ def test_every_class_has_a_valid_category_and_prompt():
     for cls in load_classes():
         assert cls["category"] in CATEGORIES, cls["name"]
         prompt, parts = build_prompt(cls, random.Random(0))
-        assert cls["description"] in prompt
-        assert parts["category"] == cls["category"]
+        assert prompt and parts["category"] == cls["category"]
 
 
 def test_wordnet_index_matches_class_order():

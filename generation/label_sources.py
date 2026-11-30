@@ -7,8 +7,7 @@ the same model and class prompts as the filter step, and turns the scores into p
 
 Many VizWiz photos show none of our classes (a page of text, a screen, a blur), yet CLIP still
 picks one, so only confident guesses should be trusted. The report shows, for several confidence
-cut-offs, how many photos pass and how many classes get enough of them; classes that don't get
-enough are the ones text-to-image has to fill.
+cut-offs, how many photos pass and how many classes get enough of them.
 
 Writes, next to sources.jsonl:
     source_labels.jsonl   per photo: best class, its probability, the runner-up and its probability

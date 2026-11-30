@@ -76,7 +76,7 @@ const HINTS: Array<[RegExp, Hint]> = [
   }],
   [/gated repo|401 Client Error|Access to model .* is restricted|Cannot access gated repo/i, {
     title: "Hugging Face refused the model download",
-    fix: ["FLUX.1-dev is gated: accept its license on huggingface.co, then run `uv run hf auth login` on the remote.", "FLUX.1-schnell (the default) needs no login."],
+    fix: ["FLUX.1-schnell needs no login: check the config's model_id.", "For a gated model, accept its license on huggingface.co, then run `uv run hf auth login` on the remote."],
   }],
   [/No space left on device|Not enough free disk space/i, {
     title: "Out of disk space",

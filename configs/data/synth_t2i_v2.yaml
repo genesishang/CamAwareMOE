@@ -1,6 +1,0 @@
-# Text-to-image FLUX.1-schnell images (prompt v2), after the CLIP filter. Split 90/5/5 by image.
-kind: synthetic
-runs: [synthetic/schnell_v2]
-val_frac: 0.05
-test_frac: 0.05
-breakdowns: [origin]

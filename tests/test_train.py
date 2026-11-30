@@ -8,7 +8,7 @@ import torch
 from camawaremoe.models import build_model
 from camawaremoe.train.loop import make_optimizer, make_scheduler, run
 
-T2I = {"name": "fake_t2i", "kind": "synthetic", "runs": ["synthetic/fake_t2i"], "breakdowns": ["origin"]}
+SYNTH = {"name": "fake_synth", "kind": "synthetic", "runs": ["synthetic/fake_synth"], "breakdowns": ["origin"]}
 VIZWIZ = {"name": "vizwiz_cls", "kind": "vizwiz_cls", "images": "vizwiz/images",
           "ground_truth": "vizwiz/classification/ground_truth.json", "breakdowns": ["flaws"]}
 MISSING = {"name": "missing", "kind": "synthetic", "runs": ["synthetic/not_generated"]}
@@ -22,7 +22,7 @@ def experiment(epochs, eval_sets):
                   "batch_size": 8, "optimizer": {"name": "sgd", "lr": 0.01, "backbone_lr_scale": 0.1,
                                                  "momentum": 0.9, "weight_decay": 1.0e-4}},
         "train": {"name": "tiny", "epochs": epochs, "warmup_epochs": 1, "label_smoothing": 0.1, "num_workers": 0},
-        "data": T2I,
+        "data": SYNTH,
         "eval": eval_sets,
     }
 
@@ -37,8 +37,8 @@ def test_train_then_evaluate(fake_data):
     assert epochs_logged(run_dir) == [1]
     assert (run_dir / "best.pt").exists() and (run_dir / "config.yaml").exists()
     vizwiz = json.loads((run_dir / "metrics/vizwiz_cls.json").read_text())
-    assert vizwiz["train_data"] == "fake_t2i" and vizwiz["n"] == 6 and "flaws=BLR" in vizwiz["breakdowns"]
-    assert json.loads((run_dir / "metrics/fake_t2i.json").read_text())["n"] > 0  # its own test split
+    assert vizwiz["train_data"] == "fake_synth" and vizwiz["n"] == 6 and "flaws=BLR" in vizwiz["breakdowns"]
+    assert json.loads((run_dir / "metrics/fake_synth.json").read_text())["n"] > 0  # its own test split
     assert not (run_dir / "done").exists()  # "missing" wasn't scored, so a re-run will try again
 
 
@@ -63,8 +63,8 @@ def test_training_with_degraded_images(fake_data):
     run_dir = fake_data["root"] / "runs/degraded/seed0"
     run(cfg, 0, run_dir, CPU, limit_batches=2, log=lambda s: None)
     assert epochs_logged(run_dir) == [1] and (run_dir / "done").exists()
-    clean = json.loads((run_dir / "metrics/fake_t2i.json").read_text())
-    name = "fake_t2i_degraded_phone_v2_vizwiz_v1"   # named after its damage, so recipes never share a name
+    clean = json.loads((run_dir / "metrics/fake_synth.json").read_text())
+    name = "fake_synth_degraded_phone_v2_vizwiz_v1"   # named after its damage, so recipes never share a name
     degraded = json.loads((run_dir / f"metrics/{name}.json").read_text())
     assert clean["n"] == degraded["n"] > 0 and degraded["dataset"] == name
 
@@ -101,7 +101,7 @@ def test_training_on_the_mix_and_on_es_val_alone(fake_data):
     assert any("Loss over the 2 classes" in line for line in logs)
     assert any("no test images" in line for line in logs)
     assert (fake_data["root"] / "runs/es_only/seed0/done").exists()
-    mix = {"name": "mix", "kind": "mix", "parts": [T2I, es_val], "breakdowns": ["origin"]}
+    mix = {"name": "mix", "kind": "mix", "parts": [SYNTH, es_val], "breakdowns": ["origin"]}
     run({**experiment(1, []), "experiment": "mix", "data": mix}, 0, fake_data["root"] / "runs/mix/seed0", CPU,
         limit_batches=1, log=lambda s: None)
     assert json.loads((fake_data["root"] / "runs/mix/seed0/metrics/mix.json").read_text())["n"] > 0
@@ -139,7 +139,7 @@ def test_a_changed_config_is_refused_not_resumed(fake_data):
         run(changed, 0, run_dir, CPU, limit_batches=1, log=lambda s: None)
     assert "lr: 0.01" in (run_dir / "config.yaml").read_text()   # the record of what ran is kept
     # More epochs and other test sets are fine: they don't change what was trained.
-    run(experiment(2, [VIZWIZ, T2I]), 0, run_dir, CPU, limit_batches=1, log=lambda s: None)
+    run(experiment(2, [VIZWIZ, SYNTH]), 0, run_dir, CPU, limit_batches=1, log=lambda s: None)
     assert epochs_logged(run_dir) == [1, 2]
 
 
@@ -148,8 +148,8 @@ def test_a_finished_run_is_scored_on_a_new_test_set_without_retraining(fake_data
     run(experiment(0, [VIZWIZ]), 0, run_dir, CPU, log=lambda s: None)
     assert (run_dir / "done").exists()
     logs = []
-    run(experiment(0, [VIZWIZ, T2I]), 0, run_dir, CPU, log=logs.append)
-    assert (run_dir / "metrics/fake_t2i.json").exists() and (run_dir / "done").exists()
+    run(experiment(0, [VIZWIZ, SYNTH]), 0, run_dir, CPU, log=logs.append)
+    assert (run_dir / "metrics/fake_synth.json").exists() and (run_dir / "done").exists()
     assert not any(line.startswith("Already done") for line in logs)
 
 
@@ -177,5 +177,5 @@ def test_camera_sim_only_recipe_trains(fake_data):
     cfg["train"] = {**cfg["train"], "camera_sim": load_piece("sim", "phone_v2")}
     run_dir = fake_data["root"] / "runs/camsim/seed0"
     run(cfg, 0, run_dir, CPU, limit_batches=1, log=lambda s: None)
-    assert (run_dir / "metrics/fake_t2i_degraded_phone_v2.json").exists() and (run_dir / "done").exists()
+    assert (run_dir / "metrics/fake_synth_degraded_phone_v2.json").exists() and (run_dir / "done").exists()
 

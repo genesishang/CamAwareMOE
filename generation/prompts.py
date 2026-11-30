@@ -1,203 +1,20 @@
-"""Compositional prompts for VizWiz-style photos.
+"""Prompts for img2img from real VizWiz photos.
 
-VizWiz images are casual phone snapshots of everyday things at home. Each prompt combines
-the class description with a camera style, a composition and setting suited to the class
-category, and a lighting condition. Degradations (blur, darkness, rotation, heavy cropping,
-occlusion) are deliberately NOT prompted for; they are applied later in code.
+The source photo already brings the phone-camera look, lighting and quality issues, so a prompt
+only says what should be in the picture: the class's detailed visual description, a composition
+suited to its category, and one setting chosen from the class's own plausible settings. Animal,
+vehicle, person and scene forms are weighted toward the ones diffusion models render reliably.
+Degradations (blur, darkness, rotation, heavy cropping, occlusion) are not prompted for.
+
+Prompt versions are frozen: changing what a version draws from the rng, or in what order,
+changes every manifest built with it, so a run in progress could no longer resume. A new prompt
+style is a new version in PROMPT_BUILDERS, picked with `prompt_version` in the config. Versions
+1 and 2 were text-to-image and are retired; 3 is the img2img prompt.
 """
 
-CAMERA = [
-    "casual smartphone photo of",
-    "amateur snapshot of",
-    "phone camera picture of",
-    "quick unposed phone photo of",
-    "everyday photo taken with a phone of",
-]
-
-INDOOR_LIGHT = [
-    "overhead ceiling light",
-    "soft window light",
-    "warm lamp light",
-    "cool fluorescent light",
-    "mixed daylight and indoor light",
-]
-
-OUTDOOR_LIGHT = ["daylight", "overcast sky", "late afternoon sun", "bright midday sun"]
-
-HOME_SURFACES = [
-    "on a kitchen counter", "on a wooden table", "on a bedspread", "on a desk",
-    "on a bathroom counter", "on a carpeted floor", "on a couch cushion", "on a car seat",
-    "on a store shelf", "on a cluttered dining table",
-]
-
-# (composition, setting choices, lighting choices) per category.
-COMPOSITIONS = {
-    "handheld": [
-        "held up in one hand close to the camera",
-        "held in a hand, slightly off-center",
-        "close-up filling most of the frame",
-        "seen from above",
-        "next to everyday household clutter",
-        "at a slight angle",
-    ],
-    "household": [
-        "photographed from a few feet away",
-        "close-up of part of it",
-        "seen from standing height",
-        "at an angle, slightly off-center",
-        "with ordinary household clutter around it",
-    ],
-    "clothing": [
-        "folded on a bed",
-        "lying on the floor",
-        "hanging on a hanger",
-        "held up in front of the camera",
-        "on a chair",
-        "in an open drawer",
-    ],
-    "food": [
-        "on a plate on a kitchen table",
-        "held in a hand",
-        "on a cutting board",
-        "in a takeout container",
-        "on a counter next to groceries",
-        "close-up filling most of the frame",
-    ],
-}
-
 FOOTWEAR = {630, 770, 774}  # slip-on shoe, running shoe, sandal
-FOOTWEAR_COMPOSITIONS = [
-    "on the floor by the front door",
-    "on a shoe rack",
-    "held up in a hand",
-    "worn on a foot, seen from above",
-    "in an open shoe box",
-    "next to other shoes on a closet floor",
-]
-
-HOUSEHOLD_SETTINGS = [
-    "in an ordinary lived-in home", "in a small apartment", "in a cluttered room",
-    "in a modest house",
-]
-
-# Real-animal settings; animals also appear as toys, figurines and pictures (VizWiz has all).
-ANIMAL_REAL = {
-    291: "at a zoo", 292: "at a zoo", 296: "at a zoo",
-    341: "on a farm",
-    308: "sitting on a windowsill",
-    309: "on a flower in a garden",
-}
-# (form, whether to place it on a household surface)
-ANIMAL_FORMS = [
-    ("real", False),
-    ("a plush toy of {d}", True),
-    ("a small figurine of {d}", True),
-    ("a picture of {d} on a TV screen in a living room", False),
-    ("an illustration of {d} on product packaging", True),
-    ("a photo of {d} in an open book or magazine", False),
-]
-
-SCENE_VIEWS = [
-    "seen from eye level",
-    "wide view",
-    "partial view",
-    "taken while walking past",
-]
 SCENE_INDOOR = {582, 624, 762, 819, 886}  # grocery store, library, restaurant, stage, vending machine
-SCENE_MEDIA = ["shown on a TV screen", "in a printed photo on a fridge door"]
-
 VEHICLE_TOY_OK = {717, 751, 817, 867}  # whole vehicles; parts (mirror, wheel, seat belt) excluded
-VEHICLE_REAL = [
-    "parked on a residential street", "in a parking lot", "in a driveway",
-    "driving past on a road",
-]
-VEHICLE_PART = [
-    "seen from inside the car", "close-up", "seen from standing next to the car",
-]
-
-PERSON_FORMS = [
-    "{d} on a baseball field during a game",
-    "{d} shown on a TV screen in a living room",
-    "{d} on a trading card held in a hand",
-    "{d} on a poster on a bedroom wall",
-]
-
-
-def build_prompt(cls, rng):
-    """Return (prompt, components) for one image of `cls`, using random.Random `rng`."""
-    d = cls["description"]
-    cat = cls["category"]
-    camera = rng.choice(CAMERA)
-    light = rng.choice(INDOOR_LIGHT)
-    c = {"category": cat, "camera": camera}
-
-    if cat == "handheld":
-        comp = rng.choice(COMPOSITIONS["handheld"])
-        setting = rng.choice(HOME_SURFACES)
-        body = f"{d}, {comp}, {setting}"
-    elif cat in ("household", "clothing", "food"):
-        options = FOOTWEAR_COMPOSITIONS if cls["imagenet_idx"] in FOOTWEAR else COMPOSITIONS[cat]
-        comp = rng.choice(options)
-        setting = rng.choice(HOUSEHOLD_SETTINGS)
-        body = f"{d}, {comp}, {setting}"
-    elif cat == "animal":
-        form, on_surface = rng.choice(ANIMAL_FORMS)
-        comp, setting = form, None
-        if form == "real":
-            body = f"{d} {ANIMAL_REAL[cls['imagenet_idx']]}"
-            light = rng.choice(OUTDOOR_LIGHT) if cls["imagenet_idx"] != 308 else light
-        elif on_surface:
-            setting = rng.choice(HOME_SURFACES)
-            body = f"{form.format(d=d)}, {setting}"
-        else:
-            body = form.format(d=d)
-    elif cat == "scene":
-        comp = rng.choice(SCENE_VIEWS)
-        setting = None
-        indoor = cls["imagenet_idx"] in SCENE_INDOOR
-        if rng.random() < 0.1:  # occasionally a picture of the scene, as in VizWiz
-            media = rng.choice(SCENE_MEDIA)
-            body = f"{d}, {media}"
-            comp = media
-        else:
-            body = f"{d}, {comp}"
-            light = light if indoor else rng.choice(OUTDOOR_LIGHT)
-    elif cat == "vehicle":
-        setting = None
-        if cls["imagenet_idx"] in VEHICLE_TOY_OK:
-            if rng.random() < 0.15:
-                comp = "toy model"
-                body = f"a toy model of {d}, {rng.choice(HOME_SURFACES)}"
-            else:
-                comp = rng.choice(VEHICLE_REAL)
-                body = f"{d}, {comp}"
-                light = rng.choice(OUTDOOR_LIGHT)
-        else:
-            comp = rng.choice(VEHICLE_PART)
-            body = f"{d}, {comp}"
-            light = rng.choice(OUTDOOR_LIGHT)
-    elif cat == "person":
-        comp = rng.choice(PERSON_FORMS)
-        setting = None
-        body = comp.format(d=d)
-        if "field" in comp:
-            light = rng.choice(OUTDOOR_LIGHT)
-    else:
-        raise ValueError(f"unknown category {cat!r} for {cls['name']}")
-
-    c.update(composition=comp, setting=setting, lighting=light)
-    return f"{camera} {body}, {light}.", c
-
-
-# ---------------------------------------------------------------------------------------------
-# Prompt version 2: subject first, per-class detail and plausible settings.
-#
-# v1 (above) leads with the camera style and stacks clutter/setting/lighting phrases, which can
-# crowd out the object. v2 puts the class's detailed visual description first, adds a single
-# setting chosen from the class's own plausible settings, and ends with the photo style. Animal,
-# vehicle, person and scene forms are weighted toward the ones diffusion models render reliably.
-# v1 is kept unchanged so manifests (and runs in progress) built with it stay reproducible.
-# ---------------------------------------------------------------------------------------------
 
 # Each setting key has "room" phrases (for large things: "in a kitchen") and "surface" phrases
 # (for things that sit on something: "on a kitchen counter").
@@ -228,14 +45,7 @@ SETTINGS = {
 }
 OUTDOOR_SETTINGS = {"street", "yard", "parking", "park", "garden", "zoo", "farm"}
 
-CAMERA_V2 = [
-    "Casual smartphone photo",
-    "Amateur phone snapshot",
-    "Unposed phone camera picture",
-    "Everyday photo taken with a phone",
-]
-
-COMPOSITIONS_V2 = {
+COMPOSITIONS = {
     "handheld": ["held in one hand", "held up close to the camera", "close-up", "seen from above",
                  "at a slight angle", "on its own"],
     "household": ["seen from a few feet away", "seen from standing height", "close-up of the front",
@@ -243,10 +53,10 @@ COMPOSITIONS_V2 = {
     "clothing": ["folded", "laid flat", "hanging on a hanger", "held up in front of the camera"],
     "food": ["on a plate", "held in a hand", "on a cutting board", "close-up", "seen from above"],
 }
-FOOTWEAR_V2 = ["on the floor", "on a shoe rack", "held up in a hand", "worn on a foot, seen from above"]
+FOOTWEAR_COMPOSITIONS = ["on the floor", "on a shoe rack", "held up in a hand", "worn on a foot, seen from above"]
 
 # (form template, weight, whether to add a household setting). {label} = clip_label.
-ANIMAL_FORMS_V2 = [
+ANIMAL_FORMS = [
     ("real", 0.6, False),
     ("A plush toy {label}", 0.15, True),
     ("A small plastic {label} figurine", 0.1, True),
@@ -256,8 +66,8 @@ ANIMAL_FORMS_V2 = [
 ]
 TOY_SURFACES = ["kitchen", "living", "bedroom", "office"]
 
-SCENE_VIEWS_V2 = ["seen from eye level", "wide view", "seen while walking past"]
-PERSON_FORMS_V2 = [
+SCENE_VIEWS = ["seen from eye level", "wide view", "seen while walking past"]
+PERSON_FORMS = [
     ("{d} on a baseball field during a game", 0.55),
     ("A TV screen in a living room showing {d_lower} during a game", 0.2),
     ("A baseball trading card showing {d_lower}, held in a hand", 0.15),
@@ -286,34 +96,47 @@ def _detail(cls, rng):
     return d, cls["settings"]
 
 
-def _setting(keys, rng, kind, settings=SETTINGS):
+def _setting(keys, rng, kind, settings):
     """(phrase, outdoor?) for one of the given setting keys; kind is "room" or "surface"."""
     key = rng.choice(keys)
     options = settings[key]
     return rng.choice(options.get(kind) or options["room"]), key in OUTDOOR_SETTINGS
 
 
-def _subject_v2(cls, rng, settings=SETTINGS):
-    """(subject, components) for one image of `cls`: the v2 prompt without its photo-style ending.
+BEE = 309
+GUITARS = {402, 546}  # acoustic, electric
 
-    Camera and lighting are drawn here too, in v2's original order, so v2 prompts stay identical.
-    """
+
+def _class_settings(cls):
+    """SETTINGS minus the phrases that don't fit this class:
+    only a bee sits "on a flower"; clothing and guitars go on the bed, not on a bedside table."""
+    settings = {k: dict(v) for k, v in SETTINGS.items()}
+    if cls["imagenet_idx"] != BEE:
+        settings["garden"]["room"] = ["in a garden"]
+    if cls["category"] == "clothing" or cls["imagenet_idx"] in GUITARS:
+        settings["bedroom"]["surface"] = ["on a bed"]
+    return settings
+
+
+def build_prompt(cls, rng):
+    """Return (prompt, components) for one image of `cls` (prompt version 3), using random.Random `rng`."""
+    settings = _class_settings(cls)
     cat = cls["category"]
     idx = cls["imagenet_idx"]
     detail, keys = _detail(cls, rng)
-    camera = rng.choice(CAMERA_V2)
+    rng.randrange(4)  # retired camera-style draw: kept so the rng sequence (and every manifest) is unchanged
     outdoor = False
     setting = None
 
     if cat in ("handheld", "household", "clothing", "food"):
-        options = FOOTWEAR_V2 if idx in FOOTWEAR else COMPOSITIONS_V2[cat]
+        options = FOOTWEAR_COMPOSITIONS if idx in FOOTWEAR else COMPOSITIONS[cat]
         comp = rng.choice(options)
         # Large household things and footwear "on the floor" need a room; the rest sit on surfaces.
         kind = "room" if cat == "household" or idx in FOOTWEAR else "surface"
         setting, outdoor = _setting(keys, rng, kind, settings)
         subject = f"{detail}, clearly visible, {comp}, {setting}"
     elif cat == "animal":
-        form, _, on_surface = _weighted(rng, ANIMAL_FORMS_V2)
+        form, _, on_surface = _weighted(rng, ANIMAL_FORMS)
         comp = form
         if form == "real":
             setting, outdoor = _setting(keys, rng, "room" if idx != 308 else "surface", settings)
@@ -330,7 +153,7 @@ def _subject_v2(cls, rng, settings=SETTINGS):
             comp = "shown on a TV screen"
             subject = f"A TV screen in a living room showing {detail[0].lower() + detail[1:]}"
         else:
-            comp = rng.choice(SCENE_VIEWS_V2)
+            comp = rng.choice(SCENE_VIEWS)
             subject = f"{detail}, {comp}"
             if keys:
                 setting, outdoor = _setting(keys, rng, "room", settings)
@@ -349,53 +172,17 @@ def _subject_v2(cls, rng, settings=SETTINGS):
             subject = f"{detail}, clearly visible, {comp}, {setting}"
             outdoor = outdoor or idx in VEHICLE_TOY_OK
     elif cat == "person":
-        form, _ = _weighted(rng, PERSON_FORMS_V2)
+        form, _ = _weighted(rng, PERSON_FORMS)
         comp = form
         subject = form.format(d=detail, d_lower=detail[0].lower() + detail[1:])
         outdoor = "field" in form
     else:
         raise ValueError(f"unknown category {cat!r} for {cls['name']}")
 
-    light = rng.choice(OUTDOOR_LIGHT if outdoor else INDOOR_LIGHT)
-    parts = {"version": 2, "category": cat, "detail": detail, "composition": comp,
-             "setting": setting, "camera": camera, "lighting": light}
-    return subject, parts
+    rng.randrange(4 if outdoor else 5)  # retired lighting draw (4 outdoor / 5 indoor phrases), as above
+    parts = {"version": 3, "category": cat, "detail": detail, "composition": comp,
+             "setting": setting, "camera": None, "lighting": None}
+    return f"{subject}.", parts
 
 
-def build_prompt_v2(cls, rng):
-    """Return (prompt, components) for one image of `cls` (prompt version 2)."""
-    subject, parts = _subject_v2(cls, rng)
-    return f"{subject}. {parts['camera']}, {parts['lighting']}.", parts
-
-
-# ---------------------------------------------------------------------------------------------
-# Prompt version 3: for image-to-image from real VizWiz photos.
-#
-# The source photo already brings the phone-camera look, lighting and quality issues, so the
-# prompt only says what should be in the picture: v2's subject and setting, without the camera
-# style and lighting phrases (which would compete with the source image).
-# ---------------------------------------------------------------------------------------------
-
-
-BEE = 309
-GUITARS = {402, 546}  # acoustic, electric
-
-
-def _settings_v3(cls):
-    """v2's setting phrases, minus the ones that don't fit this class (v2 itself is frozen):
-    only a bee sits "on a flower"; clothing and guitars go on the bed, not on a bedside table."""
-    settings = {k: dict(v) for k, v in SETTINGS.items()}
-    if cls["imagenet_idx"] != BEE:
-        settings["garden"]["room"] = ["in a garden"]
-    if cls["category"] == "clothing" or cls["imagenet_idx"] in GUITARS:
-        settings["bedroom"]["surface"] = ["on a bed"]
-    return settings
-
-
-def build_prompt_v3(cls, rng):
-    """Return (prompt, components) for one img2img image of `cls` (prompt version 3)."""
-    subject, parts = _subject_v2(cls, rng, _settings_v3(cls))
-    return f"{subject}.", {**parts, "version": 3, "camera": None, "lighting": None}
-
-
-PROMPT_BUILDERS = {1: build_prompt, 2: build_prompt_v2, 3: build_prompt_v3}
+PROMPT_BUILDERS = {3: build_prompt}

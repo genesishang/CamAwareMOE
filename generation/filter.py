@@ -140,7 +140,7 @@ def select(rows, emb, text, class_pos, top_k, threshold, quota):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--config", help="YAML config (default: configs/generate/schnell.yaml)")
+    p.add_argument("--config", help="YAML config (default: configs/generate/schnell_i2i.yaml)")
     p.add_argument("--pilot", action="store_true")
     p.add_argument("--no-move", action="store_true", help="score and report only; don't move files")
     args = p.parse_args()

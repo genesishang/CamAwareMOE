@@ -144,9 +144,3 @@ def test_manifest_without_sources_explains(vizwiz):
     with pytest.raises(SystemExit, match="Run: python -m generation.sources"):
         build_manifest(cfg, pilot=True)
 
-
-def test_text2img_config_has_no_sources_step(monkeypatch, capsys):
-    monkeypatch.setattr(sys, "argv", ["sources", "--config", "configs/generate/schnell_v2.yaml"])
-    sources.main()
-    assert "Not an img2img config" in capsys.readouterr().out
-    assert "source_id" not in build_manifest(load_generation_config("configs/generate/schnell_v2.yaml"), True)[0]

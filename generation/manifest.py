@@ -1,14 +1,13 @@
-"""Write the full list of images to generate (id, class, prompt, seed, guidance) up front.
+"""Write the full list of images to generate (id, class, prompt, seed, source, strength) up front.
 
 Every image is fully specified before any GPU work, so runs are reproducible and resuming
 after a crash just means skipping ids whose image file already exists.
 
-    python -m generation.manifest --pilot     # 5 classes x 10 images
+    python -m generation.manifest --pilot     # the config's pilot classes only
     python -m generation.manifest             # all 200 classes
 
-For img2img configs (mode: img2img) each row also gets a source photo and a strength. Sources
-are dealt out in shuffled rounds, so every source is used about equally often; run the sources
-step first.
+Each row gets a source photo and a strength. Sources are dealt out in shuffled rounds, so every
+source is used about equally often; run the sources step first.
 """
 
 import argparse
@@ -20,7 +19,7 @@ from collections import Counter
 from camawaremoe.classes import class_dir_name, load_classes
 from camawaremoe.utils.io import read_jsonl, write_jsonl
 
-from .common import is_img2img, load_generation_config, run_dir
+from .common import load_generation_config, run_dir
 from .prompts import PROMPT_BUILDERS
 from .sources import load_sources
 
@@ -51,29 +50,33 @@ def build_manifest(cfg, pilot):
     else:
         per_class = math.ceil(cfg["kept_per_class"] * cfg["overgenerate_factor"])
 
-    version = cfg.get("prompt_version", 1)  # 1 = original prompts (kept for reproducibility)
-    if version not in PROMPT_BUILDERS:
-        sys.exit(f"Unknown prompt_version {version}; available: {sorted(PROMPT_BUILDERS)}")
-    build_prompt = PROMPT_BUILDERS[version]
-    deal = SourceDealer(load_sources(cfg), cfg["seed"]) if is_img2img(cfg) else None
+    prompt_builder(cfg)  # fail on an unknown prompt_version before the sources are read
+    deal = SourceDealer(load_sources(cfg), cfg["seed"])
     rows = []
     # Interleave classes (k-major order) so a partially finished run is still balanced.
     for k in range(per_class):
         for ci, cls in enumerate(classes):
-            src = deal(k * len(classes) + ci) if deal else None
+            src = deal(k * len(classes) + ci)
             # String seeding is deterministic across Python processes and versions.
             rows.append(make_row(cfg, cls, f"{cfg['seed']}:{cls['imagenet_idx']}:{k}",
-                                 f"{cls['imagenet_idx']:03d}_{k:04d}", build_prompt, src))
+                                 f"{cls['imagenet_idx']:03d}_{k:04d}", src))
     return rows
 
 
-def make_row(cfg, cls, seed_key, image_id, build_prompt, src=None, strengths=None):
+def prompt_builder(cfg):
+    version = cfg["prompt_version"]
+    if version not in PROMPT_BUILDERS:
+        sys.exit(f"Unknown prompt_version {version}; available: {sorted(PROMPT_BUILDERS)}")
+    return PROMPT_BUILDERS[version]
+
+
+def make_row(cfg, cls, seed_key, image_id, src, strengths=None):
     """One image's spec. seed_key seeds everything random about it (prompt, seed, guidance,
-    strength); src is its img2img source photo (None for text-to-image)."""
+    strength); src is its source photo."""
     lo, hi = cfg["guidance_range"]
     rng = random.Random(seed_key)
-    prompt, parts = build_prompt(cls, rng)
-    row = {
+    prompt, parts = prompt_builder(cfg)(cls, rng)
+    return {
         "id": image_id,
         "class": cls["name"],
         "imagenet_idx": cls["imagenet_idx"],
@@ -86,23 +89,19 @@ def make_row(cfg, cls, seed_key, image_id, build_prompt, src=None, strengths=Non
         "width": cfg["width"],
         "height": cfg["height"],
         "image_path": f"images/{class_dir_name(cls)}/{image_id}.jpg",
+        "mode": "img2img",
+        "strength": rng.choice(strengths or cfg["strengths"]),
+        "source_id": src["id"],
+        "source_image": src["file"],  # relative to the sources folder
+        "source_split": src["split"],
+        "source_flaws": src["flaws"],
+        "source_unrecognizable": src["unrecognizable"],
     }
-    if src:
-        row.update({
-            "mode": "img2img",
-            "strength": rng.choice(strengths or cfg["strengths"]),
-            "source_id": src["id"],
-            "source_image": src["file"],  # relative to the sources folder
-            "source_split": src["split"],
-            "source_flaws": src["flaws"],
-            "source_unrecognizable": src["unrecognizable"],
-        })
-    return row
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--config", help="YAML config (default: configs/generate/schnell.yaml)")
+    p.add_argument("--config", help="YAML config (default: configs/generate/schnell_i2i.yaml)")
     p.add_argument("--pilot", action="store_true")
     p.add_argument("--force", action="store_true",
                    help="overwrite an existing manifest that differs (changes prompts/seeds of a run in progress)")

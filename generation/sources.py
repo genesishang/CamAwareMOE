@@ -16,7 +16,7 @@ each flaw (0-5 of 5 annotators): BLR blur, BRT too bright, DRK too dark, FRM fra
 obstruction, ROT rotation, OTH other, NON no flaws. Thresholding votes into labels is left to
 the data loaders.
 
-The manifest step reads sources.jsonl, so prepare sources before building an img2img manifest.
+The manifest step reads sources.jsonl, so prepare sources before building a manifest.
 Re-running with an unchanged config does nothing.
 
     python -m generation.sources --config configs/generate/schnell_i2i.yaml
@@ -36,7 +36,7 @@ from tqdm import tqdm
 from camawaremoe.utils.io import read_jsonl, write_jsonl
 from camawaremoe.utils.paths import resolve_data_path
 
-from .common import is_img2img, load_generation_config, sources_dir
+from .common import load_generation_config, sources_dir
 
 FLAW_CODES = {"BLR", "BRT", "DRK", "FRM", "NON", "OBS", "OTH", "ROT"}
 FLAT_STD = 4.0  # thumbnail brightness std (0-255) below which a photo counts as near-blank
@@ -164,7 +164,7 @@ def load_sources(cfg):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--config", help="YAML config (default: configs/generate/schnell.yaml)")
+    p.add_argument("--config", help="YAML config (default: configs/generate/schnell_i2i.yaml)")
     p.add_argument("--force", action="store_true",
                    help="rebuild even though sources.jsonl exists from different settings")
     p.add_argument("--no-exclusion", action="store_true",
@@ -174,9 +174,6 @@ def main():
     args = p.parse_args()
 
     cfg = load_generation_config(args.config)
-    if not is_img2img(cfg):
-        print("Not an img2img config (mode is not img2img): no sources to prepare.")
-        return
     scfg = cfg["sources"]
     out = sources_dir(cfg)
     settings = {"sources": scfg, "size": cfg["width"], "exclusion": not args.no_exclusion}

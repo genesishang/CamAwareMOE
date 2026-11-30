@@ -1,8 +1,8 @@
 """The 200 VizWiz-Classification classes: the shared label space for every dataset.
 
 Each entry has the ImageNet-1k index (`imagenet_idx`), WordNet id, ImageNet name and
-synonyms, plus hand-written fields used by generation: `category`, a disambiguated
-visual `description`, and a short `clip_label`.
+synonyms, plus hand-written fields used by generation: `category`, a disambiguated visual
+`detail` with plausible `settings` (the img2img prompts), and a short `clip_label`.
 
 Every dataset (synthetic, ImageNet subset, Tiny ImageNet, VizWiz) must map its labels into
 this space. Note Tiny ImageNet's 200 classes are a different set and only partly overlap.

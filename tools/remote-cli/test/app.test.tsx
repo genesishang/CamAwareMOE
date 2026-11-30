@@ -8,7 +8,7 @@ import { App } from "../src/app.js";
 import type { RemoteConfig } from "../src/config.js";
 import type { Result, Runner } from "../src/ssh.js";
 
-const cfg: RemoteConfig = { user: "robel", host: "10.0.0.5", port: 8092, remoteDir: "diffusion", genConfig: "configs/generate/schnell.yaml" };
+const cfg: RemoteConfig = { user: "robel", host: "10.0.0.5", port: 8092, remoteDir: "diffusion", genConfig: "configs/generate/schnell_i2i.yaml" };
 const tick = (ms = 120) => new Promise((r) => setTimeout(r, ms));
 
 /** Render and always unmount, even if the test fails (a mounted UI keeps the process alive). */
@@ -193,7 +193,7 @@ test("Download previews, confirms, copies with a progress bar and offers to open
   const path = await import("node:path");
   const localRoot = fs.mkdtempSync(path.join(os.tmpdir(), "camaware-dl-"));
   process.env.CAMAWAREMOE_DATA_ROOT = localRoot;
-  const remoteRun = "/home/robel/diffusion/data/synthetic/schnell_v1";
+  const remoteRun = "/home/robel/diffusion/data/synthetic/schnell_i2i_v1";
   const { runner, calls } = fakeRunner(true, (c) => {
     if (c.remote.includes("data_root")) {
       return { code: 0, output: JSON.stringify({ project: "/home/robel/diffusion", dataRoot: "/home/robel/diffusion/data", full: remoteRun, pilot: `${remoteRun}/pilot` }) + "\n" };
@@ -215,7 +215,7 @@ test("Download previews, confirms, copies with a progress bar and offers to open
   assert.match(frame, /Download 3 file\(s\) \(~3 KB\) to .*images\? .*\(1 already there\)/s);
   const rsyncCalls = () => calls.filter((c) => c.cmd === "rsync");
   assert.equal(rsyncCalls().length, 1); // dry run only
-  assert.match(rsyncCalls()[0].remote, /-n .*robel@10\.0\.0\.5:\/home\/robel\/diffusion\/data\/synthetic\/schnell_v1\/images\//);
+  assert.match(rsyncCalls()[0].remote, /-n .*robel@10\.0\.0\.5:\/home\/robel\/diffusion\/data\/synthetic\/schnell_i2i_v1\/images\//);
   ui.stdin.write("y");
   await tick(250);
   frame = ui.lastFrame()!;
@@ -224,7 +224,7 @@ test("Download previews, confirms, copies with a progress bar and offers to open
   assert.equal(rsyncCalls().length, 2);
   ui.stdin.write("y"); // open the folder
   await tick();
-  assert.equal(opened, path.join(localRoot, "synthetic", "schnell_v1", "images"));
+  assert.equal(opened, path.join(localRoot, "synthetic", "schnell_i2i_v1", "images"));
   assert.ok(fs.existsSync(opened!));
   delete process.env.CAMAWAREMOE_DATA_ROOT;
   fs.rmSync(localRoot, { recursive: true, force: true });
@@ -232,7 +232,7 @@ test("Download previews, confirms, copies with a progress bar and offers to open
 
 test("Download warns when the filter hasn't been applied", async (t) => {
   const { runner, calls } = fakeRunner(true, (c) => {
-    if (c.remote.includes("data_root")) return { code: 0, output: '{"project":"/p","dataRoot":"/p/data","full":"/p/data/synthetic/schnell_v1","pilot":"/p/data/synthetic/schnell_v1/pilot"}\n' };
+    if (c.remote.includes("data_root")) return { code: 0, output: '{"project":"/p","dataRoot":"/p/data","full":"/p/data/synthetic/schnell_i2i_v1","pilot":"/p/data/synthetic/schnell_i2i_v1/pilot"}\n' };
     if (c.remote.includes("KIND=")) return { code: 0, output: "KIND=dir\nCOUNT=115000\nBYTES=10000000000\n" };
     if (c.remote.includes("progress.json")) return { code: 0, output: '"state": "running"\n' };
     return { code: 0, output: "" };
@@ -255,7 +255,7 @@ test("Download warns when the filter hasn't been applied", async (t) => {
 /** Download → Synthetic set: a fake remote with these SET= lines; rsync answers with `copied` files. */
 function syntheticRemote(sets: string[], copied = ["images/898_water_bottle/a.jpg", "metadata.jsonl"]) {
   return fakeRunner(true, (c) => {
-    if (c.remote.includes("data_root")) return { code: 0, output: '{"project":"/p","dataRoot":"/p/data","full":"/p/data/synthetic/schnell_v1","pilot":"/p/data/synthetic/schnell_v1/pilot"}\n' };
+    if (c.remote.includes("data_root")) return { code: 0, output: '{"project":"/p","dataRoot":"/p/data","full":"/p/data/synthetic/schnell_i2i_v1","pilot":"/p/data/synthetic/schnell_i2i_v1/pilot"}\n' };
     if (c.remote.includes("SET=")) return { code: 0, output: sets.map((s) => `SET=${s}`).join("\n") + "\n" };
     if (c.remote.includes("KIND=")) return { code: 0, output: "KIND=dir\nCOUNT=2\nBYTES=2048\n" };
     if (c.cmd === "rsync") return { code: 0, output: ["./", ...copied].join("\n") + "\n" };
@@ -634,7 +634,7 @@ test("Filter → Top up plans first, then starts in the generation tmux session"
   await tick(250);
   const dry = calls.find((c) => c.remote.includes("--dry-run"));
   assert.ok(dry, "planned with a dry run first");
-  assert.match(dry.remote, /generation\.topup --config .*schnell\.yaml.* --target 500 --dry-run/);
+  assert.match(dry.remote, /generation\.topup --config .*schnell_i2i\.yaml.* --target 500 --dry-run/);
   assert.match(ui.lastFrame()!, /Start the top-up/);
   ui.stdin.write("y");
   await tick(250);

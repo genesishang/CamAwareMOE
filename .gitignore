@@ -15,7 +15,6 @@ build/
 !/data/imagenet_es/settings/*.csv
 /outputs/
 /runs/
-/synthetic_vizwiz/
 *.pt
 *.pth
 *.ckpt

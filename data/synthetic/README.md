@@ -5,10 +5,7 @@ created when it starts (Full run in the remote UI, or `python -m generation.gene
 
 | Folder | Made by | Read by (configs/data/) |
 |---|---|---|
-| `schnell_v1/` | `configs/generate/schnell.yaml` (text-to-image, prompt v1) | none yet |
-| `schnell_v2/` | `configs/generate/schnell_v2.yaml` (text-to-image, prompt v2) | `synth_t2i_v2`, `synth_t2i_i2i` |
-| `schnell_i2i_v1/` | `configs/generate/schnell_i2i.yaml` (img2img from real VizWiz photos) | `synth_i2i_v1`, `synth_t2i_i2i`, `synth_i2i_es` |
-| `dev_v1/` | `configs/generate/dev.yaml` (FLUX.1-dev, slower) | none |
+| `schnell_i2i_v1/` | `configs/generate/schnell_i2i.yaml` (FLUX img2img from real VizWiz photos) | `synth_i2i_v1`, `synth_i2i_es` |
 | `gan_es_v1/` | `configs/generate/gan_es.yaml` (GAN: ImageNet-ES-style photos of Tiny ImageNet images, with their camera) | `synth_gan_es`, `synth_i2i_gan_es` |
 | `gan_es_v2/` | `configs/generate/gan_es_v2.yaml` (the same GAN: 12 epochs, a snapshot every 4 to pick the best epoch) | none yet |
 | `cyclegan_vizwiz_v1/` | `configs/generate/cyclegan_vizwiz.yaml` (CycleGAN: VizWiz-style photos of Tiny ImageNet images) | `synth_gan_vizwiz`, `synth_i2i_gan_vizwiz` |
@@ -18,8 +15,8 @@ Inside a run folder:
 ```
 images/<idx>_<class>/    kept images: the training set (after Filter → apply)
 rejected/<idx>_<class>/  images the filter moved out (never deleted)
-sources/                 img2img only: the prepared source photos (generation.sources)
-manifest.jsonl           every planned image: class, prompt, seed, settings
+sources/                 FLUX runs: the prepared source photos (generation.sources)
+manifest.jsonl           every planned image: class, prompt, seed, source photo, strength
 metadata.jsonl           manifest + CLIP score and kept / reject reason (written by the filter;
                          training needs it)
 counts.csv               per class: generated, kept, rejected, pass rate (what generation.topup reads)
@@ -41,6 +38,6 @@ model/                   last.pt, sample grids, train_config.json, train_done.js
 generation_config.json   the config and checkpoint the images came from
 ```
 
-Steps (FLUX): sources (img2img) → manifest → generate → filter. Steps (GAN, `scripts/gan_pipeline.sh`):
+Steps (FLUX): sources → manifest → generate → filter. Steps (GAN, `scripts/gan_pipeline.sh`):
 index → check_pairs → train → evaluate → extra_checks → generate → realism. A new prompt style or setting gets a new
 config with a new `output_dir`, never a rerun into an existing folder (CONTRIBUTING.md).

@@ -1,4 +1,4 @@
-"""Generate the images listed in manifest.jsonl with FLUX (schnell by default) on one CUDA GPU.
+"""Generate the images listed in manifest.jsonl with FLUX.1-schnell img2img on one CUDA GPU.
 
 Resumable: images that already exist (in images/ or, after filtering, rejected/) are
 skipped, so just re-run the same command after a crash or restart.
@@ -12,8 +12,8 @@ held in system RAM between moves (~34 GB), so the machine needs roughly 48 GB+ o
 Batching keeps per-image reproducibility: each image gets its own seeded generator, so its
 starting noise is the same as if it were generated alone.
 
-img2img configs (mode: img2img) use FluxImg2ImgPipeline: each image starts from its source
-photo (see sources.py), noised to the row's strength. Within each chunk, rows are grouped by
+Each image starts from its source photo (see sources.py), noised to the row's strength
+(FluxImg2ImgPipeline). Within each chunk, rows are grouped by
 strength (and size/steps/guidance) so batches stay full; the order only affects which images
 finish first, not what they look like.
 
@@ -23,6 +23,7 @@ finish first, not what they look like.
 """
 
 import argparse
+import hashlib
 import json
 import logging
 import os
@@ -33,7 +34,7 @@ import time
 
 from camawaremoe.utils.io import read_jsonl
 
-from .common import is_img2img, load_generation_config, locate, run_dir, sources_dir
+from .common import load_generation_config, locate, run_dir, sources_dir
 from .progress import ConsoleFilter, Progress, TqdmHandler
 
 log = logging.getLogger("generate")
@@ -92,9 +93,7 @@ def write_run_config(cfg, out, model_sha):
         "gpu": torch.cuda.get_device_name(0),
         "started": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
-    if is_img2img(cfg):
-        import hashlib
-        info["sources_sha256"] = hashlib.sha256((sources_dir(cfg) / "sources.jsonl").read_bytes()).hexdigest()
+    info["sources_sha256"] = hashlib.sha256((sources_dir(cfg) / "sources.jsonl").read_bytes()).hexdigest()
     path = out / "generation_config.json"
     history = json.loads(path.read_text()) if path.exists() else []
     history.append(info)  # one entry per (re)start, so resumed runs are traceable
@@ -112,10 +111,9 @@ def resolve_model_sha(cfg):
 
 def load_pipeline(cfg, model_sha):
     import torch
-    from diffusers import FluxImg2ImgPipeline, FluxPipeline
+    from diffusers import FluxImg2ImgPipeline
 
-    cls = FluxImg2ImgPipeline if is_img2img(cfg) else FluxPipeline
-    pipe = cls.from_pretrained(
+    pipe = FluxImg2ImgPipeline.from_pretrained(
         cfg["model_id"], revision=model_sha, torch_dtype=torch.bfloat16
     )
     pipe.set_progress_bar_config(disable=True)
@@ -157,16 +155,12 @@ def encode_chunk(pipe, prompts, cfg):
 def render(pipe, rows, prompt_embeds, pooled_embeds, cfg):
     """Render a batch of rows that share size/steps/guidance/strength."""
     import torch
+    from PIL import Image
 
     r0 = rows[0]
-    extra = {}
-    if is_img2img(cfg):
-        from PIL import Image
-
-        extra["image"] = [Image.open(sources_dir(cfg) / r["source_image"]).convert("RGB") for r in rows]
-        extra["strength"] = r0["strength"]
     return pipe(
-        **extra,
+        image=[Image.open(sources_dir(cfg) / r["source_image"]).convert("RGB") for r in rows],
+        strength=r0["strength"],
         prompt_embeds=prompt_embeds.to("cuda"),
         pooled_prompt_embeds=pooled_embeds.to("cuda"),
         width=r0["width"],
@@ -213,7 +207,7 @@ def generate_all(pipe, todo, out, cfg, progress):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--config", help="YAML config (default: configs/generate/schnell.yaml)")
+    p.add_argument("--config", help="YAML config (default: configs/generate/schnell_i2i.yaml)")
     p.add_argument("--pilot", action="store_true")
     p.add_argument("--limit", type=int, help="generate at most this many images, then stop")
     p.add_argument("--dry-run", action="store_true", help="report pending work without loading the model")

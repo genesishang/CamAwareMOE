@@ -20,7 +20,7 @@ from .common import load_generation_config, locate, run_dir, sources_dir
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--config", help="YAML config (default: configs/generate/schnell.yaml)")
+    p.add_argument("--config", help="YAML config (default: configs/generate/schnell_i2i.yaml)")
     p.add_argument("--pilot", action="store_true")
     p.add_argument("--classes", nargs="+", help="class names to include (default: all in the manifest)")
     p.add_argument("--per-class", type=int, default=10)

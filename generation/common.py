@@ -1,15 +1,21 @@
 """Generation-specific helpers: config loading, run directories, locating images."""
 
+import sys
 from pathlib import Path
 
 from camawaremoe.utils.config import load_config
 from camawaremoe.utils.paths import resolve_data_path
 
-DEFAULT_CONFIG = "configs/generate/schnell.yaml"
+DEFAULT_CONFIG = "configs/generate/schnell_i2i.yaml"
 
 
 def load_generation_config(path=None):
-    return load_config(path or DEFAULT_CONFIG)
+    """A FLUX img2img config (mode: img2img). GAN configs run with generation.gan instead."""
+    cfg = load_config(path or DEFAULT_CONFIG)
+    if cfg.get("mode") != "img2img":
+        sys.exit(f"{path or DEFAULT_CONFIG}: generation needs mode img2img, not {cfg.get('mode')!r} "
+                 "(GAN configs run with generation.gan)")
+    return cfg
 
 
 def run_dir(cfg, pilot):
@@ -28,10 +34,6 @@ def locate(out, row):
         if path.exists():
             return where, path
     return None, None
-
-
-def is_img2img(cfg):
-    return cfg.get("mode", "text2img") == "img2img"
 
 
 def sources_dir(cfg):
