@@ -10,12 +10,19 @@ Runs on a Mac (Apple GPU, "mps"), an NVIDIA GPU or the CPU.
     python scripts/train_baseline.py --mode mixed --seed 1
     # old setup (Tiny only, my own 450/50 split)
     python scripts/train_baseline.py --mode clean --train-data tiny --split old
+    # plus 20,000 pre-generated images, half from each CSV
+    python scripts/train_baseline.py --mode clean --extra a.csv,b.csv --extra-n 20000
 
 Data (default --split index: the team's fixed splits in data/index/):
     training    Tiny role=train (damaged by --mode), plus with --train-data tiny+es
                 real ES photos (es-val, role=train, manual settings; never damaged).
                 --es-share sets the share of every batch that comes from ES.
                 One epoch = as many images as Tiny's training set.
+    extra       --extra CSVs (team index format: path, label, optional role /
+                wnid): pre-generated images that join the Tiny side of every
+                batch. They get the normal training transform but no damage
+                from --mode (--extra-mode geometric adds framing / rotation /
+                obscured). The number of steps stays that of Tiny alone.
     held-out    Tiny role=tune, clean and with fixed damage (as before)
     validation  ES role=tune: a fixed ~3,000-photo sample after every epoch
                 (auto-exposure and manual accuracy). best.pt = best ES-tune auto.
@@ -39,12 +46,12 @@ from pathlib import Path
 import numpy as np
 import torch
 import torch.nn as nn
-from torch.utils.data import DataLoader
+from torch.utils.data import ConcatDataset, DataLoader
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from data import (ESIndexed, MixedBatchSampler, TinyAugmented, TinyPlusES, collate,  # noqa: E402
-                  es_rows, es_tune_sample, make_transform, tiny_from_index, tiny_split)
+                  es_rows, es_tune_sample, load_extra, make_transform, tiny_from_index, tiny_split)
 from evaluate import predict, summarize  # noqa: E402
 from models import build_model, count_parameters  # noqa: E402
 
@@ -77,7 +84,7 @@ def es_accuracy(model, loader, device):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--mode", default="clean", choices=["clean", "flaws", "camera", "mixed"],
+    p.add_argument("--mode", default="clean", choices=["clean", "flaws", "camera", "mixed", "geometric"],
                    help="which damage to add to the Tiny training images")
     p.add_argument("--train-data", default="tiny+es", choices=["tiny", "tiny+es"])
     p.add_argument("--es-share", type=float, default=0.5, help="share of each batch from real ES photos")
@@ -97,6 +104,14 @@ def main():
     p.add_argument("--p-clean", type=float, default=0.2, help="share of training images left clean")
     p.add_argument("--flaw-weights", default="uniform", choices=["uniform", "vizwiz"],
                    help="keep uniform: the vizwiz weights were counted on the VizWiz test photos")
+    p.add_argument("--extra", default=None,
+                   help="comma-separated CSVs of extra pre-generated training images (path, label[, role, wnid])")
+    p.add_argument("--extra-n", type=int, default=0,
+                   help="total extra images, split evenly over the CSVs, class-balanced (0 = all)")
+    p.add_argument("--extra-root", action="append", default=[], metavar="OLD=NEW",
+                   help="rewrite extra paths starting with OLD to start with NEW (repeatable)")
+    p.add_argument("--extra-mode", default="none", choices=["none", "geometric"],
+                   help="damage added to the extra images on the fly: none, or framing / rotation / obscured")
     p.add_argument("--no-full-tune", action="store_true", help="skip the full ES-tune check at the end")
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--device", default="auto")
@@ -106,12 +121,18 @@ def main():
 
     if args.split == "old" and args.train_data != "tiny":
         p.error("--split old only supports --train-data tiny (the ES splits come from the index)")
+    roots = []
+    for r in args.extra_root:
+        if "=" not in r:
+            p.error(f"--extra-root needs OLD=NEW, got {r!r}")
+        roots.append(tuple(r.split("=", 1)))
+    extra_csvs = [c for c in (args.extra or "").split(",") if c]
     set_seed(args.seed)
     device = pick_device(args.device)
     run = args.run_name or f"{args.model}_{args.train_data}_{args.mode}_s{args.seed}"
+    if extra_csvs and not args.run_name:  # never write over the runs without extras
+        run += f"_extra{args.extra_n or 'all'}" + ("_geo" if args.extra_mode == "geometric" else "")
     out = ROOT / "results" / run
-    out.mkdir(parents=True, exist_ok=True)
-    (out / "config.json").write_text(json.dumps(vars(args), indent=2))
     print(f"Run {run} on {device}", flush=True)
 
     # ---- Tiny-ImageNet ----
@@ -132,6 +153,18 @@ def main():
     hold_clean = TinyAugmented(hold_items, "clean", test_tf)
     hold_damaged = TinyAugmented(hold_items, "mixed", test_tf, p_clean=0.0, fixed=True, seed=123)
 
+    # ---- extra pre-generated images (join the Tiny side of each batch) ----
+    extra_sets = load_extra(extra_csvs, args.extra_n, args.seed, roots, args.index_dir) if extra_csvs else []
+    extra_items = [x for _, items in extra_sets for x in items]
+    pool = tiny_train
+    if extra_items:
+        extra_ds = TinyAugmented(extra_items, "geometric" if args.extra_mode == "geometric" else "clean",
+                                 train_tf, p_clean=args.p_clean, source="extra")
+        pool = ConcatDataset([tiny_train, extra_ds])
+    config = dict(vars(args), extra_used={c: len(items) for c, items in extra_sets})
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "config.json").write_text(json.dumps(config, indent=2))
+
     # ---- ImageNet-ES ----
     es_train = None
     if args.train_data == "tiny+es":
@@ -148,12 +181,17 @@ def main():
             tune_full = tune_full.sample(n=min(args.es_limit, len(tune_full)), random_state=0)
 
     kw = dict(num_workers=args.workers, collate_fn=collate, persistent_workers=args.workers > 0)
-    n_batches = len(tiny_train) // args.batch_size  # one epoch = one Tiny-sized pass
+    # One epoch = one pass of Tiny alone (not Tiny + extras), so runs with and
+    # without extras train for the same number of steps.
+    n_batches = len(tiny_train) // args.batch_size
     if es_train is not None:
-        train_ds = TinyPlusES(tiny_train, es_train)
-        sampler = MixedBatchSampler(len(tiny_train), len(es_train), args.batch_size,
+        train_ds = TinyPlusES(pool, es_train)
+        sampler = MixedBatchSampler(len(pool), len(es_train), args.batch_size,
                                     args.es_share, n_batches, seed=args.seed)
         train_loader = DataLoader(train_ds, batch_sampler=sampler, **kw)
+    elif extra_items:
+        sampler = MixedBatchSampler(len(pool), 0, args.batch_size, 0.0, n_batches, seed=args.seed)
+        train_loader = DataLoader(pool, batch_sampler=sampler, **kw)
     else:
         train_loader = DataLoader(tiny_train, batch_size=args.batch_size, shuffle=True,
                                   drop_last=True, **kw)
@@ -165,6 +203,13 @@ def main():
           + (f" + {len(es_train)} ES training photos ({args.es_share:.0%} of each batch)" if es_train else "")
           + f", {len(hold_items)} Tiny held out"
           + (f", {len(tune_sample)} ES-tune photos per epoch" if tune_sample is not None else ""), flush=True)
+    k_es = int(round(args.batch_size * args.es_share)) if es_train is not None else 0
+    parts = [f"tiny {len(tiny_train)}"] + [f"extra {Path(c).name} {len(it)}" for c, it in extra_sets]
+    if es_train is not None:
+        parts.append(f"es {len(es_train)}")
+    print(f"Images per source: {', '.join(parts)}. Each batch: {args.batch_size - k_es} from tiny"
+          + (" + extra" if extra_items else "") + (f", {k_es} from es" if k_es else "")
+          + f". Steps per epoch: {len(train_loader)}", flush=True)
 
     # ---- model ----
     model = build_model(args.model).to(device)

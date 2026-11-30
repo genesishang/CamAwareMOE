@@ -28,6 +28,9 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
 FLAWS = ["dark", "bright", "blur", "framing", "rotation", "obscured"]
+# Flaws that move or cover the object but leave its colours and sharpness alone
+# (safe to add on top of images that are already damaged).
+GEOMETRIC_FLAWS = ["framing", "rotation", "obscured"]
 
 # How often each flaw appears in the VizWiz-Classification photos we use
 # (from the quality labels). Used when weights="vizwiz".
@@ -191,20 +194,22 @@ def apply_flaw(img, flaw, rng, severity=None):
     return FLAW_FUNCS[flaw](img, rng, s)
 
 
-def random_flaw(img, rng, p_clean=0.2, weights="uniform"):
+def random_flaw(img, rng, p_clean=0.2, weights="uniform", flaws=None):
     """Leave the image clean with probability p_clean, else apply one flaw.
 
     weights="uniform" picks each flaw equally often; "vizwiz" follows how
     often each flaw appears in the VizWiz photos (framing and blur dominate).
+    flaws: pick only from these (default: all six).
     Returns (image, flaw_name), with flaw_name "clean" if nothing was applied.
     """
+    flaws = FLAWS if flaws is None else flaws
     if rng.random() < p_clean:
         return img, "clean"
     if weights == "vizwiz":
-        p = np.array([VIZWIZ_COUNTS[f] for f in FLAWS], float)
-        flaw = FLAWS[rng.choice(len(FLAWS), p=p / p.sum())]
+        p = np.array([VIZWIZ_COUNTS[f] for f in flaws], float)
+        flaw = flaws[rng.choice(len(flaws), p=p / p.sum())]
     else:
-        flaw = FLAWS[rng.integers(len(FLAWS))]
+        flaw = flaws[rng.integers(len(flaws))]
     return apply_flaw(img, flaw, rng), flaw
 
 

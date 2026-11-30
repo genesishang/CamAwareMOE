@@ -34,7 +34,7 @@ from PIL import Image
 from torch.utils.data import Dataset
 from torchvision import transforms
 
-from augment import random_camera, random_flaw
+from augment import GEOMETRIC_FLAWS, random_camera, random_flaw
 from class_names import TINY_WNIDS
 
 CLASS_INDEX = {w: i for i, w in enumerate(TINY_WNIDS)}
@@ -56,7 +56,8 @@ def make_transform(img_size=224, train=False):
 
 
 def blank_info():
-    return {"flaw": "clean", "iso": NAN, "shutter": NAN, "aperture": NAN, "has_settings": 0, "light": ""}
+    return {"flaw": "clean", "iso": NAN, "shutter": NAN, "aperture": NAN, "has_settings": 0, "light": "",
+            "path": ""}
 
 
 # --------------------------------------------------------------------------
@@ -88,14 +89,16 @@ class TinyAugmented(Dataset):
       "flaws"   one of the six VizWiz-style flaws (or clean, p_clean)
       "camera"  simulated ISO / shutter / aperture (or clean, p_clean)
       "mixed"   clean with p_clean, else flaw or camera, half and half
+      "geometric"  one of framing / rotation / obscured (or clean, p_clean)
     fixed=True gives each image the same damage every epoch (use this for
     held-out checks); fixed=False draws new damage every time (training).
+    source is copied into info["source"] ("tiny", or "extra" for extra images).
     """
 
     def __init__(self, items, mode="clean", transform=None, p_clean=0.2,
-                 flaw_weights="uniform", grid_settings=False, fixed=False, seed=0):
-        assert mode in ("clean", "flaws", "camera", "mixed"), mode
-        self.items, self.mode, self.transform = items, mode, transform
+                 flaw_weights="uniform", grid_settings=False, fixed=False, seed=0, source="tiny"):
+        assert mode in ("clean", "flaws", "camera", "mixed", "geometric"), mode
+        self.items, self.mode, self.transform, self.source = items, mode, transform, source
         self.p_clean, self.flaw_weights = p_clean, flaw_weights
         self.grid_settings, self.fixed, self.seed = grid_settings, fixed, seed
 
@@ -113,6 +116,7 @@ class TinyAugmented(Dataset):
         path, label = self.items[idx]
         img = Image.open(path).convert("RGB")
         info = blank_info()
+        info.update(path=str(path), source=self.source)
         rng = self._rng(idx)
 
         kind = self.mode
@@ -124,6 +128,8 @@ class TinyAugmented(Dataset):
 
         if kind == "flaws":
             img, info["flaw"] = random_flaw(img, rng, p_clean, self.flaw_weights)
+        elif kind == "geometric":
+            img, info["flaw"] = random_flaw(img, rng, p_clean, "uniform", GEOMETRIC_FLAWS)
         elif kind == "camera" and rng.random() >= p_clean:
             img, s = random_camera(img, rng, grid=self.grid_settings)
             info.update(flaw="camera", iso=s["iso"], shutter=s["shutter"],
@@ -191,7 +197,7 @@ class ImageNetES(Dataset):
         if self.transform is not None:
             img = self.transform(img)
         info = blank_info()
-        info.update(flaw=self.kind, light=light, param=param, scene=path.stem)
+        info.update(flaw=self.kind, light=light, param=param, scene=path.stem, path=str(path))
         s = self.grid.get(param)
         if s:
             info.update(iso=s["iso"], shutter=s["shutter"], aperture=s["aperture"], has_settings=1)
@@ -224,6 +230,92 @@ def tiny_from_index(index_dir=INDEX_DIR):
     df = read_index("tiny_imagenet", index_dir)
     items = lambda d: [(Path(p), int(l)) for p, l in zip(d.path, d.label)]  # noqa: E731
     return items(df[df.role == "train"]), items(df[df.role == "tune"])
+
+
+def _balanced_sample(df, n, seed):
+    """n rows spread as evenly as possible over the classes in df (fixed seed).
+
+    A class with fewer rows than its share gives all of them; the missing
+    rows come from the other classes. Returns (rows, number of short classes).
+    """
+    import pandas as pd
+    groups = {c: g.sample(frac=1, random_state=seed) for c, g in df.groupby("label")}
+    classes = sorted(groups)
+    fair = n / len(classes)
+    short = sum(len(groups[c]) < fair for c in classes)
+    take, left = dict.fromkeys(classes, 0), n
+    while left > 0:
+        open_ = [c for c in classes if take[c] < len(groups[c])]
+        q, r = divmod(left, len(open_))
+        for i, c in enumerate(open_):
+            add = min(q + (i < r), len(groups[c]) - take[c])
+            take[c] += add
+            left -= add
+    rows = pd.concat([groups[c].iloc[: take[c]] for c in classes])
+    return rows, short
+
+
+def load_extra(csv_paths, n_total=0, seed=0, roots=(), index_dir=INDEX_DIR):
+    """Extra pre-generated training images from CSVs in the team index format.
+
+    csv_paths  list of CSVs with columns path, label (0-199, the order of
+               data/index/classes.txt), optional role (only role == "train"
+               is kept) and optional wnid (used to check the labels).
+    n_total    total images over all CSVs, split evenly between them and
+               sampled class-balanced with random_state=seed. 0 = all rows.
+    roots      [(old, new)]: a path starting with old gets new instead
+               (CSVs made on another machine).
+    Returns [(csv_path, [(Path, label), ...]), ...]. Raises ValueError /
+    FileNotFoundError on a CSV that is too small, wrong labels or missing images.
+    """
+    import pandas as pd
+    wnids = Path(index_dir, "classes.txt").read_text().split()
+    class_of = {w: i for i, w in enumerate(wnids)}
+    k = len(csv_paths)
+    shares = [n_total // k + (i < n_total % k) for i in range(k)] if n_total else [0] * k
+    out = []
+    for csv_path, share in zip(csv_paths, shares):
+        df = pd.read_csv(csv_path)
+        missing_cols = {"path", "label"} - set(df.columns)
+        if missing_cols:
+            raise ValueError(f"{csv_path}: missing column(s) {sorted(missing_cols)}")
+        if "role" in df:
+            df = df[df.role == "train"]
+        df = df.reset_index(drop=True)
+        if not df.label.between(0, len(wnids) - 1).all():
+            raise ValueError(f"{csv_path}: labels outside 0-{len(wnids) - 1}")
+        if "wnid" in df:
+            bad = df[df.wnid.map(class_of) != df.label]
+            if len(bad):
+                ex = ", ".join(f"{w} has label {l} (expected {class_of.get(w)})"
+                               for w, l in zip(bad.wnid[:3], bad.label[:3]))
+                raise ValueError(f"{csv_path}: {len(bad)} of {len(df)} rows have a label that does not "
+                                 f"match their wnid in classes.txt, e.g. {ex}. Is it a different class numbering?")
+        else:
+            print(f"WARNING {csv_path}: no wnid column, so the labels can't be checked against classes.txt",
+                  flush=True)
+        if share:
+            if len(df) < share:
+                raise ValueError(f"{csv_path}: only {len(df)} training rows, fewer than its share of "
+                                 f"--extra-n ({share})")
+            n_cls = df.label.nunique()
+            df, short = _balanced_sample(df, share, seed)
+            if short:
+                print(f"{csv_path}: {short} of {n_cls} classes had fewer images than their share "
+                      f"({share / n_cls:.1f}); took all of them and filled up from the others", flush=True)
+        paths = []
+        for p in df.path.astype(str):
+            for old, new in roots:
+                if p.startswith(old):
+                    p = new + p[len(old):]
+                    break
+            paths.append(Path(p))
+        missing = [p for p in paths if not p.exists()]
+        if missing:
+            raise FileNotFoundError(f"{csv_path}: {len(missing)} of {len(paths)} selected images not found, "
+                                    f"e.g. {', '.join(map(str, missing[:5]))}. Use --extra-root OLD=NEW?")
+        out.append((csv_path, list(zip(paths, df.label.astype(int)))))
+    return out
 
 
 def es_rows(role, capture=None, index_dir=INDEX_DIR):
@@ -282,7 +374,7 @@ class ESIndexed(Dataset):
             img = self.transform(img)
         info = blank_info()
         info.update(flaw=f"es_{r.capture}", light=r.light, param=f"param_{int(r.param_k)}",
-                    scene=r.scene_id, capture=r.capture, source="es")
+                    scene=r.scene_id, capture=r.capture, source="es", path=str(r.path))
         if bool(r.has_settings) and not pd_isna(r.iso):
             info.update(iso=float(r.iso), shutter=float(r.shutter), aperture=float(r.aperture),
                         has_settings=1)
@@ -404,7 +496,8 @@ class VizWizCls(Dataset):
             on = [k for k in VIZWIZ_FLAGS if k != "NON" and f.get(k)]
             flags = "|".join(on) if on else "none"
         info = blank_info()
-        info.update(flaw="vizwiz", labels="|".join(map(str, r["labels"])), flags=flags, scene=r["name"])
+        info.update(flaw="vizwiz", labels="|".join(map(str, r["labels"])), flags=flags, scene=r["name"],
+                    path=str(r["path"]))
         return img, r["labels"][0], info
 
 

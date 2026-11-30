@@ -19,7 +19,7 @@ random photos per test (for quick checks).
 
 Writes, next to the checkpoint (or in results/pretrained_only/):
     test_summary.json      accuracy per test, per light / setting / quality flag
-    test_predictions.csv   one row per photo
+    test_predictions.csv   one row per photo: path, label, prediction, correct, then details
 
 Old behaviour: --source folders tests every ES folder under --es-root (the
 100-photo sample) and writes es_summary.json / es_predictions.csv.
@@ -101,6 +101,13 @@ def check_vizwiz_not_in_training(index_dir):
             raise SystemExit(f"{n} VizWiz photos found in {name}.csv: the VizWiz test would not be clean")
 
 
+def per_photo(frames):
+    """All predictions, with path, label, prediction and correct as the first columns."""
+    df = pd.concat(frames).rename(columns={"pred": "prediction"})
+    first = ["path", "label", "prediction", "correct"]
+    return df[first + [c for c in df.columns if c not in first]]
+
+
 def run_index(args, model, device, tf, out, suffix):
     frames, summary = [], {}
     kw = dict(batch_size=args.batch_size, num_workers=args.workers, collate_fn=collate)
@@ -130,7 +137,7 @@ def run_index(args, model, device, tf, out, suffix):
         df["test"] = test
         frames.append(df)
         print(f"{test:16s} {summary[test]['overall']:5.1f}%  ({len(df)} photos)", flush=True)
-    pd.concat(frames).to_csv(out / f"test_predictions{suffix}.csv", index=False)
+    per_photo(frames).to_csv(out / f"test_predictions{suffix}.csv", index=False)
     (out / f"test_summary{suffix}.json").write_text(json.dumps(summary, indent=2))
     print(f"Saved {out / f'test_summary{suffix}.json'}")
 
@@ -154,7 +161,7 @@ def run_folders(args, model, device, tf, out, suffix):
         print(f"{name:24s} {summary[name]['overall']:5.1f}%  ({len(df)} photos)")
     if not frames:
         sys.exit(f"No ImageNet-ES folders found under {args.es_root}")
-    pd.concat(frames).to_csv(out / f"es_predictions{suffix}.csv", index=False)
+    per_photo(frames).to_csv(out / f"es_predictions{suffix}.csv", index=False)
     (out / f"es_summary{suffix}.json").write_text(json.dumps(summary, indent=2))
     print(f"Saved {out / f'es_summary{suffix}.json'}")
 
