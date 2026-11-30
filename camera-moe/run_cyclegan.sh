@@ -10,11 +10,12 @@ set -e
 cd $HOME/CamAwareMOE/camera-moe
 source $HOME/CamAwareMOE/.venv/bin/activate
 export TINY_ROOT=$HOME/camawaremoe_data/tiny-imagenet-200
+export ES_ROOT=$HOME/camawaremoe_data/ImageNet-ES
 export VIZWIZ_ROOT=$HOME/camawaremoe_data/VizWiz
 export VIZWIZ_EXCLUDE=$HOME/camawaremoe_data/VizWiz/classification_gt.json
 nvidia-smi
 python build_index.py
 python -m gan.vizwiz_data
 python -m gan.train_cyclegan --device cuda --res 128 --batch 8 --steps 40000 --workers 8 --out runs/cyclegan
-python -m gan.generate_vizwiz --ckpt runs/cyclegan/last.pt --out data/synth_vizwiz
-python -m gan.generate_vizwiz --ckpt runs/cyclegan/last.pt --role tune --out data/synth_vizwiz
+# python -m gan.generate_vizwiz --ckpt runs/cyclegan/last.pt --out data/synth_vizwiz
+# python -m gan.generate_vizwiz --ckpt runs/cyclegan/last.pt --role tune --out data/synth_vizwiz

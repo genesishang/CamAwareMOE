@@ -61,7 +61,11 @@ class PairedCaptures(Dataset):
 
     def __getitem__(self, i):
         r = self.df.iloc[i]
-        clean = load_rgb(r.ref_path, self.res, crop=False)
+         # Center-crop like the capture (aligned pairs), then pass through 64x64 so training
+        # inputs match the Tiny-ImageNet images the generator transforms at generation time.
+        clean = load_rgb(r.ref_path, 64)
+        clean = torch.nn.functional.interpolate(clean[None], size=self.res, mode="bilinear",
+                                                align_corners=False)[0]
         real = load_rgb(r.path, self.res)
         if self.flip and torch.rand(()) < 0.5:  # same flip for both, keeps them aligned
             clean, real = clean.flip(-1), real.flip(-1)

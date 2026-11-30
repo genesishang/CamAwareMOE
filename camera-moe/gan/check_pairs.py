@@ -42,7 +42,7 @@ def main():
     s = lit[lit.param_k == k].iloc[0]
     print(f"Showing setting param_{k}: ISO {int(s.iso)}, shutter {s.shutter:.4f}s, f/{s.aperture}, lights on")
     bright = lit[lit.param_k == k].drop_duplicates("scene_id").sample(args.n, random_state=0)
-    refs = torch.stack([load_rgb(p, args.res, crop=False) for p in bright.ref_path])
+    refs = torch.stack([load_rgb(p, args.res) for p in bright.ref_path])
     caps = torch.stack([load_rgb(p, args.res) for p in bright.path])
     os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
     save_image(torch.cat([refs, caps]) * 0.5 + 0.5, args.out, nrow=args.n)

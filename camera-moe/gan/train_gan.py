@@ -43,6 +43,8 @@ def main():
                     help="sample auto-exposure pairs this many times more often (about 25%% of batches at 4)")
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--sample-every", type=int, default=500)
+    ap.add_argument("--snapshot-every", type=int, default=0,
+                    help="also save a generator-only checkpoint every N epochs (0 = off)")
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     ap.add_argument("--seed", type=int, default=C.SEED)
     args = ap.parse_args()
@@ -110,6 +112,9 @@ def main():
                 break
         torch.save({"G": G.state_dict(), "D": D.state_dict(), "args": vars(args), "epoch": epoch,
                     "step": n_step, "cond_dim": COND_DIM}, out / "last.pt")
+        if args.snapshot_every and (epoch + 1) % args.snapshot_every == 0:
+            torch.save({"G": G.state_dict(), "args": vars(args), "epoch": epoch, "step": n_step,
+                        "cond_dim": COND_DIM}, out / f"G_epoch{epoch + 1:02d}.pt")
         if args.max_steps and n_step >= args.max_steps:
             break
     print(f"done: {n_step} steps, checkpoint at {out / 'last.pt'}")
