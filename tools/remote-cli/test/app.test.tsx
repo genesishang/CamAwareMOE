@@ -123,6 +123,47 @@ test("Sync previews changes and copies only after confirmation", async (t) => {
   assert.equal(calls.length, 3);
   assert.doesNotMatch(calls[1].remote, / -n /);
   assert.match(calls[2].remote, /rm -rf src\/camawaremoe\/generation/); // code that moved: old copy removed
+  assert.ok(!calls.some((c) => c.remote.includes("uv sync"))); // code only: no install
+  assert.match(frame, /No dependency changes/);
+});
+
+/** Sync with this preview; the stale-code step answers staleOutput, the job check jobFlags. */
+async function syncWith(t: TestContext, preview: string, staleOutput = "", jobFlags = "") {
+  const { runner, calls } = fakeRunner(true, (c) =>
+    c.remote.includes("rm -rf") ? { code: 0, output: staleOutput }
+      : c.remote.includes("uv sync") ? { code: 0, output: "torch 2.15 | GPU: NVIDIA GeForce RTX 5090\n" }
+        : c.remote.includes("pgrep") ? { code: 0, output: jobFlags }
+          : { code: 0, output: preview });
+  const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
+  await tick();
+  ui.stdin.write("y");
+  await tick(200);
+  ui.stdin.write("y");
+  await tick(300);
+  return { ui, calls, installs: () => calls.filter((c) => c.remote.includes("uv sync")) };
+}
+
+test("Sync installs the packages when uv.lock or pyproject.toml changed", async (t) => {
+  const { ui, installs } = await syncWith(t, "<f.st...... uv.lock\n<f+++++++++ generation/x.py\n");
+  assert.equal(installs().length, 1);
+  assert.match(installs()[0].remote, /uv venv --python 3\.12 --managed-python; \} && uv sync && /);
+  assert.match(ui.lastFrame()!, /uv\.lock changed: installing/);
+  assert.match(ui.lastFrame()!, /Environment ready/);
+});
+
+test("Sync sets up the environment the first time (no .venv on the remote)", async (t) => {
+  const { ui, installs } = await syncWith(t, "<f+++++++++ generation/x.py\n", "NO_VENV\n");
+  assert.equal(installs().length, 1);
+  assert.match(ui.lastFrame()!, /No Python environment on the remote yet/);
+});
+
+test("Sync asks before installing new packages while a job is running", async (t) => {
+  const { ui, installs } = await syncWith(t, "<f.st...... pyproject.toml\n", "", "GAN_ACTIVE\n");
+  assert.match(ui.lastFrame()!, /a GAN run is using the environment/);
+  assert.match(ui.lastFrame()!, /Install the new packages now\?/);
+  ui.stdin.write("n");
+  await tick(150);
+  assert.equal(installs().length, 0);
 });
 
 test("Sync says when it removed code that moved", async (t) => {
@@ -1014,4 +1055,101 @@ test("the GANs and Experiments menus no longer have their own Attach", async (t)
   exp.ui.stdin.write("2"); // Run all while running: points to Attach (a)
   await tick(200);
   assert.match(exp.ui.lastFrame()!, /Watch it with Attach \(a\)/);
+});
+
+
+function baseRemote(opts: { esFull?: boolean; es256?: boolean; index?: boolean; flags?: string; script?: boolean } = {}) {
+  const { esFull = true, es256 = false, index = true, flags = "", script = true } = opts;
+  return (c: Call): Result => {
+    if (c.remote.includes("imagenet_es_256/es-val")) {
+      const st = { dataRoot: "/home/robel/diffusion/data", esFull, es256, index, vizwiz: index };
+      return { code: 0, output: JSON.stringify(st) + "\n" + (script ? "SCRIPT\n" : "") };
+    }
+    if (c.remote.includes("baselines.collect")) return { code: 0, output: "COLLECTED\n[2026-11-30 01:00:00] FAIL  train_flaws_s1 (exit 1, see x.log)\n" };
+    if (c.remote.includes("pgrep")) return { code: 0, output: flags };
+    return { code: 0, output: "" };
+  };
+}
+
+async function openBaselines(t: TestContext, respond: (c: Call) => Result) {
+  const { runner, calls } = fakeRunner(true, respond);
+  const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
+  await tick();
+  ui.stdin.write("b");
+  await tick(200);
+  return { ui, calls, launched: () => calls.filter((c) => c.remote.includes("tmux new-session")) };
+}
+
+test("Baselines → Build index runs baselines.index on the ImageNet-ES copy there is", async (t) => {
+  const { ui, calls } = await openBaselines(t, baseRemote({ esFull: false, es256: true, index: false }));
+  assert.match(ui.lastFrame()!, /Baselines \(plan: not running\)/);
+  ui.stdin.write("1");
+  await tick(250);
+  const run = calls.find((c) => c.remote.includes("-m baselines.index"));
+  assert.ok(run && run.remote.includes("--es-root imagenet_es_256"));
+  assert.match(ui.lastFrame()!, /Index ready/);
+});
+
+test("Baselines → Build index says to download ImageNet-ES when there's none", async (t) => {
+  const { ui, calls } = await openBaselines(t, baseRemote({ esFull: false }));
+  ui.stdin.write("1");
+  await tick(250);
+  assert.match(ui.lastFrame()!, /No ImageNet-ES on the remote/);
+  assert.ok(!calls.some((c) => c.remote.includes("-m baselines.index")));
+});
+
+test("Baselines → Run the plan refuses without the index", async (t) => {
+  const { ui, launched } = await openBaselines(t, baseRemote({ index: false }));
+  ui.stdin.write("2");
+  await tick(250);
+  assert.match(ui.lastFrame()!, /No baselines index on the remote yet/);
+  assert.equal(launched().length, 0);
+});
+
+test("Baselines → Run the plan starts the chosen part in tmux session 'baselines'", async (t) => {
+  const { ui, launched } = await openBaselines(t, baseRemote());
+  ui.stdin.write("2"); // Run the plan
+  await tick(250);
+  assert.match(ui.lastFrame()!, /Run which part of the plan\?/);
+  ui.stdin.write("2"); // Train + test only
+  await tick(250);
+  assert.match(ui.lastFrame()!, /Start the baselines plan in tmux session 'baselines'/);
+  assert.equal(launched().length, 0);
+  ui.stdin.write("y");
+  await tick(250);
+  const [launch] = launched();
+  assert.ok(launch && launch.remote.includes("-s baselines ") && launch.remote.includes("STEPS=train bash scripts/remote_baselines.sh"));
+});
+
+test("Baselines → Run the plan warns when a GAN is using the GPU", async (t) => {
+  const { ui, launched } = await openBaselines(t, baseRemote({ flags: "GAN_ACTIVE\n" }));
+  ui.stdin.write("2");
+  await tick(250);
+  ui.stdin.write("1"); // Everything
+  await tick(250);
+  assert.match(ui.lastFrame()!, /A GAN run is using the GPU/);
+  ui.stdin.write("n");
+  await tick(150);
+  assert.equal(launched().length, 0);
+});
+
+test("Baselines → Results rebuilds the table, copies it and lists failed steps", async (t) => {
+  const { ui, calls } = await openBaselines(t, baseRemote());
+  ui.stdin.write("4");
+  await tick(300);
+  const copy = calls.find((c) => c.cmd === "rsync");
+  assert.ok(copy && copy.remote.includes("--include /baseline_results.md") && copy.remote.includes("data/runs/baselines/"));
+  assert.match(ui.lastFrame()!, /FAIL {2}train_flaws_s1/);
+});
+
+test("GANs warn when the baselines plan is using the GPU", async (t) => {
+  const { ui, launched } = await openGans(t, ganRemote("BASE_ACTIVE\n"));
+  ui.stdin.write("1");
+  await tick(200);
+  ui.stdin.write("1");
+  await tick(250);
+  assert.match(ui.lastFrame()!, /The baselines plan is using the GPU/);
+  ui.stdin.write("n");
+  await tick(150);
+  assert.equal(launched().length, 0);
 });

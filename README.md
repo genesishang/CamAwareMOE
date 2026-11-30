@@ -40,7 +40,7 @@ results/                  comparison tables from eval/report.py, and mobilenet_b
 tests/                    fast CPU tests: `uv run pytest`
 scripts/                  remote (terminal UI launcher), remote_full_run.sh, remote_experiments.sh,
                           sync_to_remote.sh, download_*.sh, gan_pipeline.sh, slurm_gan.sh,
-                          baselines_plan.sh, slurm_cls.sh
+                          baselines_plan.sh, remote_baselines.sh, slurm_cls.sh
 tools/remote-cli/         terminal UI for running generation and experiments on the remote GPU machine (Node)
 notebooks/                exploration only; no code other modules depend on
 data/                     datasets and runs (not in git): each folder has a README saying what goes
@@ -337,6 +337,9 @@ uv run python -m baselines.collect                     # one table over every ru
 sbatch scripts/slurm_cls.sh --extra synthetic/gan_es_v2,synthetic/cyclegan_vizwiz_v1 --extra-n 90000
 uv run python -m baselines.wise_ft --ckpt <run>/best.pt       # blend with the pretrained weights
 ```
+
+In the remote UI: **Baselines** (`b`) builds the index, runs the plan in tmux (`scripts/remote_baselines.sh`) and
+copies the table back.
 
 | Module | What it does |
 |---|---|

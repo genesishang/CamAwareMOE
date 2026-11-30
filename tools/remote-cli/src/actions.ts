@@ -72,6 +72,9 @@ const GAN_PATTERN = "[g]eneration\\.gan\\.";
 // found by its pipeline process, whose command line ends with the config. "gan" alone is the window of
 // the older one-session UI.
 const GAN_PIPELINE_PATTERN = "[g]an_pipeline\\.sh";
+// The Tiny ImageNet baselines: the plan in tmux session "baselines", or one of their GPU steps run by hand.
+const BASE_SESSION = "baselines";
+const BASE_PATTERN = "[b]aselines(_plan\\.sh|\\.(train|test|classifier|wise_ft|calibrate))";
 const LEGACY_GAN_SESSION = "gan";
 /** tmux session of a GAN config name (tmux names can't contain "." or ":"). */
 export const ganSession = (name: string) => `gan-${name.replace(/[^\w-]/g, "_")}`;
@@ -84,6 +87,8 @@ export type Jobs = {
   ganActive: boolean;
   /** Open GAN tmux sessions (gan-<name>, or the older "gan"), and the config names whose pipeline is running. */
   ganWindows: string[]; ganRunning: string[];
+  /** The baselines plan's tmux window, and whether a baselines GPU job is running. */
+  baseSession: boolean; baseActive: boolean;
 };
 
 async function jobs(ctx: Ctx): Promise<Jobs> {
@@ -96,6 +101,8 @@ async function jobs(ctx: Ctx): Promise<Jobs> {
       `pgrep -f '${GAN_PATTERN}' >/dev/null && echo GAN_ACTIVE`,
       `tmux ls -F 'GANWIN=#{session_name}' 2>/dev/null | grep -E '^GANWIN=gan(-|$)'`,
       `pgrep -af '${GAN_PIPELINE_PATTERN}' | sed 's/^/GANRUN=/'`,
+      `tmux has-session -t ${BASE_SESSION} 2>/dev/null && echo BASE_SESSION`,
+      `pgrep -f '${BASE_PATTERN}' >/dev/null && echo BASE_ACTIVE`,
       `true`,
     ].join("; "),
     { cd: false, quiet: true, hint: false },
@@ -109,6 +116,7 @@ async function jobs(ctx: Ctx): Promise<Jobs> {
   return {
     genSession: has("GEN_SESSION"), genActive: has("GEN_ACTIVE"), expSession: has("EXP_SESSION"), expActive: has("EXP_ACTIVE"),
     ganActive: has("GAN_ACTIVE") || ganRunning.length > 0, ganWindows, ganRunning,
+    baseSession: has("BASE_SESSION"), baseActive: has("BASE_ACTIVE"),
   };
 }
 
@@ -123,15 +131,15 @@ export function ganWindowList(j: Jobs): GanWindow[] {
     : { session, name: session.slice(4), running: j.ganRunning.some((n) => ganSession(n) === session) });
 }
 
-type GpuJob = "generation" | "experiments" | "gan";
+type GpuJob = "generation" | "experiments" | "gan" | "baselines";
 const GPU_JOB_NAMES: Record<GpuJob, string> = {
-  generation: "A generation run", experiments: "An experiment batch", gan: "A GAN run",
+  generation: "A generation run", experiments: "An experiment batch", gan: "A GAN run", baselines: "The baselines plan",
 };
 
 /** Confirm before starting GPU work while any of the other GPU jobs is running (one remote check). */
 async function gpuFree(ctx: Ctx, others: GpuJob[], starting: string): Promise<boolean> {
   const j = await jobs(ctx);
-  const active = { generation: j.genActive, experiments: j.expActive, gan: j.ganActive };
+  const active = { generation: j.genActive, experiments: j.expActive, gan: j.ganActive, baselines: j.baseActive };
   const busy = others.filter((o) => active[o]);
   if (!busy.length) return true;
   for (const o of busy) ctx.print(`${GPU_JOB_NAMES[o]} is using the GPU. ${starting} now would compete for GPU memory.`, "warn");
@@ -142,12 +150,55 @@ async function gpuFree(ctx: Ctx, others: GpuJob[], starting: string): Promise<bo
  * Left there, `python -m camawaremoe.generation.generate` would still run the old code. */
 export const STALE_PATHS = ["src/camawaremoe/generation"];
 
-async function removeStaleCode(ctx: Ctx): Promise<void> {
-  const cmd = STALE_PATHS.map((p) => `[ -e ${p} ] && rm -rf ${p} && echo "REMOVED ${p}"`).join("; ") + "; true";
-  const r = await ctx.remote(cmd, { quiet: true, display: "remove moved code" });
+/** Remove code that moved (see STALE_PATHS); returns whether the remote has a Python environment yet. */
+async function removeStaleCode(ctx: Ctx): Promise<{ hasVenv: boolean }> {
+  const cmd = STALE_PATHS.map((p) => `[ -e ${p} ] && rm -rf ${p} && echo "REMOVED ${p}"`).join("; ") +
+    "; [ -x .venv/bin/python ] || echo NO_VENV; true";
+  const r = await ctx.remote(cmd, { quiet: true, display: "remove moved code, look for .venv" });
   for (const line of r.output.split("\n").filter((l) => l.startsWith("REMOVED "))) {
     ctx.print(`Removed the old ${line.slice(8)}/ (that code moved; see the README).`, "info");
   }
+  return { hasVenv: r.code !== 0 || !r.output.includes("NO_VENV") };
+}
+
+/** Files whose change means the packages must be installed again. */
+export const DEPENDENCY_FILES = ["pyproject.toml", "uv.lock", ".python-version"];
+
+/** Create .venv if missing (a uv-managed Python 3.12), install the exact versions in uv.lock, check the GPU.
+ * rebuild deletes .venv first. */
+async function installEnv(ctx: Ctx, rebuild = false): Promise<boolean> {
+  const check =
+    `.venv/bin/python -c 'import torch; ok = torch.cuda.is_available(); ` +
+    `print("torch", torch.__version__, "| GPU:", torch.cuda.get_device_name(0) if ok else "NOT AVAILABLE")'`;
+  const cmd =
+    (rebuild ? "rm -rf .venv && " : "") +
+    `{ [ -d .venv ] || uv venv --python 3.12 --managed-python; } && uv sync && ${check}`;
+  const r = await ctx.remote(cmd, { tty: true, display: rebuild ? "rebuild the Python environment" : "install packages (uv sync)" });
+  if (r.code !== 0) return false;
+  const noGpu = r.output.includes("NOT AVAILABLE");
+  ctx.print(noGpu ? "Installed, but PyTorch can't see the GPU (run Check machine)." : "Environment ready.", noGpu ? "warn" : "ok");
+  return true;
+}
+
+/** After a sync: install the packages when the dependency files changed or there's no .venv yet. Asks first while
+ * a job is running, since packages would change under it. */
+async function setupAfterSync(ctx: Ctx, changed: string[], hasVenv: boolean): Promise<void> {
+  const deps = changed.filter((f) => DEPENDENCY_FILES.includes(f));
+  if (hasVenv && !deps.length) {
+    ctx.print("No dependency changes: the Python environment is up to date.", "info");
+    return;
+  }
+  ctx.print(hasVenv ? `${deps.join(" and ")} changed: installing the new packages.` : "No Python environment on the remote yet: setting it up.", "info");
+  if (hasVenv) {
+    const j = await jobs(ctx);
+    const busy = [j.genActive && "a generation run", j.expActive && "an experiment batch", j.ganActive && "a GAN run",
+      j.baseActive && "the baselines plan"].filter(Boolean);
+    if (busy.length) {
+      ctx.print(`${busy.join(", ")} is using the environment: installing changes packages under it.`, "warn");
+      if (!(await ctx.confirm("Install the new packages now? (No: later with Setup env (e).)"))) return;
+    }
+  }
+  await installEnv(ctx);
 }
 
 /** Filter → Top up: plan (dry run), confirm, then run generation.topup in the generation tmux session. */
@@ -157,7 +208,7 @@ async function topUp(ctx: Ctx): Promise<void> {
     ctx.print(`A generation run is active in tmux session '${SESSION}'. Let it finish first.`, "warn");
     return;
   }
-  if (!(await gpuFree(ctx, ["experiments", "gan"], "A top-up"))) return;
+  if (!(await gpuFree(ctx, ["experiments", "gan", "baselines"], "A top-up"))) return;
   const answer = await ctx.ask("Images per class to reach?", "500");
   if (answer === null) return;
   const target = Number(answer);
@@ -220,10 +271,11 @@ async function openWindows(ctx: Ctx): Promise<OpenWindow[] | null> {
   const downloading = new Set(lines.filter((l) => l.startsWith("DL=")).map((l) => l.slice(3)));
   const gans = new Map(ganWindowList(j).map((w) => [w.session, w]));
   const rank = (w: OpenWindow) => (w.session === SESSION ? 0 : gans.has(w.session) ? 1 : w.session === EXP_SESSION ? 2
-    : DATASETS.some((d) => d.session === w.session) ? 3 : 4);
+    : w.session === BASE_SESSION ? 3 : DATASETS.some((d) => d.session === w.session) ? 4 : 5);
   return sessions.map((session): OpenWindow => {
     if (session === SESSION) return { session, label: "FLUX generation (full run / top-up)", running: j.genActive };
     if (session === EXP_SESSION) return { session, label: "Experiments", running: j.expActive };
+    if (session === BASE_SESSION) return { session, label: "Baselines (MobileNet plan)", running: j.baseActive };
     const gan = gans.get(session);
     if (gan) return { session, label: `GAN: ${gan.name}`, running: gan.running };
     const ds = DATASETS.find((d) => d.session === session);
@@ -237,7 +289,7 @@ async function fetchReport(ctx: Ctx): Promise<void> {
   const r = await ctx.remote("uv run python -m camawaremoe.eval.report");
   if (r.code !== 0) {
     if (r.output.includes("No results under")) ctx.print("No results yet: run some experiments first.", "warn");
-    else ctx.print("The report failed (above). Sync code (y) and Setup env (e), then try again.", "error");
+    else ctx.print("The report failed (above). Sync code (y), then try again.", "error");
     return;
   }
   const remotePath = r.output.match(/^Wrote (.+summary\.csv)\s*$/m)?.[1];
@@ -629,7 +681,7 @@ async function ganPaths(ctx: Ctx, config: string): Promise<{ dataRoot: string; r
     `print(json.dumps({"dataRoot": str(data_root()), "run": str(run_dir(c)), "model": str(model_dir(c))}))'`;
   const r = await ctx.remote(py, { quiet: true, display: `find ${ganName(config)}'s folders on the remote` });
   if (r.code !== 0) {
-    ctx.print("Couldn't read the GAN config on the remote. Sync code (y) and Setup env (e), then try again.", "error");
+    ctx.print("Couldn't read the GAN config on the remote. Sync code (y), then try again.", "error");
     return null;
   }
   try {
@@ -691,7 +743,7 @@ async function startGan(ctx: Ctx, j: Jobs, how: GanStart): Promise<void> {
     ctx.print(`${!pre.output.includes("CONFIG") ? config : "scripts/remote_gan.sh"} isn't on the remote yet: Sync code (y) first.`, "error");
     return;
   }
-  if (!(await gpuFree(ctx, ["generation", "experiments"], "A GAN run"))) return;
+  if (!(await gpuFree(ctx, ["generation", "experiments", "baselines"], "A GAN run"))) return;
   const others = windows.filter((w) => w.running).map((w) => w.name);
   if (others.length) {
     ctx.print(`Also running: ${others.join(", ")}. They'll share the GPU, so each goes slower than alone.`, "info");
@@ -783,6 +835,120 @@ async function ganResults(ctx: Ctx): Promise<void> {
   }
 }
 
+/** What the Baselines menu needs to know about the remote: data root, which ImageNet-ES copies are there, the index. */
+type BaselinesState = { dataRoot: string; esFull: boolean; es256: boolean; index: boolean; vizwiz: boolean; script: boolean };
+
+async function baselinesState(ctx: Ctx): Promise<BaselinesState | null> {
+  const py =
+    `.venv/bin/python -c 'import json; from camawaremoe.utils.paths import data_root; r = data_root(); ` +
+    `print(json.dumps({"dataRoot": str(r), "esFull": (r / "imagenet_es/es-val").is_dir(), ` +
+    `"es256": (r / "imagenet_es_256/es-val").is_dir(), "index": (r / "baselines/index/imagenet_es.csv").exists(), ` +
+    `"vizwiz": (r / "baselines/index/vizwiz_test.csv").exists()}))'; [ -f scripts/remote_baselines.sh ] && echo SCRIPT; true`;
+  const r = await ctx.remote(py, { quiet: true, display: "look at the baselines' data on the remote" });
+  const line = r.output.split("\n").find((l) => l.trim().startsWith("{"));
+  if (r.code !== 0 || !line) {
+    ctx.print("Couldn't read the remote's data folder. Sync code (y), then try again.", "error");
+    return null;
+  }
+  return { ...JSON.parse(line), script: r.output.includes("SCRIPT") };
+}
+
+/** Baselines → Build index: python -m baselines.index, on the full ImageNet-ES or the 256 px copies. */
+async function buildBaselinesIndex(ctx: Ctx): Promise<void> {
+  const st = await baselinesState(ctx);
+  if (!st) return;
+  if (!st.esFull && !st.es256) {
+    ctx.print("No ImageNet-ES on the remote: download it with Datasets (w) → ImageNet-ES first (Tiny ImageNet too).", "error");
+    return;
+  }
+  let esRoot = st.esFull ? "imagenet_es" : "imagenet_es_256";
+  if (st.esFull && st.es256) {
+    const pick = await ctx.choose("Index which ImageNet-ES copy?", [
+      { label: "Full size", value: "imagenet_es", hint: "imagenet_es/ (Datasets → ImageNet-ES)" },
+      { label: "256 px copies", value: "imagenet_es_256", hint: "imagenet_es_256/ (what the committed results used)" },
+    ]);
+    if (!pick) return;
+    esRoot = pick;
+  }
+  if (st.index && !(await ctx.confirm("The index exists already. Build it again? (The same splits come out; runs are kept.)"))) return;
+  const r = await ctx.remote(`uv run python -m baselines.index --es-root ${esRoot}`, { tty: true, display: `build the baselines index (${esRoot})` });
+  if (r.code === 0) ctx.print("Index ready. Next: Baselines → Run the plan.", "ok");
+}
+
+export const BASELINE_PARTS: Choice[] = [
+  { label: "Everything", value: "train,manual", hint: "pretrained, 4 modes x 3 seeds (train + test), then ES-test manual, the table" },
+  { label: "Train + test only", value: "train", hint: "skips the ES-test manual tests (54,000 photos per model)" },
+  { label: "ES-test manual only", value: "manual", hint: "for the models already trained" },
+];
+
+/** Baselines → Run the plan: scripts/remote_baselines.sh (the plan, resumable) in tmux 'baselines', then attach. */
+async function startBaselines(ctx: Ctx, j: Jobs): Promise<void> {
+  if (j.baseActive) {
+    ctx.print(`The baselines plan is already running in tmux session '${BASE_SESSION}'. Watch it with Attach (a).`, "warn");
+    return;
+  }
+  const st = await baselinesState(ctx);
+  if (!st) return;
+  if (!st.script) {
+    ctx.print("scripts/remote_baselines.sh isn't on the remote yet: Sync code (y) first.", "error");
+    return;
+  }
+  if (!st.index) {
+    ctx.print("No baselines index on the remote yet: Baselines → Build index first.", "error");
+    return;
+  }
+  if (!st.vizwiz) ctx.print("The index has no VizWiz test list (VizWiz-Classification wasn't on disk), so the VizWiz tests will fail. Get VizWiz with Datasets (w), then Build index again.", "warn");
+  const steps = await ctx.choose("Run which part of the plan? (finished steps are skipped)", BASELINE_PARTS);
+  if (!steps) return;
+  if (!(await gpuFree(ctx, ["generation", "experiments", "gan"], "The baselines plan"))) return;
+  if (!(await ctx.confirm(`Start the baselines plan in tmux session '${BASE_SESSION}'? (the whole plan takes a day or more)`))) return;
+  if (j.baseSession) {
+    const k = await ctx.remote(`tmux kill-session -t ${BASE_SESSION}`, { cd: false, quiet: true });
+    if (k.code !== 0) return;
+    ctx.print("Closed the finished plan's window.", "info");
+  }
+  const launch = `env STEPS=${steps} bash scripts/remote_baselines.sh`;
+  const r = await ctx.remote(`tmux new-session -d -s ${BASE_SESSION} -c "$PWD" ${q(launch)}`, {
+    display: `tmux new-session -d -s ${BASE_SESSION} '${launch}'`,
+  });
+  if (r.code !== 0) return;
+  ctx.print("Started. You can quit this UI: the plan keeps going on the remote.", "ok");
+  await attachWindow(ctx, BASE_SESSION, "the baselines plan");
+}
+
+/** Where Baselines → Results copies these from <data root>/runs/baselines/ on the remote. */
+export const BASELINE_RESULT_FILES = ["/baseline_results.md", "/baseline_results.csv", "/baseline_runs.csv"];
+
+/** Baselines → Results: rebuild the table on the remote, copy it here, show it and any failed steps. */
+async function baselineResults(ctx: Ctx): Promise<void> {
+  const st = await baselinesState(ctx);
+  if (!st) return;
+  const runs = `${st.dataRoot.replace(/\/+$/, "")}/runs/baselines`;
+  const c = await ctx.remote(`uv run python -m baselines.collect > /dev/null && echo COLLECTED; grep -h 'FAIL ' ${q(runs)}/logs/plan.log 2>/dev/null | tail -20; true`,
+    { quiet: true, display: "rebuild the baselines table" });
+  if (c.code !== 0) return;
+  if (!c.output.includes("COLLECTED")) {
+    ctx.print("No baseline runs yet: start them with Baselines → Run the plan.", "warn");
+    return;
+  }
+  const local = localRunDir(st.dataRoot, runs);
+  fs.mkdirSync(local, { recursive: true });
+  const r = await ctx.exec(`rsync ← ${runs}`, "rsync", downloadArgs(ctx.cfg, runs, local, { include: BASELINE_RESULT_FILES }), { quiet: true });
+  if (r.code !== 0) return;
+  ctx.print(`Copied the table to ${displayPath(local)}`, "ok");
+  const failed = c.output.split("\n").filter((l) => l.includes("FAIL "));
+  for (const l of failed) ctx.print(l.trim(), "warn");
+  if (failed.length) ctx.print("Each failed step's log: runs/baselines/logs/<step>.log on the remote. Run the plan again to retry them.", "info");
+  try {
+    for (const line of fs.readFileSync(path.join(local, "baseline_results.md"), "utf8").split("\n").filter((l) => l.startsWith("|"))) {
+      ctx.print(line, "out");
+    }
+  } catch {
+    // nothing copied: rsync printed why
+  }
+  ctx.print("To update the copy in git: uv run python -m baselines.collect --runs <that folder> --out results/mobilenet_baselines", "info");
+}
+
 export const ACTIONS: Action[] = [
   {
     id: "connection", key: "c", label: "Connection", needsConnection: false,
@@ -826,13 +992,16 @@ export const ACTIONS: Action[] = [
   },
   {
     id: "sync", key: "y", label: "Sync code", needsConnection: true,
-    summary: "Copy the code to the remote (preview first)",
+    summary: "Copy the code to the remote and install new packages (preview first)",
     help: [
-      "Copies pyproject.toml, uv.lock, src/, generation/, configs/, scripts/, tests/ and the README to the",
-      "remote project folder. Data, .venv and node_modules are never copied.",
+      "Copies pyproject.toml, uv.lock, src/, generation/, baselines/, configs/, scripts/, tests/ and the",
+      "README to the remote project folder. Data, .venv and node_modules are never copied.",
       "Shows what would change and asks before copying. Only changed files are sent.",
       "It never deletes files on the remote. Safe to run during a full run: the run keeps",
       "using the code it started with until it is restarted.",
+      "Then sets up the Python environment when it's needed: when pyproject.toml or uv.lock changed",
+      "(uv sync installs the new packages), or the first time (no .venv yet). It asks first if a job is",
+      "running, since packages would change under it. Setup env (e) does it on demand, or rebuilds.",
     ],
     async run(ctx) {
       const dry = await ctx.exec("rsync (preview)", "rsync", syncArgs(ctx.cfg, true), { quiet: true });
@@ -844,6 +1013,8 @@ export const ACTIONS: Action[] = [
       const files = changes.filter((l) => /^[<>c]f/.test(l));
       if (files.length === 0) {
         ctx.print("The remote already has the latest code.", "ok");
+        const v = await ctx.remote("[ -x .venv/bin/python ] || echo NO_VENV; true", { quiet: true, hint: false, display: "look for .venv" });
+        if (v.code === 0 && v.output.includes("NO_VENV")) await setupAfterSync(ctx, [], false);
         return;
       }
       for (const l of files.slice(0, 15)) ctx.print(`  ${l.includes("+++++++") ? "+" : "~"} ${l.slice(12)}`, "out");
@@ -855,43 +1026,38 @@ export const ACTIONS: Action[] = [
         return;
       }
       ctx.print(`Copied ${files.length} file(s).`, "ok");
-      await removeStaleCode(ctx);
+      const { hasVenv } = await removeStaleCode(ctx);
+      await setupAfterSync(ctx, files.map((l) => l.slice(12).trim()), hasVenv);
     },
   },
   {
     id: "setup", key: "e", label: "Setup env", needsConnection: true,
-    summary: "Python 3.12 + packages on the remote (uv sync)",
+    summary: "Python 3.12 + packages on the remote (Sync code does this when needed)",
     help: [
+      "Sync code (y) already does this whenever pyproject.toml or uv.lock changed, or there's no .venv yet.",
       "Install / update: creates the Python environment if missing (a uv-managed Python 3.12,",
       "which includes the headers torch.compile needs), installs the exact package versions",
-      "from uv.lock, then checks PyTorch can see the GPU. Run it after syncing new dependencies.",
+      "from uv.lock, then checks PyTorch can see the GPU.",
       "Rebuild from scratch: deletes .venv first. Fixes 'Python.h: No such file' errors and",
       "environments built with the wrong Python.",
       "The first install downloads PyTorch (a few GB) and can take several minutes.",
     ],
     async run(ctx) {
       const mode = await ctx.choose("Set up the Python environment", [
-        { label: "Install / update", value: "update", hint: "keep .venv, run uv sync" },
+        { label: "Install / update now", value: "update", hint: "keep .venv, run uv sync (Sync code does this when needed)" },
         { label: "Rebuild from scratch", value: "rebuild", hint: "delete .venv first (fixes Python.h errors)" },
       ]);
       if (!mode) return;
       if (mode === "rebuild" && !(await ctx.confirm("Delete the remote .venv and rebuild it?"))) return;
       if (mode === "rebuild") {
         const j = await jobs(ctx);
-        if (j.genActive || j.expActive || j.ganActive) {
-          const who = j.genActive ? "A generation run" : j.expActive ? "An experiment batch" : "A GAN run";
+        if (j.genActive || j.expActive || j.ganActive || j.baseActive) {
+          const who = j.genActive ? "A generation run" : j.expActive ? "An experiment batch" : j.ganActive ? "A GAN run" : "The baselines plan";
           ctx.print(`${who} is using this environment. Stop it first.`, "error");
           return;
         }
       }
-      const check =
-        `.venv/bin/python -c 'import torch; ok = torch.cuda.is_available(); ` +
-        `print("torch", torch.__version__, "| GPU:", torch.cuda.get_device_name(0) if ok else "NOT AVAILABLE")'`;
-      const cmd =
-        (mode === "rebuild" ? "rm -rf .venv && " : "") +
-        `{ [ -d .venv ] || uv venv --python 3.12 --managed-python; } && uv sync && ${check}`;
-      const r = await ctx.remote(cmd, { tty: true });
-      if (r.code === 0) ctx.print(r.output.includes("NOT AVAILABLE") ? "Installed, but PyTorch can't see the GPU (run Check machine)." : "Environment ready.", r.output.includes("NOT AVAILABLE") ? "warn" : "ok");
+      await installEnv(ctx, mode === "rebuild");
     },
   },
   {
@@ -966,7 +1132,7 @@ export const ACTIONS: Action[] = [
         ctx.print("Enter a whole number from 1 to 1000.", "error");
         return;
       }
-      if (!(await gpuFree(ctx, ["generation", "experiments", "gan"], "A sample run"))) return;
+      if (!(await gpuFree(ctx, ["generation", "experiments", "gan", "baselines"], "A sample run"))) return;
       if (!(await buildManifest(ctx, true))) return;
       const g = await ctx.remote(gen(ctx, "generate", `--pilot --limit ${n}`), { tty: true });
       if (g.code !== 0) return;
@@ -1002,6 +1168,7 @@ export const ACTIONS: Action[] = [
           `pgrep -f '${GEN_PATTERN}' >/dev/null && echo GEN_ACTIVE`,
           `pgrep -f '${EXP_PATTERN}' >/dev/null && echo EXP_ACTIVE`,
           `pgrep -f '${GAN_PATTERN}' >/dev/null && echo GAN_ACTIVE`,
+          `pgrep -f '${BASE_PATTERN}' >/dev/null && echo BASE_ACTIVE`,
           `true`,
         ].join("; "),
         { quiet: true, display: "pre-flight checks" },
@@ -1018,8 +1185,8 @@ export const ACTIONS: Action[] = [
         ctx.print(`A run is already active in tmux session '${SESSION}'. Use Status (t), Attach (a) or Stop run (x).`, "warn");
         return;
       }
-      if (pre.output.includes("EXP_ACTIVE") || pre.output.includes("GAN_ACTIVE")) {
-        const who = pre.output.includes("EXP_ACTIVE") ? "An experiment batch" : "A GAN run";
+      if (["EXP_ACTIVE", "GAN_ACTIVE", "BASE_ACTIVE"].some((f) => pre.output.includes(f))) {
+        const who = pre.output.includes("EXP_ACTIVE") ? "An experiment batch" : pre.output.includes("GAN_ACTIVE") ? "A GAN run" : "The baselines plan";
         ctx.print(`${who} is using the GPU. A full run now would compete for GPU memory.`, "warn");
         if (!(await ctx.confirm("Start the full run anyway?"))) return;
       }
@@ -1056,18 +1223,18 @@ export const ACTIONS: Action[] = [
   },
   {
     id: "attach", key: "a", label: "Attach", needsConnection: true,
-    summary: "Watch anything on the remote: FLUX run, GANs, experiments, downloads",
+    summary: "Watch anything on the remote: FLUX run, GANs, experiments, baselines, downloads",
     help: [
       "Lists every open window on the remote (the FLUX full run or top-up, each GAN run, the experiment",
-      "batch, dataset downloads and any other tmux session), each marked running or finished, and shows",
-      "the one you pick right here (just that one when only one is open). To come back without stopping",
+      "batch, the baselines plan, dataset downloads and any other tmux session), each marked running or",
+      "finished, and shows the one you pick right here (just that one when only one is open). To come back without stopping",
       "it: press Ctrl+b, release, then d. Ctrl+c in there stops that job.",
     ],
     async run(ctx) {
       const windows = await openWindows(ctx);
       if (!windows) return;
       if (!windows.length) {
-        ctx.print("Nothing is open on the remote. Start something with Full run (f), GANs (n), Experiments (p) or Datasets (w).", "info");
+        ctx.print("Nothing is open on the remote. Start something with Full run (f), GANs (n), Experiments (p), Baselines (b) or Datasets (w).", "info");
         return;
       }
       let pick: OpenWindow | undefined = windows[0];
@@ -1117,7 +1284,7 @@ export const ACTIONS: Action[] = [
         ctx.print("A full run is still generating. Filtering now uses extra GPU memory and only covers images so far.", "warn");
         if (!(await ctx.confirm("Filter anyway?"))) return;
       }
-      if (!(await gpuFree(ctx, ["experiments", "gan"], "Filtering"))) return;
+      if (!(await gpuFree(ctx, ["experiments", "gan", "baselines"], "Filtering"))) return;
       if (mode === "apply" && !(await ctx.confirm("Move images that don't make the cut into rejected/?"))) return;
       const flags = mode === "apply" ? "" : mode === "pilot" ? "--pilot --no-move" : "--no-move";
       const r = await ctx.remote(gen(ctx, "filter", flags), { tty: true });
@@ -1220,7 +1387,7 @@ export const ACTIONS: Action[] = [
           ctx.print("A batch is already running. Watch it with Attach (a), or Stop (4) it first.", "warn");
           return;
         }
-        if (!(await gpuFree(ctx, ["generation", "gan"], "Experiments"))) return;
+        if (!(await gpuFree(ctx, ["generation", "gan", "baselines"], "Experiments"))) return;
         const check = await ctx.remote(`${RUN_ALL} --check`, { tty: true, display: "check the data" });
         if (check.code === 130) return; // cancelled with Esc
         if (check.code === MISSING_DATA && choice === "all") {
@@ -1228,7 +1395,7 @@ export const ACTIONS: Action[] = [
           return;
         }
         if (check.code !== 0 && check.code !== MISSING_DATA) {
-          ctx.print(`The data check failed (exit ${check.code}, above). Sync code (y) and Setup env (e), then try again.`, "error");
+          ctx.print(`The data check failed (exit ${check.code}, above). Sync code (y), then try again.`, "error");
           return;
         }
         if (!(await ctx.confirm(`Start the experiments in tmux session '${EXP_SESSION}'? (can take a day or more)`))) return;
@@ -1245,6 +1412,57 @@ export const ACTIONS: Action[] = [
         if (r.code !== 0) return;
         ctx.print("Started. You can quit this UI: the experiments keep going on the remote.", "ok");
         await attachExperiments(ctx);
+      }
+    },
+  },
+  {
+    id: "baselines", key: "b", label: "Baselines", needsConnection: true,
+    summary: "MobileNet baselines on the Tiny ImageNet classes: build the index, run the plan, get the table",
+    help: [
+      "The Tiny ImageNet baselines (baselines/, README \"Baselines\"): plain MobileNetV3 on Tiny ImageNet with",
+      "hand-coded damage plus real ImageNet-ES photos, tested on ES-test and VizWiz (55 shared classes).",
+      "Build index: the fixed splits (python -m baselines.index), once, after ImageNet-ES, Tiny ImageNet and",
+      "VizWiz are downloaded (Datasets, w); picks the full or 256 px ImageNet-ES copy.",
+      `Run the plan: scripts/baselines_plan.sh in tmux session '${BASE_SESSION}' (survives logout): pretrained only,`,
+      "then clean / mixed / flaws / camera x 3 seeds, trained and tested, then ES-test manual, then the table.",
+      "Everything, train + test only, or the manual tests only. Re-running skips finished steps. A day or more.",
+      "Stop ends it (finished runs are kept). Results rebuilds the table on the remote, copies it to your local",
+      "data folder (runs/baselines/), shows it and lists failed steps. Uses the GPU: it warns about other GPU jobs.",
+    ],
+    async run(ctx) {
+      const j = await jobs(ctx);
+      const state = j.baseActive ? "running" : j.baseSession ? "finished, window open" : "not running";
+      const choice = await ctx.choose(`Baselines (plan: ${state}): what should it do?`, [
+        { label: "Build index", value: "index", hint: "the splits every baseline reads; once, after the downloads" },
+        { label: "Run the plan", value: "plan", hint: j.baseActive ? "already running" : "train and test every baseline, then the table (tmux; resumable)" },
+        { label: "Stop", value: "stop", hint: j.baseActive ? "end the plan; finished runs are kept" : j.baseSession ? "close the finished plan's window" : "nothing running" },
+        { label: "Results", value: "results", hint: "rebuild the table, copy it to your Mac, show it" },
+      ]);
+      if (choice === null) return;
+      if (choice === "index") {
+        if (j.baseActive) {
+          ctx.print("The plan is running: rebuilding its index now would change the files under it. Stop it first.", "warn");
+          return;
+        }
+        await buildBaselinesIndex(ctx);
+      } else if (choice === "plan") {
+        await startBaselines(ctx, j);
+      } else if (choice === "stop") {
+        if (!j.baseSession) {
+          ctx.print("The baselines plan isn't running.", "info");
+          return;
+        }
+        const question = j.baseActive
+          ? "Stop the baselines plan? (Finished runs are kept; Run the plan resumes. The step in progress starts over.)"
+          : "The plan has finished. Close its window? (Attach (a) first to read its outcome.)";
+        if (!(await ctx.confirm(question))) return;
+        const r = await ctx.remote(
+          `tmux send-keys -t ${BASE_SESSION} C-c; sleep ${j.baseActive ? 5 : 1}; tmux kill-session -t ${BASE_SESSION} 2>/dev/null; true`,
+          { cd: false, display: `stop tmux session '${BASE_SESSION}'` },
+        );
+        if (r.code === 0) ctx.print(j.baseActive ? "Stopped." : "Closed.", "ok");
+      } else {
+        await baselineResults(ctx);
       }
     },
   },
