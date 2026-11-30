@@ -78,24 +78,11 @@ def real_and_fake(cfg):
     return real, fake
 
 
-def main(argv=None):
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--config", help="GAN config (default: configs/generate/gan_es.yaml)")
-    p.add_argument("--n", type=int, help="images per side, at most (default: the config's realism.n)")
-    p.add_argument("--epochs", type=int, help="default: the config's realism.epochs")
-    p.add_argument("--workers", type=int, default=4)
-    p.add_argument("--device", help="cuda, mps or cpu (default: the best available)")
-    add_part_args(p)
-    args = p.parse_args(argv)
-
-    cfg = apply_part_args(load_gan_config(args.config), args)
-    rcfg = cfg["realism"]
-    n_max = args.n or rcfg["n"]
-    epochs = args.epochs or rcfg["epochs"]
-    rng = random.Random(cfg["seed"])
-    torch.manual_seed(cfg["seed"])
-
-    real, fake = real_and_fake(cfg)
+def probe(real, fake, res, epochs, n_max, seed=0, device=None, workers=4, log=print):
+    """Train the probe on up to n_max images per side (paths), 80/20 per side; returns the per-epoch
+    history (accuracy and AUC on the held-out 20%) and n, the images per side used."""
+    rng = random.Random(seed)
+    torch.manual_seed(seed)
     n = min(n_max, len(real), len(fake))
     if n < 5:
         sys.exit(f"Too few images to compare ({len(real)} real, {len(fake)} generated).")
@@ -103,10 +90,10 @@ def main(argv=None):
     real_pick, fake_pick = [(p, 0) for p in rng.sample(real, n)], [(p, 1) for p in rng.sample(fake, n)]
     train_items, test_items = real_pick[:cut] + fake_pick[:cut], real_pick[cut:] + fake_pick[cut:]
     rng.shuffle(train_items)
-    dev = pick_device(args.device)
-    tr = DataLoader(Probe(train_items, rcfg["res"]), batch_size=64, shuffle=True, num_workers=args.workers)
-    te = DataLoader(Probe(test_items, rcfg["res"]), batch_size=128, num_workers=args.workers)
-    print(f"{n} real + {n} generated images; train {len(train_items)}, test {len(test_items)}")
+    dev = pick_device(device)
+    tr = DataLoader(Probe(train_items, res), batch_size=64, shuffle=True, num_workers=workers)
+    te = DataLoader(Probe(test_items, res), batch_size=128, num_workers=workers)
+    log(f"{n} real + {n} generated images; train {len(train_items)}, test {len(test_items)}")
 
     net = small_cnn().to(dev)
     opt = torch.optim.Adam(net.parameters(), lr=1e-3)
@@ -128,7 +115,25 @@ def main(argv=None):
                 labels += y.int().tolist()
         acc = sum((s > 0.5) == bool(lab) for s, lab in zip(scores, labels, strict=True)) / len(labels)
         history.append({"epoch": ep + 1, "accuracy": acc, "auc": auc(scores, labels)})
-        print(f"epoch {ep + 1}: held-out accuracy {acc:.3f}   AUC {history[-1]['auc']:.3f}")
+        log(f"epoch {ep + 1}: held-out accuracy {acc:.3f}   AUC {history[-1]['auc']:.3f}")
+    return n, history
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--config", help="GAN config (default: configs/generate/gan_es.yaml)")
+    p.add_argument("--n", type=int, help="images per side, at most (default: the config's realism.n)")
+    p.add_argument("--epochs", type=int, help="default: the config's realism.epochs")
+    p.add_argument("--workers", type=int, default=4)
+    p.add_argument("--device", help="cuda, mps or cpu (default: the best available)")
+    add_part_args(p)
+    args = p.parse_args(argv)
+
+    cfg = apply_part_args(load_gan_config(args.config), args)
+    rcfg = cfg["realism"]
+    real, fake = real_and_fake(cfg)
+    n, history = probe(real, fake, rcfg["res"], args.epochs or rcfg["epochs"], args.n or rcfg["n"],
+                       cfg["seed"], args.device, args.workers)
     out = (images_dir(cfg) if part_suffix(cfg) else model_dir(cfg)) / "realism.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps({"n": n, "history": history}, indent=1))

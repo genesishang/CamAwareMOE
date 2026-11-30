@@ -10,10 +10,12 @@ dependencies = [
     "matplotlib>=3.9",
     "nltk>=3.9",
     "open-clip-torch>=2.30",
+    "pandas>=2.2",
     "pillow>=13.0.0",
     "protobuf>=5.0",
     "pyyaml>=6.0.4",
     "safetensors>=0.8.0",
+    "scipy>=1.13",
     "sentencepiece>=0.2",
     "torch>=2.15.0",
     "torchvision>=0.29.0",
@@ -21,12 +23,18 @@ dependencies = [
     "transformers>=5.24.1",
 ]
 
+[project.optional-dependencies]
+# python -m baselines.calibrate: LPIPS and FID of the camera simulation against real photos
+calibrate = ["lpips>=0.1.4", "pytorch-fid>=0.3"]
+# scripts/download_imagenet_es_256.py and scripts/download_vizwiz_cls.py: files out of remote zips
+downloads = ["remotezip>=0.12", "requests>=2.32"]
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/camawaremoe", "generation"]
+packages = ["src/camawaremoe", "generation", "baselines"]
 
 # On Linux (the RTX 5090 box) install the CUDA build of PyTorch; macOS uses the default
 # PyPI wheels. cu132 needs an NVIDIA driver that supports CUDA 13.2 (check `nvidia-smi`).
@@ -43,13 +51,13 @@ explicit = true
 
 [tool.ruff]
 line-length = 120
-src = ["src", "generation", "tests"]
+src = ["src", "generation", "baselines", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["camawaremoe", "generation"]
+known-first-party = ["camawaremoe", "generation", "baselines"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

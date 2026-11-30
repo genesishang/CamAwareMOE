@@ -86,6 +86,14 @@ Status values: **done** (in the code), **approved, in progress** (agreed, being 
   training through `synth_gan_es` / `synth_gan_vizwiz`, always as GAN output, never as the raw 64×64 photos.
 - **Where:** `src/camawaremoe/data/tiny_imagenet.py`, `data/__init__.py` (Planned section).
 
+### 2.4 The baselines keep the Tiny ImageNet label space
+- **Decision:** `baselines/` (section 10) predicts the 200 Tiny ImageNet classes, not ours, and scores
+  VizWiz on the 55 classes the two share.
+- **Why:** it's how those runs were made and how their results table reads; switching would make every
+  number in it stale. Their numbers are therefore **not comparable** with `results/summary.csv` (different
+  classes, and a 2,397-photo VizWiz subset instead of all 8,900).
+- **Where:** `baselines/classes.py`.
+
 ---
 
 ## 3. Synthetic data generation
@@ -220,9 +228,9 @@ Text-to-image (prompt v1/v2, `synthetic/schnell_v1` and `schnell_v2`, FLUX.1-dev
   - **Settings plot** (`plot_settings`): GAN 1's main validity figure, real vs generated brightness, noise
     and sharpness per camera setting on held-out scenes. The pipeline draws it for `last.pt` and every
     snapshot, next to `evaluate`'s table.
-- **Not taken yet:** the branch's plain classifier (`classify/train_classifier.py`, `run_cls.sh`) and WiSE-FT
-  (`classify/wise_ft.py`). They use the 200 Tiny ImageNet classes and the team index from `build_index.py`,
-  which main doesn't have; they come in with the mobilenet-baselines merge, which brings that index.
+- **Taken later:** the branch's plain classifier (`classify/train_classifier.py`, `run_cls.sh`) and WiSE-FT
+  (`classify/wise_ft.py`) use the 200 Tiny ImageNet classes and the team index from `build_index.py`, so they
+  came in with the mobilenet-baselines merge, which brings that index (section 10).
 - **Status:** built and tested on fake data (2026-11-29); not run on the real data yet. No data config reads
   `cyclegan_vizwiz_v2` or a part yet.
 - **Where:** `generation/gan/generate.py`, `generation/gan/common.py`, `generation/gan/realism.py`,
@@ -649,3 +657,56 @@ and docs, the tests). These are the decisions taken on what they found. All are 
   `generation/filter.py` (reads `manifest_topup.jsonl`), `scripts/remote_topup.sh`, remote UI
   Filter → Top up.
 
+---
+
+## 10. Tiny ImageNet baselines (mobilenet-baselines merge, 2026-11-29)
+
+### 10.1 One package, its own label space
+- **Decision:** Sri's MobileNet baselines and Genesis's plain classifier and WiSE-FT live in `baselines/`, run
+  as `python -m baselines.<step>`. They keep the 200 Tiny ImageNet classes (2.4) and read and write under the
+  data root: the index in `<data root>/baselines/index/`, runs in `<data root>/runs/baselines/`. The
+  calibrated camera model is `configs/baselines/camera_model.json`; the results write-up and tables are in
+  `results/mobilenet_baselines/`.
+- **Why:** they are a separate line of experiments (Tiny ImageNet + real ES photos, hand-coded damage) with
+  finished results; folding them into `camawaremoe.train` would change their labels. Two trainers stay:
+  `baselines.train` (MobileNetV3, the damage modes, mixed Tiny/ES batches, the results table) and
+  `baselines.classifier` (ResNet-50 or MobileNet on real data plus synthetic sets, mixed precision, Slurm).
+- **Where:** `baselines/`, `scripts/baselines_plan.sh` (the whole plan: was `run_plan.sh` and
+  `run_manual_tests.sh`), `scripts/slurm_cls.sh` (was `run_cls.sh`).
+
+### 10.2 The index is built in the repo, and es-test scenes are left out
+- **Decision:** `python -m baselines.index` builds the splits the branch got from Genesis's
+  `camera-moe/build_index.py` (run from a worktree): the same seed and the same draws, so the same 1 tune
+  scene per class (es-val), 50 tune images per class (Tiny ImageNet train folder) and es-test as test. One
+  change: **es-val photos of a scene es-test also has are dropped**, as `es_val_train` does (7.2), and the
+  index refuses to build until es-test's list of originals is complete. It also writes `vizwiz_test.csv`
+  (the VizWiz-Classification photos with a Tiny class), which both trainers and WiSE-FT read.
+- **Why:** the team index kept those photos in training, so the branch's ES-test numbers may include a few
+  scenes the model trained on. Camera settings come from the same tables as everywhere else
+  (`camawaremoe.data.imagenet_es`), checked to equal the branch's grid formula.
+- **Consequence:** `results/mobilenet_baselines/` was made with the old index and no longer matches the code
+  exactly; it is kept as is, with a note, until the plan is re-run.
+
+### 10.3 Synthetic runs as extra training data
+- **Decision:** `--extra` (both trainers) takes CSVs in the index format, as before, or a synthetic run folder
+  (FLUX or GAN, e.g. `synthetic/gan_es_v2_pc100_p0`). A run's labels are mapped to Tiny classes by WordNet id;
+  images of classes Tiny doesn't have, rejected images, and images made from a **held-out (tune) Tiny image**
+  are left out. `--extra-n` is split evenly over the sets, class-balanced. Runs with extras are named after
+  their sets and get their own rows in the table.
+- **Why:** the GANs make their images from Tiny ImageNet train images, including the 50 per class the
+  baselines hold out; without the filter those would leak into the held-out check.
+- **Caveat:** the GANs hold out es-val scenes by `es_val_train`'s hash, not by this index, so GAN 1 may have
+  trained on ES-tune scenes. That only touches best-epoch selection, never ES-test or VizWiz.
+
+### 10.4 Smaller changes
+- The old Tiny-only split (`--split old`), the folder-scanning test mode and the 100-photo ES sample are gone:
+  they only reproduced rows the results already mark as not comparable.
+- The camera calibration's realism probe is `generation.gan.realism` (now a function, `probe`), so it no
+  longer needs Genesis's worktree; its AUCs may differ slightly from the committed table.
+- The 256 px ImageNet-ES copies (`scripts/download_imagenet_es_256.py`) go to `<data root>/imagenet_es_256/` in
+  the layout of `imagenet_es/`; `python -m baselines.index --es-root imagenet_es_256` indexes them. The
+  committed results were made from these copies.
+- `VIZWIZ_COUNTS` in `baselines/augment.py` was counted on the VizWiz test photos; every run uses uniform flaw
+  weights, so it is never used.
+- **Status:** built and tested on fake data (2026-11-29); the index and runs haven't been rebuilt on the real
+  data yet.

@@ -21,6 +21,8 @@ generation/               synthetic images with FLUX img2img (sources, manifest,
                           installed by `uv sync`)
   gan/                    GAN-made images from Tiny ImageNet: ImageNet-ES style (with camera
                           settings) and VizWiz style (CycleGAN)
+baselines/                plain classifiers on the 200 Tiny ImageNet classes (MobileNet baselines,
+                          ResNet-50 + synthetic sets, WiSE-FT); their own label space and splits
 EXPERIMENT_CHOICES.md     why the experiments are set up the way they are (decision log)
 src/camawaremoe/          the package (installed by `uv sync`)
   classes.py              the 200-class label space shared by every dataset
@@ -31,11 +33,14 @@ src/camawaremoe/          the package (installed by `uv sync`)
                           python -m camawaremoe.train.run_all: every experiment, then the report
   eval/                   the shared evaluation; report.py collects results into results/summary.csv
   utils/                  paths, config loading, JSONL I/O, device
-configs/                  YAML configs: generate/, data/, model/, train/, experiments/ (see configs/README.md)
-results/                  comparison tables from eval/report.py (in git; runs themselves are not)
+configs/                  YAML configs: generate/, data/, model/, train/, experiments/ (see configs/README.md);
+                          baselines/camera_model.json
+results/                  comparison tables from eval/report.py, and mobilenet_baselines/ (in git; runs
+                          themselves are not)
 tests/                    fast CPU tests: `uv run pytest`
 scripts/                  remote (terminal UI launcher), remote_full_run.sh, remote_experiments.sh,
-                          sync_to_remote.sh, download_*.sh, gan_pipeline.sh, slurm_gan.sh
+                          sync_to_remote.sh, download_*.sh, gan_pipeline.sh, slurm_gan.sh,
+                          baselines_plan.sh, slurm_cls.sh
 tools/remote-cli/         terminal UI for running generation and experiments on the remote GPU machine (Node)
 notebooks/                exploration only; no code other modules depend on
 data/                     datasets and runs (not in git): each folder has a README saying what goes
@@ -281,6 +286,40 @@ ImageNet-ES are never altered. Why each choice was made: `EXPERIMENT_CHOICES.md`
 uv run python -m camawaremoe.data.corruptions --preview photo.jpg
 uv run python -m camawaremoe.data.camera_sim --preview photo.jpg --sim phone_v2
 ```
+
+## Baselines on the Tiny ImageNet classes
+
+`baselines/` holds plain classifiers (no experts, no settings) that, unlike everything above, predict the
+**200 Tiny ImageNet classes** (ImageNet-ES uses the same ones) and score VizWiz on the 55 classes the two
+share, so their numbers aren't comparable with `results/summary.csv` (EXPERIMENT_CHOICES.md 2.4, 10).
+Results so far: `results/mobilenet_baselines/README_results.md`.
+
+```bash
+uv run python -m baselines.index                       # the fixed splits, once (needs ImageNet-ES and Tiny ImageNet)
+scripts/baselines_plan.sh                              # the whole MobileNet plan: train, test, table (resumable)
+uv run python -m baselines.train --mode mixed --seed 0 # one run: MobileNetV3 on Tiny + real ES photos
+uv run python -m baselines.test --checkpoint <run>/best.pt    # ES-test auto + VizWiz (55 classes)
+uv run python -m baselines.collect                     # one table over every run
+sbatch scripts/slurm_cls.sh --extra synthetic/gan_es_v2,synthetic/cyclegan_vizwiz_v1 --extra-n 90000
+uv run python -m baselines.wise_ft --ckpt <run>/best.pt       # blend with the pretrained weights
+```
+
+| Module | What it does |
+|---|---|
+| `index` | `<data root>/baselines/index/`: Tiny ImageNet 450 train / 50 tune per class; ImageNet-ES es-val 4 train / 1 tune scene per class, es-test test; `vizwiz_test.csv`. The team's splits, minus es-val photos of scenes es-test also has. `--es-root imagenet_es_256` for the 256 px copies. |
+| `train` | MobileNetV3 on Tiny ImageNet with hand-coded damage (`--mode clean/flaws/camera/mixed/geometric`) plus real ES photos in every batch; best epoch by ES-tune auto. |
+| `test` | ES-test auto (10,000), VizWiz (2,397, guesses limited to the 55 shared classes, right if any label), ES-test manual and ES-tune on request; per light, setting and quality flag. |
+| `collect` | `baseline_results.md/.csv`: mean ± std over seeds, one row per data, mode and extra set. |
+| `classifier`, `wise_ft` | ResNet-50 / MobileNet on real data plus synthetic sets, tested on ES-test, clean Tiny and VizWiz; WiSE-FT blends it with the ImageNet weights at several alphas. |
+| `calibrate` | Fits the camera simulation to real ES photos (`configs/baselines/camera_model.json`); needs `uv sync --extra calibrate`. |
+| `export`, `preview` | Save the damaged Tiny images as `synthetic/systematic_<mode>/` sets; a picture of every flaw. |
+
+`--extra` (train and classifier) takes index-format CSVs or synthetic run folders such as a GAN part
+(`synthetic/gan_es_v2_pc100_p0`): labels are mapped to Tiny classes, and images made from held-out Tiny images
+are left out. Runs go to `<data root>/runs/baselines/`. Lighter downloads, if you don't need the full sets:
+`scripts/download_imagenet_es_256.py` (256 px copies) and `scripts/download_vizwiz_cls.py` (only the
+VizWiz-Classification photos with a Tiny class), after `uv sync --extra downloads`. Quick check on CPU:
+`uv run pytest tests/test_baselines.py`.
 
 ## Working as a team
 

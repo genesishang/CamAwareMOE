@@ -16,3 +16,9 @@ run_all.log           the batch runner's log
 Re-running resumes and skips finished runs. A folder made with different settings is refused,
 not resumed. `python -m camawaremoe.eval.report` turns all of it into `results/summary.csv`
 (that one is in git).
+
+`baselines/` holds the Tiny ImageNet baselines' runs (`python -m baselines.train`,
+`baselines.classifier`, `scripts/baselines_plan.sh`): one folder per run with `best.pt`, `config.json`,
+`summary.json`, `test_summary*.json` and per-photo predictions; `cls/` for the classifier;
+`baseline_results.md` from `python -m baselines.collect`; `logs/` from the plan script. They use their
+own labels (the 200 Tiny ImageNet classes) and their own table, never `results/summary.csv`.

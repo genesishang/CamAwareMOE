@@ -162,6 +162,10 @@ rewrites `results/summary.csv` from every run; commit it.
   the git commit it ran from).
 - **Test sets**: VizWiz-Classification and ImageNet-ES es-test are for final evaluation only.
   Choose checkpoints and settings on synthetic val, never on them.
+- **The exception: `baselines/`.** The Tiny ImageNet baselines have their own labels (Tiny ImageNet's 200
+  classes), splits (`python -m baselines.index`), evaluation and table (`python -m baselines.collect`), so
+  their numbers never go next to `results/summary.csv`. The same test-set rule holds there: checkpoints are
+  picked on ES-tune, never on ES-test or VizWiz.
 
 ## Rules
 

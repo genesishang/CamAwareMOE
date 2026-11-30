@@ -11,7 +11,9 @@ data/
   vizwiz/          VizWiz photos and annotations: the VizWiz-Classification test set, img2img sources
   imagenet_es/     ImageNet-ES: real camera and lighting shifts (es-val trainable, es-test test only)
   tiny_imagenet/   Tiny ImageNet: 64x64 photos, 55 of our classes (the GAN runs' clean inputs)
-  runs/            training and evaluation runs, one folder per experiment and seed
+  imagenet_es_256/ optional 256 px copies of ImageNet-ES (only the Tiny ImageNet baselines use them)
+  baselines/       the Tiny ImageNet baselines' splits (python -m baselines.index)
+  runs/            training and evaluation runs, one folder per experiment and seed (baselines/: theirs)
   runs_quick/      --limit-batches quick checks; never real results
 ```
 

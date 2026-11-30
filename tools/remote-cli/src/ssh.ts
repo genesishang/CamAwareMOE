@@ -21,7 +21,7 @@ export interface Runner {
 }
 
 /** Files and folders copied to the remote. Data, .venv and node_modules never are. */
-export const SYNC_PATHS = ["pyproject.toml", "uv.lock", ".python-version", "README.md", "src", "generation", "configs", "scripts", "tests", "data"];
+export const SYNC_PATHS = ["pyproject.toml", "uv.lock", ".python-version", "README.md", "src", "generation", "baselines", "configs", "scripts", "tests", "data"];
 /** From data/, only what's in git is copied: the folder READMEs and ImageNet-ES's settings tables,
  * never the data itself. The rules are anchored (/data) so they can't touch src/camawaremoe/data/;
  * -m skips folders left empty. */

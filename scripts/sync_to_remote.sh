@@ -13,7 +13,7 @@ cd "$(dirname "$0")/.."
 rsync -avm $3 -e 'ssh -p 8092' --exclude '__pycache__' --exclude '.DS_Store' \
   --include '/data/' --include '/data/**/' --include '/data/**/README.md' \
   --include '/data/imagenet_es/settings/*.csv' --exclude '/data/**' \
-  pyproject.toml uv.lock .python-version README.md src generation configs scripts tests data \
+  pyproject.toml uv.lock .python-version README.md src generation baselines configs scripts tests data \
   "$1@$2:diffusion/"
 # rsync never deletes, so code that moved leaves an old copy behind; remove it (not on a dry run).
 # src/camawaremoe/generation moved to generation/ and would otherwise still run the old code.

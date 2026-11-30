@@ -11,6 +11,7 @@ YAML files describing *what* to run. No code here. Pass one with `--config`.
 | `corrupt/` | Corruptions (`vizwiz_v1.yaml`): framing, finger occlusion and rotation probabilities and strengths |
 | `train/` | Training recipes: epochs, warmup, label smoothing (`none` = evaluate only); optional `corruptions:` and `camera_sim:` by name to degrade training images |
 | `experiments/` | One file per experiment: `model` + `data` + `train` by name, `eval` datasets, `seeds` |
+| `baselines/` | `camera_model.json`: the camera simulation of the Tiny ImageNet baselines (`baselines.augment`), fitted to real ES photos by `python -m baselines.calibrate`. Not YAML: the baselines take command-line options |
 
 An experiment names its pieces; `camawaremoe.utils.config.load_experiment` loads them and each run
 saves the result next to its outputs. See CONTRIBUTING.md for adding a model.

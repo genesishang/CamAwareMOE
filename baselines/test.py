@@ -1,0 +1,177 @@
+"""Test a trained model (or the untouched pretrained MobileNet) on the test sets.
+
+    # pretrained MobileNetV3, no training at all (the "pretrained only" row)
+    python -m baselines.test --pretrained-only
+
+    # a model from baselines.train (best.pt = best epoch on ES-tune)
+    python -m baselines.test --checkpoint <data root>/runs/baselines/mobilenet_v3_tiny+es_clean_s0/best.pt
+
+Tests (rows from the index, python -m baselines.index):
+    es_test_auto    ES-test, auto exposure: the headline test (10,000 photos)
+    vizwiz          VizWiz-Classification photos with at least one of the 55
+                    classes shared with Tiny-ImageNet (2,397). The model may
+                    only pick among those 55 classes; a guess is right if it
+                    matches any of the photo's labels. Also per quality flag.
+    es_test_manual  ES-test, manual settings (54,000 photos; optional)
+    es_tune         ES-tune scenes, manual + auto (validation; optional)
+Pick with --tests es_test_auto,vizwiz (the default). --limit N tests only N
+random photos per test (for quick checks).
+
+Writes, next to the checkpoint (or in <data root>/runs/baselines/pretrained_only/):
+    test_summary.json      accuracy per test, per light / setting / quality flag
+    test_predictions.csv   one row per photo: path, label, prediction, correct, then details
+
+    # shrink photos to 64x64 first, like the Tiny-ImageNet training images
+    python -m baselines.test --checkpoint .../best.pt --downsample 64
+    -> files get a _down64 suffix (originals are kept)
+
+    # a separate test without touching the existing files
+    python -m baselines.test --checkpoint .../best.pt --tests es_test_manual --tag manual
+    -> test_summary_manual.json / test_predictions_manual.csv
+"""
+import argparse
+import json
+from pathlib import Path
+
+import pandas as pd
+import torch
+from torch.utils.data import DataLoader
+from torchvision import models as tv_models
+
+from camawaremoe.utils.device import pick_device
+
+from .classes import TINY_IN_1K
+from .common import runs_dir
+from .data import ESIndexed, VizWizCls, collate, es_rows, make_transform, read_index, vizwiz_rows
+from .evaluate import predict, summarize
+from .models import build_model
+
+TESTS = {"es_test_auto": ("test", "auto"), "es_test_manual": ("test", "manual"), "es_tune": ("tune", None)}
+FLAGS = ["BLR", "DRK", "BRT", "FRM", "OBS", "ROT", "OTH", "none", "unknown"]
+
+
+class PretrainedTo200(torch.nn.Module):
+    """ImageNet-1K MobileNet, keeping only the scores of the 200 Tiny classes."""
+
+    def __init__(self, pretrained=True):
+        super().__init__()
+        weights = tv_models.MobileNet_V3_Large_Weights.DEFAULT if pretrained else None
+        self.net = tv_models.mobilenet_v3_large(weights=weights)
+        self.register_buffer("keep", torch.tensor(TINY_IN_1K))
+
+    def forward(self, x):
+        return self.net(x)[:, self.keep]
+
+
+def groups(df, col):
+    return summarize(df, col)["per_group"] if col in df and df[col].nunique() > 0 else {}
+
+
+def vizwiz_flags(df):
+    """Accuracy for photos carrying each quality flag (a photo can carry several)."""
+    out = {}
+    for flag in FLAGS:
+        has = df["flags"].str.split("|").apply(lambda fs, f=flag: f in fs)
+        if has.any():
+            out[flag] = {"accuracy": 100.0 * df.loc[has, "correct"].mean(), "n_images": int(has.sum())}
+    return out
+
+
+def check_vizwiz_not_in_training(index):
+    """VizWiz photos must never be in training: the training data is only
+    Tiny-ImageNet and ImageNet-ES (both listed in the index)."""
+    for name in ["tiny_imagenet", "imagenet_es"]:
+        df = read_index(name, index)
+        n = df.path.str.contains("VizWiz_", regex=False).sum()
+        if n:
+            raise SystemExit(f"{n} VizWiz photos found in {name}.csv: the VizWiz test would not be clean")
+
+
+def per_photo(frames):
+    """All predictions, with path, label, prediction and correct as the first columns."""
+    df = pd.concat(frames).rename(columns={"pred": "prediction"})
+    first = ["path", "label", "prediction", "correct"]
+    return df[first + [c for c in df.columns if c not in first]]
+
+
+def run_tests(args, model, device, tf, out, suffix):
+    frames, summary = [], {}
+    kw = dict(batch_size=args.batch_size, num_workers=args.workers, collate_fn=collate)
+    for test in args.tests.split(","):
+        if test == "vizwiz":
+            check_vizwiz_not_in_training(args.index)
+            rows, shared = vizwiz_rows(args.index)
+            if args.limit:
+                rows = pd.Series(rows).sample(n=min(args.limit, len(rows)), random_state=0).tolist()
+            ds = VizWizCls(rows, tf, args.downsample)
+            df = predict(model, DataLoader(ds, **kw), device, allowed_classes=shared)
+            labels = df["labels"].str.split("|").apply(lambda ls: {int(x) for x in ls})
+            df["correct"] = [p in ls for p, ls in zip(df["pred"], labels, strict=True)]
+            summary[test] = {"overall": float(summarize(df)["overall"]), "n_images": len(df),
+                             "n_classes": len(shared), "by_flag": vizwiz_flags(df)}
+        elif test in TESTS:
+            role, capture = TESTS[test]
+            rows = es_rows(role, capture, args.index)
+            if args.limit:
+                rows = rows.sample(n=min(args.limit, len(rows)), random_state=0)
+            ds = ESIndexed(rows, tf, args.downsample)
+            df = predict(model, DataLoader(ds, **kw), device)
+            summary[test] = {"overall": float(summarize(df)["overall"]), "n_images": len(df),
+                             "by_light": groups(df, "light"), "by_setting": groups(df, "param")}
+            if test == "es_tune":
+                summary[test]["by_capture"] = groups(df, "capture")
+        else:
+            raise SystemExit(f"Unknown test {test!r}: use {', '.join([*TESTS, 'vizwiz'])}")
+        df["test"] = test
+        frames.append(df)
+        print(f"{test:16s} {summary[test]['overall']:5.1f}%  ({len(df)} photos)", flush=True)
+    per_photo(frames).to_csv(out / f"test_predictions{suffix}.csv", index=False)
+    (out / f"test_summary{suffix}.json").write_text(json.dumps(summary, indent=2))
+    print(f"Saved {out / f'test_summary{suffix}.json'}")
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    g = p.add_mutually_exclusive_group(required=True)
+    g.add_argument("--checkpoint", help="best.pt or model.pt from baselines.train")
+    g.add_argument("--pretrained-only", action="store_true")
+    p.add_argument("--tests", default="es_test_auto,vizwiz",
+                   help="comma-separated: es_test_auto, vizwiz, es_test_manual, es_tune")
+    p.add_argument("--limit", type=int, default=None, help="quick checks: N random photos per test")
+    p.add_argument("--index", help="index folder (default: <data root>/baselines/index)")
+    p.add_argument("--out-dir", default=None, help="where to save (default: next to the checkpoint)")
+    p.add_argument("--img-size", type=int, default=224)
+    p.add_argument("--downsample", type=int, default=None, metavar="N",
+                   help="first shrink each photo to NxN (e.g. 64, like Tiny-ImageNet), "
+                        "then resize to --img-size; results get a _downN suffix")
+    p.add_argument("--tag", default=None,
+                   help="add _<tag> to the output file names, so earlier results are kept")
+    p.add_argument("--batch-size", type=int, default=128)
+    p.add_argument("--workers", type=int, default=4)
+    p.add_argument("--device", help="cuda, mps or cpu (default: the best available)")
+    p.add_argument("--no-download", action="store_true", help=argparse.SUPPRESS)  # tests: random weights
+    args = p.parse_args(argv)
+
+    device = pick_device(args.device)
+    if args.pretrained_only:
+        model, out = PretrainedTo200(pretrained=not args.no_download), runs_dir() / "pretrained_only"
+    else:
+        ckpt = torch.load(args.checkpoint, map_location="cpu")
+        model = build_model(ckpt["model"], pretrained=False)
+        model.load_state_dict(ckpt["state_dict"])
+        out = Path(args.checkpoint).parent
+    out = Path(args.out_dir) if args.out_dir else out
+    out.mkdir(parents=True, exist_ok=True)
+
+    tf = make_transform(args.img_size)
+    suffix = ""
+    if args.downsample:
+        suffix = f"_down{args.downsample}"
+        print(f"Downsampling every photo to {args.downsample}x{args.downsample} first")
+    if args.tag:
+        suffix += f"_{args.tag}"
+    run_tests(args, model, device, tf, out, suffix)
+
+
+if __name__ == "__main__":
+    main()
