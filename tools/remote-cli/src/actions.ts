@@ -836,21 +836,24 @@ async function ganResults(ctx: Ctx): Promise<void> {
 }
 
 /** What the Baselines menu needs to know about the remote: data root, which ImageNet-ES copies are there, the index. */
-type BaselinesState = { dataRoot: string; esFull: boolean; es256: boolean; index: boolean; vizwiz: boolean; script: boolean };
+type BaselinesState = {
+  dataRoot: string; esFull: boolean; es256: boolean; index: boolean; vizwiz: boolean; script: boolean; cores: number;
+};
 
 async function baselinesState(ctx: Ctx): Promise<BaselinesState | null> {
   const py =
     `.venv/bin/python -c 'import json; from camawaremoe.utils.paths import data_root; r = data_root(); ` +
     `print(json.dumps({"dataRoot": str(r), "esFull": (r / "imagenet_es/es-val").is_dir(), ` +
     `"es256": (r / "imagenet_es_256/es-val").is_dir(), "index": (r / "baselines/index/imagenet_es.csv").exists(), ` +
-    `"vizwiz": (r / "baselines/index/vizwiz_test.csv").exists()}))'; [ -f scripts/remote_baselines.sh ] && echo SCRIPT; true`;
+    `"vizwiz": (r / "baselines/index/vizwiz_test.csv").exists()}))'; [ -f scripts/remote_baselines.sh ] && echo SCRIPT; ` +
+    `echo "NPROC=$(nproc 2>/dev/null || echo 0)"; true`;
   const r = await ctx.remote(py, { quiet: true, display: "look at the baselines' data on the remote" });
   const line = r.output.split("\n").find((l) => l.trim().startsWith("{"));
   if (r.code !== 0 || !line) {
     ctx.print("Couldn't read the remote's data folder. Sync code (y), then try again.", "error");
     return null;
   }
-  return { ...JSON.parse(line), script: r.output.includes("SCRIPT") };
+  return { ...JSON.parse(line), script: r.output.includes("SCRIPT"), cores: Number(field(r.output, "NPROC") ?? 0) };
 }
 
 /** Baselines → Build index: python -m baselines.index, on the full ImageNet-ES or the 256 px copies. */
@@ -873,6 +876,13 @@ async function buildBaselinesIndex(ctx: Ctx): Promise<void> {
   if (st.index && !(await ctx.confirm("The index exists already. Build it again? (The same splits come out; runs are kept.)"))) return;
   const r = await ctx.remote(`uv run python -m baselines.index --es-root ${esRoot}`, { tty: true, display: `build the baselines index (${esRoot})` });
   if (r.code === 0) ctx.print("Index ready. Next: Baselines → Run the plan.", "ok");
+}
+
+/** How many models to train at once: MobileNet needs ~6-10 GB of GPU memory, so up to 3 fit the 5090; the CPU (image
+ * loading) is the limit, so it goes by cores, and 1 while another GPU job runs. */
+export function suggestedBaselineJobs(cores: number, gpuBusy: boolean): number {
+  if (gpuBusy || cores <= 0) return 1;
+  return cores >= 24 ? 3 : cores >= 12 ? 2 : 1;
 }
 
 export const BASELINE_PARTS: Choice[] = [
@@ -900,14 +910,23 @@ async function startBaselines(ctx: Ctx, j: Jobs): Promise<void> {
   if (!st.vizwiz) ctx.print("The index has no VizWiz test list (VizWiz-Classification wasn't on disk), so the VizWiz tests will fail. Get VizWiz with Datasets (w), then Build index again.", "warn");
   const steps = await ctx.choose("Run which part of the plan? (finished steps are skipped)", BASELINE_PARTS);
   if (!steps) return;
+  const busy = j.genActive || j.expActive || j.ganActive;
+  const best = suggestedBaselineJobs(st.cores, busy);
+  const why = busy ? "another GPU job is running" : st.cores ? `${st.cores} CPU cores` : "core count unknown";
+  const parallel = await ctx.choose(`How many models at once? (same results either way; ${why})`, [1, 2, 3].map((n) => ({
+    label: `${n} at a time${n === best ? " (recommended)" : ""}`, value: String(n),
+    hint: n === 1 ? "one after another: slowest, lightest" : `${n} share the GPU (~${n * 8} GB) and the CPU's image loading`,
+  })).sort((a, b) => Number(b.value === String(best)) - Number(a.value === String(best))));
+  if (!parallel) return;
   if (!(await gpuFree(ctx, ["generation", "experiments", "gan"], "The baselines plan"))) return;
-  if (!(await ctx.confirm(`Start the baselines plan in tmux session '${BASE_SESSION}'? (the whole plan takes a day or more)`))) return;
+  if (!(await ctx.confirm(`Start the baselines plan in tmux session '${BASE_SESSION}', ${parallel} model(s) at a time? ` +
+    "(hours; Attach shows its progress)"))) return;
   if (j.baseSession) {
     const k = await ctx.remote(`tmux kill-session -t ${BASE_SESSION}`, { cd: false, quiet: true });
     if (k.code !== 0) return;
     ctx.print("Closed the finished plan's window.", "info");
   }
-  const launch = `env STEPS=${steps} bash scripts/remote_baselines.sh`;
+  const launch = `env STEPS=${steps} JOBS=${parallel} bash scripts/remote_baselines.sh`;
   const r = await ctx.remote(`tmux new-session -d -s ${BASE_SESSION} -c "$PWD" ${q(launch)}`, {
     display: `tmux new-session -d -s ${BASE_SESSION} '${launch}'`,
   });
@@ -1425,7 +1444,8 @@ export const ACTIONS: Action[] = [
       "VizWiz are downloaded (Datasets, w); picks the full or 256 px ImageNet-ES copy.",
       `Run the plan: scripts/baselines_plan.sh in tmux session '${BASE_SESSION}' (survives logout): pretrained only,`,
       "then clean / mixed / flaws / camera x 3 seeds, trained and tested, then ES-test manual, then the table.",
-      "Everything, train + test only, or the manual tests only. Re-running skips finished steps. A day or more.",
+      "Everything, train + test only, or the manual tests only; 1-3 models at a time (it suggests a number from the",
+      "CPU cores; the results are the same). Re-running skips finished steps.",
       "Stop ends it (finished runs are kept). Results rebuilds the table on the remote, copies it to your local",
       "data folder (runs/baselines/), shows it and lists failed steps. Uses the GPU: it warns about other GPU jobs.",
     ],

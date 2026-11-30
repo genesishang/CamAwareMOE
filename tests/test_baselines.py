@@ -231,3 +231,79 @@ def test_calibration_statistics():
     assert s_flat[:, 1].max() == pytest.approx(0, abs=1e-6) and (s_noisy[:, 1] > 0.05).all()
     same = cell_errors({("l1", 1): s_flat[0]}, {("l1", 1): s_flat[0]})
     assert same["loss"] == 0 and same["brightness_abs"] == 0
+
+
+FAKE_STEP = '''
+import os, pathlib, sys, time
+runs = pathlib.Path(os.environ["FAKE_RUNS"])
+args = sys.argv[1:]
+if args[0] == "-c":
+    print(runs)
+    sys.exit(0)
+opt = lambda k: args[args.index(k) + 1] if k in args else None  # noqa: E731
+mod = args[1]
+tokens = runs / "running"
+tokens.mkdir(parents=True, exist_ok=True)
+me = tokens / str(os.getpid())
+me.touch()
+with open(runs / "counts", "a") as f:
+    f.write(f"{len(list(tokens.iterdir()))}\\n")
+time.sleep(0.5)
+me.unlink()
+if mod == "baselines.train":
+    if (opt("--mode"), opt("--seed")) == ("flaws", "1"):
+        sys.exit(3)
+    run = runs / f"mobilenet_v3_tiny+es_{opt('--mode')}_s{opt('--seed')}"
+    run.mkdir(parents=True, exist_ok=True)
+    (run / "summary.json").write_text("{}")
+    (run / "best.pt").write_text("x")
+    with open(runs / "workers", "a") as f:
+        f.write(opt("--workers") + "\\n")
+elif mod == "baselines.test":
+    out = pathlib.Path(opt("--checkpoint")).parent if opt("--checkpoint") else runs / "pretrained_only"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / f"test_summary{'_' + opt('--tag') if opt('--tag') else ''}.json").write_text("{}")
+elif mod == "baselines.collect":
+    (runs / "baseline_results.md").write_text("table")
+'''
+
+
+def run_plan(tmp_path, **env):
+    import os
+    import subprocess
+    import sys
+
+    from camawaremoe.utils.paths import REPO_ROOT
+
+    fake = tmp_path / "fake_step.py"
+    fake.write_text(FAKE_STEP)
+    runs = tmp_path / "runs"
+    full = {**os.environ, "FAKE_RUNS": str(runs), "BASELINES_PY": f"{sys.executable} {fake}", **env}
+    r = subprocess.run(["bash", "scripts/baselines_plan.sh"], cwd=REPO_ROOT, env=full, capture_output=True, text=True,
+                       timeout=300)
+    return r, runs
+
+
+def test_plan_runs_models_in_parallel_and_still_catches_failures(tmp_path):
+    r, runs = run_plan(tmp_path, JOBS="3", STEPS="train", WORKERS="5")
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "3 model(s) at a time, 5 image-loading workers each" in r.stdout
+    assert r.stdout.strip().splitlines()[-1].endswith("failed: train_flaws_s1")
+    assert "START test_flaws_s1" not in r.stdout                       # a failed training skips its tests
+    trained = sorted(p.name for p in runs.iterdir() if p.name.startswith("mobilenet"))
+    assert len(trained) == 11 and all((runs / t / "test_summary.json").exists() for t in trained)
+    counts = [int(x) for x in (runs / "counts").read_text().split()]
+    assert 2 <= max(counts) <= 3                                       # in parallel, never more than JOBS
+    assert set((runs / "workers").read_text().split()) == {"5"}
+    assert not (runs / "pretrained_only/test_summary_manual.json").exists()   # STEPS=train: no manual tests
+
+    again, _ = run_plan(tmp_path, JOBS="3", STEPS="train")             # a re-run only retries what failed
+    assert again.stdout.count("START ") == 1 and "START train_flaws_s1" in again.stdout
+
+
+def test_plan_one_at_a_time_with_manual_tests(tmp_path):
+    r, runs = run_plan(tmp_path, ONLY="clean_s0")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert [line.split()[3].rstrip(":") for line in r.stdout.splitlines() if " START " in line] == \
+        ["train_clean_s0", "test_clean_s0", "manual_clean_s0"]
+    assert max(int(x) for x in (runs / "counts").read_text().split()) == 1

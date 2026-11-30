@@ -331,6 +331,7 @@ Results so far: `results/mobilenet_baselines/README_results.md`.
 ```bash
 uv run python -m baselines.index                       # the fixed splits, once (needs ImageNet-ES and Tiny ImageNet)
 scripts/baselines_plan.sh                              # the whole MobileNet plan: train, test, table (resumable)
+JOBS=3 scripts/baselines_plan.sh                       # 3 models at a time (same results; the CPU is the limit)
 uv run python -m baselines.train --mode mixed --seed 0 # one run: MobileNetV3 on Tiny + real ES photos
 uv run python -m baselines.test --checkpoint <run>/best.pt    # ES-test auto + VizWiz (55 classes)
 uv run python -m baselines.collect                     # one table over every run

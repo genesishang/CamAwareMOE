@@ -1058,12 +1058,12 @@ test("the GANs and Experiments menus no longer have their own Attach", async (t)
 });
 
 
-function baseRemote(opts: { esFull?: boolean; es256?: boolean; index?: boolean; flags?: string; script?: boolean } = {}) {
-  const { esFull = true, es256 = false, index = true, flags = "", script = true } = opts;
+function baseRemote(opts: { esFull?: boolean; es256?: boolean; index?: boolean; flags?: string; script?: boolean; cores?: number } = {}) {
+  const { esFull = true, es256 = false, index = true, flags = "", script = true, cores = 0 } = opts;
   return (c: Call): Result => {
     if (c.remote.includes("imagenet_es_256/es-val")) {
       const st = { dataRoot: "/home/robel/diffusion/data", esFull, es256, index, vizwiz: index };
-      return { code: 0, output: JSON.stringify(st) + "\n" + (script ? "SCRIPT\n" : "") };
+      return { code: 0, output: JSON.stringify(st) + "\n" + (script ? "SCRIPT\n" : "") + `NPROC=${cores}\n` };
     }
     if (c.remote.includes("baselines.collect")) return { code: 0, output: "COLLECTED\n[2026-11-30 01:00:00] FAIL  train_flaws_s1 (exit 1, see x.log)\n" };
     if (c.remote.includes("pgrep")) return { code: 0, output: flags };
@@ -1113,12 +1113,38 @@ test("Baselines → Run the plan starts the chosen part in tmux session 'baselin
   assert.match(ui.lastFrame()!, /Run which part of the plan\?/);
   ui.stdin.write("2"); // Train + test only
   await tick(250);
-  assert.match(ui.lastFrame()!, /Start the baselines plan in tmux session 'baselines'/);
+  assert.match(ui.lastFrame()!, /How many models at once\?/);
+  ui.stdin.write("1"); // 1 at a time (recommended: core count unknown)
+  await tick(250);
+  assert.match(ui.lastFrame()!, /Start the baselines plan in tmux session 'baselines', 1 model\(s\) at a time/);
   assert.equal(launched().length, 0);
   ui.stdin.write("y");
   await tick(250);
   const [launch] = launched();
-  assert.ok(launch && launch.remote.includes("-s baselines ") && launch.remote.includes("STEPS=train bash scripts/remote_baselines.sh"));
+  assert.ok(launch && launch.remote.includes("-s baselines ") && launch.remote.includes("STEPS=train JOBS=1 bash scripts/remote_baselines.sh"));
+});
+
+test("Baselines → Run the plan suggests 3 at a time on a big machine, and 1 while a GAN runs", async (t) => {
+  const big = await openBaselines(t, baseRemote({ cores: 32 }));
+  big.ui.stdin.write("2");
+  await tick(250);
+  big.ui.stdin.write("1"); // Everything
+  await tick(250);
+  assert.match(big.ui.lastFrame()!, /32 CPU cores/);
+  assert.match(big.ui.lastFrame()!, /1\. 3 at a time \(recommended\)/);
+  big.ui.stdin.write("1");
+  await tick(250);
+  big.ui.stdin.write("y");
+  await tick(250);
+  assert.ok(big.launched()[0]?.remote.includes("STEPS=train,manual JOBS=3 "));
+
+  const busy = await openBaselines(t, baseRemote({ cores: 32, flags: "GAN_ACTIVE\n" }));
+  busy.ui.stdin.write("2");
+  await tick(250);
+  busy.ui.stdin.write("1");
+  await tick(250);
+  assert.match(busy.ui.lastFrame()!, /another GPU job is running/);
+  assert.match(busy.ui.lastFrame()!, /1\. 1 at a time \(recommended\)/);
 });
 
 test("Baselines → Run the plan warns when a GAN is using the GPU", async (t) => {
@@ -1126,6 +1152,8 @@ test("Baselines → Run the plan warns when a GAN is using the GPU", async (t) =
   ui.stdin.write("2");
   await tick(250);
   ui.stdin.write("1"); // Everything
+  await tick(250);
+  ui.stdin.write("1"); // 1 at a time
   await tick(250);
   assert.match(ui.lastFrame()!, /A GAN run is using the GPU/);
   ui.stdin.write("n");
