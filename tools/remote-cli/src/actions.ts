@@ -344,15 +344,149 @@ async function remotePaths(ctx: Ctx): Promise<RemotePaths | null> {
   }
 }
 
-/** Count and size what's at a remote path (optionally only report files). */
-function measureCommand(remotePath: string, reportsOnly: boolean): string {
+/** What of a folder to copy: all of it, only its report files, or its images/ plus the report files. */
+type CopyScope = "all" | "reports" | "images+reports";
+
+/** rsync include filters for a scope (none = everything). */
+const scopeFilters = (scope: CopyScope) =>
+  scope === "reports" ? REPORT_FILES : scope === "images+reports" ? ["/images/***", ...REPORT_FILES] : undefined;
+
+/** Count and size what's at a remote path, limited to a scope. */
+function measureCommand(remotePath: string, scope: CopyScope): string {
   const p = q(remotePath);
   const names = REPORT_FILES.map((f) => `-name ${q(f.slice(1))}`).join(" -o ");
-  const find = reportsOnly ? `find ${p} -maxdepth 1 -type f \\( ${names} \\)` : `find ${p} -type f`;
+  const reports = `find ${p} -maxdepth 1 -type f \\( ${names} \\) -printf '%s\\n'`;
+  const find = scope === "reports" ? reports
+    : scope === "images+reports" ? `{ find ${q(`${remotePath}/images`)} -type f -printf '%s\\n'; ${reports}; }`
+    : `find ${p} -type f -printf '%s\\n'`;
   return [
     `if [ -d ${p} ]; then echo KIND=dir; elif [ -f ${p} ]; then echo KIND=file; else echo KIND=missing; fi`,
-    `${find} -printf '%s\\n' 2>/dev/null | awk '{s+=$1; n++} END {print "COUNT=" n+0; print "BYTES=" s+0}'`,
+    `${find} 2>/dev/null | awk '{s+=$1; n++} END {print "COUNT=" n+0; print "BYTES=" s+0}'`,
   ].join("; ");
+}
+
+/** One generated set in <data root>/synthetic on the remote. */
+export type SyntheticSet = { name: string; images: number; bytes: number; state: "gan-running" | "generating" | "unfiltered" | "filtered" | "ready" | "empty" };
+
+/** Lists <data root>/synthetic: per folder SET=name|images|bytes of images/|state. A GAN run counts as
+ * running when a running GAN's config writes to that folder (its output_dir). */
+export function syntheticSetsCommand(dataRoot: string): string {
+  const syn = q(`${dataRoot}/synthetic`);
+  return [
+    `gr=$( { pgrep -af '${GAN_PIPELINE_PATTERN}'; pgrep -af '${GAN_PATTERN}'; } | grep -oE '[^ /]+\\.ya?ml' | sort -u)`,
+    `gout=" $(for c in $gr; do sed -nE 's/^output_dir:[[:space:]]*([^[:space:]#]+).*/\\1/p' configs/generate/$c 2>/dev/null | xargs -r basename; done | tr '\\n' ' ')"`,
+    `cd ${syn} 2>/dev/null || exit 0`,
+    `for d in */; do d=\${d%/}; [ -d "$d" ] || continue; ` +
+      `n=$(find "$d/images" -type f 2>/dev/null | wc -l | tr -d ' '); b=$(du -sb "$d/images" 2>/dev/null | cut -f1); ` +
+      `case "$gout" in *" $d "*) g=1;; *) g=0;; esac; ` +
+      `if [ $g = 1 ]; then s=gan-running; ` +
+      `elif grep -q '"state": "running"' "$d/progress.json" 2>/dev/null; then s=generating; ` +
+      `elif [ -f "$d/manifest.jsonl" ] && [ ! -f "$d/metadata.jsonl" ]; then s=unfiltered; ` +
+      `elif [ -f "$d/manifest.jsonl" ]; then s=filtered; ` +
+      `elif [ "$n" -gt 0 ]; then s=ready; else s=empty; fi; ` +
+      `echo "SET=$d|$n|\${b:-0}|$s"; done`,
+  ].join("; ");
+}
+
+export function parseSyntheticSets(output: string): SyntheticSet[] {
+  return output.split("\n").filter((l) => l.startsWith("SET=")).map((l) => {
+    const [name, images, bytes, state] = l.slice(4).trim().split("|");
+    return { name, images: Number(images) || 0, bytes: Number(bytes) || 0, state: state as SyntheticSet["state"] };
+  });
+}
+
+const SET_STATE: Record<SyntheticSet["state"], string> = {
+  "gan-running": "GAN still running", generating: "still generating", unfiltered: "not filtered yet",
+  filtered: "filtered", ready: "ready", empty: "no images yet",
+};
+
+/** Measure, check what's already local, confirm, copy with a progress bar, offer to open. */
+async function copyToMac(ctx: Ctx, remote: string, local: string, scope: CopyScope, before?: () => Promise<boolean>): Promise<void> {
+  const m = await ctx.remote(measureCommand(remote, scope), { cd: false, quiet: true, display: `measure ${remote}` });
+  if (m.code !== 0) return;
+  const kind = field(m.output, "KIND");
+  const count = Number(field(m.output, "COUNT") ?? 0);
+  const bytes = Number(field(m.output, "BYTES") ?? 0);
+  if (kind === "missing" || count === 0) {
+    ctx.print(`Nothing to copy: ${remote} ${kind === "missing" ? "doesn't exist" : "has no files"} on the remote yet.`, "warn");
+    return;
+  }
+  if (before && !(await before())) return;
+
+  fs.mkdirSync(local, { recursive: true });
+  const opts = { isDir: kind === "dir", include: scopeFilters(scope) };
+  const dry = await ctx.exec("check what's already on your Mac", "rsync", downloadArgs(ctx.cfg, remote, local, { ...opts, dryRun: true }), { quiet: true });
+  if (dry.code !== 0) return;
+  const toCopy = countFiles(dry.output);
+  const rel = displayPath(local);
+  if (toCopy === 0) {
+    ctx.print(`Already up to date: all ${count.toLocaleString()} file(s) are in ${rel}.`, "ok");
+    return;
+  }
+  const estimate = Math.round((bytes * toCopy) / count);
+  const free = freeBytes(local);
+  if (free !== null && estimate > free * 0.95) {
+    ctx.print(`Not enough space on your Mac: needs ~${humanBytes(estimate)}, ${humanBytes(free)} free.`, "error");
+    return;
+  }
+  const already = count - toCopy;
+  if (!(await ctx.confirm(
+    `Download ${toCopy.toLocaleString()} file(s) (~${humanBytes(estimate)}) to ${rel}?` +
+      (already > 0 ? ` (${already.toLocaleString()} already there)` : ""),
+  ))) return;
+
+  let done = 0, partial = "";
+  ctx.progress(progressBar(0, toCopy));
+  const r = await ctx.exec(`rsync ← ${remote}`, "rsync", downloadArgs(ctx.cfg, remote, local, opts), {
+    quiet: true,
+    onData(chunk) {
+      const lines = (partial + chunk).split("\n");
+      partial = lines.pop() ?? "";
+      done += countFiles(lines.join("\n"));
+      ctx.progress(progressBar(done, toCopy));
+    },
+  });
+  if (r.code === 130) {
+    ctx.print(`Stopped after ${done.toLocaleString()} file(s). Run Download again to continue.`, "warn");
+    return;
+  }
+  if (r.code !== 0) return;
+  ctx.progress(progressBar(toCopy, toCopy));
+  ctx.print(`Downloaded ${toCopy.toLocaleString()} file(s) to ${rel}.`, "ok");
+  if (await ctx.confirm("Open the folder?")) ctx.openFile(local);
+}
+
+/** Download → Synthetic set: pick any generated set (FLUX or GAN) and copy it into the local data folder. */
+async function downloadSyntheticSet(ctx: Ctx, dataRoot: string): Promise<void> {
+  const r = await ctx.remote(syntheticSetsCommand(dataRoot), { quiet: true, display: "list the synthetic sets" });
+  if (r.code !== 0) return;
+  const sets = parseSyntheticSets(r.output);
+  if (!sets.length) {
+    ctx.print(`No synthetic sets on the remote yet (${dataRoot}/synthetic is empty). Make one with Full run (f) or GANs (n).`, "info");
+    return;
+  }
+  const name = await ctx.choose("Which synthetic set?", sets.map((s) => ({
+    label: s.name, value: s.name,
+    hint: s.images ? `${s.images.toLocaleString()} images · ${humanBytes(s.bytes)} · ${SET_STATE[s.state]}` : SET_STATE[s.state],
+  })));
+  const set = sets.find((s) => s.name === name);
+  if (!set) return;
+  const scope = await ctx.choose(`Copy what of ${set.name}?`, [
+    { label: "Images + metadata", value: "images+reports", hint: "images/ plus metadata.jsonl, counts.csv, …: what training reads" },
+    { label: "Everything", value: "all", hint: "also rejected/, the pilot and GAN model/ (checkpoints, sample grids)" },
+  ]) as CopyScope | undefined;
+  if (!scope) return;
+
+  const notes: string[] = [];
+  if (set.state === "gan-running") notes.push("Its GAN is still running: you'll get what it has made so far.");
+  if (set.state === "generating") notes.push("Generation is still running: you'll get the images made so far.");
+  if (set.state === "unfiltered") notes.push("The filter hasn't been applied, so images/ still has every generated image, not the best 500/class.");
+  const remote = `${dataRoot}/synthetic/${set.name}`;
+  await copyToMac(ctx, remote, localRunDir(dataRoot, remote), scope, async () => {
+    if (!notes.length) return true;
+    for (const n of notes) ctx.print(n, "warn");
+    return ctx.confirm("Download anyway?");
+  });
 }
 
 function field(output: string, name: string): string | undefined {
@@ -1132,7 +1266,9 @@ export const ACTIONS: Action[] = [
     summary: "Copy reports, images or any file back to your Mac",
     help: [
       "Copies results from the remote to your Mac. Reports: counts, metadata, manifest, logs,",
-      "contact sheets (small). Training set: the kept images. Also rejected images, the pilot,",
+      "contact sheets (small). Synthetic set: pick any generated set on the remote (FLUX or GAN),",
+      "with its image count, size and whether it's still being made. Training set: the kept",
+      "images of the configured run. Also rejected images, the pilot,",
       "or any file/folder you name. Runs go into your local data folder (data/, or",
       "$CAMAWAREMOE_DATA_ROOT) at the same path as on the server, so training code finds them",
       "unchanged. Shows the size and asks first. Resumable: running it again skips files you",
@@ -1141,6 +1277,7 @@ export const ACTIONS: Action[] = [
     async run(ctx) {
       const what = await ctx.choose("What do you want to copy to your Mac?", [
         { label: "Reports", value: "reports", hint: "counts.csv, metadata, manifest, logs, contact sheets" },
+        { label: "Synthetic set", value: "synthetic", hint: "any generated set on the remote: FLUX runs and GAN runs" },
         { label: "Training set", value: "images", hint: "kept images (~9–10 GB for the full run)" },
         { label: "Rejected images", value: "rejected", hint: "images the filter moved out" },
         { label: "Pilot", value: "pilot", hint: "everything from the pilot run" },
@@ -1149,6 +1286,7 @@ export const ACTIONS: Action[] = [
       if (!what) return;
       const paths = await remotePaths(ctx);
       if (!paths) return;
+      if (what === "synthetic") return downloadSyntheticSet(ctx, paths.dataRoot);
 
       const fullLocal = localRunDir(paths.dataRoot, paths.full);
       let remote: string, local: string, reportsOnly = false;
@@ -1169,17 +1307,8 @@ export const ACTIONS: Action[] = [
         local = path.resolve(REPO_ROOT, dest);
       }
 
-      const m = await ctx.remote(measureCommand(remote, reportsOnly), { cd: false, quiet: true, display: `measure ${remote}` });
-      if (m.code !== 0) return;
-      const kind = field(m.output, "KIND");
-      const count = Number(field(m.output, "COUNT") ?? 0);
-      const bytes = Number(field(m.output, "BYTES") ?? 0);
-      if (kind === "missing" || count === 0) {
-        ctx.print(`Nothing to copy: ${remote} ${kind === "missing" ? "doesn't exist" : "has no files"} on the remote yet.`, "warn");
-        return;
-      }
-
-      if (what === "images") {
+      await copyToMac(ctx, remote, local, reportsOnly ? "reports" : "all", async () => {
+        if (what !== "images") return true;
         const facts = await ctx.remote(
           `grep -o '"state": "[a-z]*"' ${q(paths.full)}/progress.json 2>/dev/null; [ -f ${q(paths.full)}/metadata.jsonl ] && echo FILTERED; true`,
           { cd: false, quiet: true, hint: false, display: "check run and filter state" },
@@ -1187,54 +1316,10 @@ export const ACTIONS: Action[] = [
         const notes: string[] = [];
         if (facts.output.includes('"running"')) notes.push("Generation is still running: you'll get the images made so far.");
         if (!facts.output.includes("FILTERED")) notes.push("The filter hasn't been applied, so images/ still has every generated image, not the best 500/class. For the final training set, run Filter → apply first.");
-        if (notes.length) {
-          for (const n of notes) ctx.print(n, "warn");
-          if (!(await ctx.confirm("Download anyway?"))) return;
-        }
-      }
-
-      fs.mkdirSync(local, { recursive: true });
-      const isDir = kind === "dir";
-      const opts = { isDir, include: reportsOnly ? REPORT_FILES : undefined };
-      const dry = await ctx.exec("check what's already on your Mac", "rsync", downloadArgs(ctx.cfg, remote, local, { ...opts, dryRun: true }), { quiet: true });
-      if (dry.code !== 0) return;
-      const toCopy = countFiles(dry.output);
-      const rel = displayPath(local);
-      if (toCopy === 0) {
-        ctx.print(`Already up to date: all ${count.toLocaleString()} file(s) are in ${rel}.`, "ok");
-        return;
-      }
-      const estimate = Math.round((bytes * toCopy) / count);
-      const free = freeBytes(local);
-      if (free !== null && estimate > free * 0.95) {
-        ctx.print(`Not enough space on your Mac: needs ~${humanBytes(estimate)}, ${humanBytes(free)} free.`, "error");
-        return;
-      }
-      const already = count - toCopy;
-      if (!(await ctx.confirm(
-        `Download ${toCopy.toLocaleString()} file(s) (~${humanBytes(estimate)}) to ${rel}?` +
-          (already > 0 ? ` (${already.toLocaleString()} already there)` : ""),
-      ))) return;
-
-      let done = 0, partial = "";
-      ctx.progress(progressBar(0, toCopy));
-      const r = await ctx.exec(`rsync ← ${remote}`, "rsync", downloadArgs(ctx.cfg, remote, local, opts), {
-        quiet: true,
-        onData(chunk) {
-          const lines = (partial + chunk).split("\n");
-          partial = lines.pop() ?? "";
-          done += countFiles(lines.join("\n"));
-          ctx.progress(progressBar(done, toCopy));
-        },
+        if (!notes.length) return true;
+        for (const n of notes) ctx.print(n, "warn");
+        return ctx.confirm("Download anyway?");
       });
-      if (r.code === 130) {
-        ctx.print(`Stopped after ${done.toLocaleString()} file(s). Run Download again to continue.`, "warn");
-        return;
-      }
-      if (r.code !== 0) return;
-      ctx.progress(progressBar(toCopy, toCopy));
-      ctx.print(`Downloaded ${toCopy.toLocaleString()} file(s) to ${rel}.`, "ok");
-      if (await ctx.confirm("Open the folder?")) ctx.openFile(local);
     },
   },
   {

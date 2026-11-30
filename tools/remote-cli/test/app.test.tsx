@@ -209,7 +209,7 @@ test("Download previews, confirms, copies with a progress bar and offers to open
   ui.stdin.write("g");
   await tick();
   assert.match(ui.lastFrame()!, /What do you want to copy/);
-  ui.stdin.write("2"); // Training set
+  ui.stdin.write("3"); // Training set
   await tick(250);
   let frame = ui.lastFrame()!;
   assert.match(frame, /Download 3 file\(s\) \(~3 KB\) to .*images\? .*\(1 already there\)/s);
@@ -241,7 +241,7 @@ test("Download warns when the filter hasn't been applied", async (t) => {
   await tick();
   ui.stdin.write("g");
   await tick();
-  ui.stdin.write("2");
+  ui.stdin.write("3"); // Training set
   await tick(250);
   const frame = ui.lastFrame()!;
   assert.match(frame, /still running/);
@@ -250,6 +250,99 @@ test("Download warns when the filter hasn't been applied", async (t) => {
   ui.stdin.write("n");
   await tick();
   assert.equal(calls.filter((c) => c.cmd === "rsync").length, 0);
+});
+
+/** Download → Synthetic set: a fake remote with these SET= lines; rsync answers with `copied` files. */
+function syntheticRemote(sets: string[], copied = ["images/898_water_bottle/a.jpg", "metadata.jsonl"]) {
+  return fakeRunner(true, (c) => {
+    if (c.remote.includes("data_root")) return { code: 0, output: '{"project":"/p","dataRoot":"/p/data","full":"/p/data/synthetic/schnell_v1","pilot":"/p/data/synthetic/schnell_v1/pilot"}\n' };
+    if (c.remote.includes("SET=")) return { code: 0, output: sets.map((s) => `SET=${s}`).join("\n") + "\n" };
+    if (c.remote.includes("KIND=")) return { code: 0, output: "KIND=dir\nCOUNT=2\nBYTES=2048\n" };
+    if (c.cmd === "rsync") return { code: 0, output: ["./", ...copied].join("\n") + "\n" };
+    return { code: 0, output: "" };
+  });
+}
+
+test("Download → Synthetic set lists every set with its size and state", async (t) => {
+  const { runner } = syntheticRemote(["schnell_i2i_v1|112430|10522669875|filtered", "gan_es_v2|41200|629145600|gan-running", "cyclegan_vizwiz_v1|0|0|empty"]);
+  const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} openFile={() => {}} />);
+  await tick();
+  ui.stdin.write("g");
+  await tick();
+  assert.match(ui.lastFrame()!, /Synthetic set/);
+  ui.stdin.write("2");
+  await tick(250);
+  const frame = ui.lastFrame()!;
+  assert.match(frame, /Which synthetic set\?/);
+  assert.match(frame, /schnell_i2i_v1\s+112,430 images · 9\.8 GB · filtered/);
+  assert.match(frame, /gan_es_v2\s+41,200 images · 600 MB · GAN still running/);
+  assert.match(frame, /cyclegan_vizwiz_v1\s+no images yet/);
+});
+
+test("Download → Synthetic set copies images + metadata into the local data folder", async (t) => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const localRoot = fs.mkdtempSync(path.join(os.tmpdir(), "camaware-syn-"));
+  process.env.CAMAWAREMOE_DATA_ROOT = localRoot;
+  t.after(() => { delete process.env.CAMAWAREMOE_DATA_ROOT; fs.rmSync(localRoot, { recursive: true, force: true }); });
+  const { runner, calls } = syntheticRemote(["schnell_i2i_v1|2|2048|filtered"]);
+  let opened: string | null = null;
+  const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} openFile={(f) => (opened = f)} />);
+  await tick();
+  ui.stdin.write("g"); await tick();
+  ui.stdin.write("2"); await tick(250);
+  ui.stdin.write("1"); await tick(); // the set
+  assert.match(ui.lastFrame()!, /Copy what of schnell_i2i_v1\?/);
+  ui.stdin.write("1"); await tick(250); // Images + metadata
+  assert.doesNotMatch(ui.lastFrame()!, /Download anyway/); // filtered and finished: no warning
+  const measure = calls.find((c) => c.remote.includes("KIND="))!;
+  assert.match(measure.remote, /find '\/p\/data\/synthetic\/schnell_i2i_v1\/images' -type f/);
+  const dry = calls.find((c) => c.cmd === "rsync")!;
+  assert.match(dry.remote, /--include \/images\/\*\*\* --include \/\*\.jsonl .*--exclude \* .*:\/p\/data\/synthetic\/schnell_i2i_v1\//);
+  assert.match(ui.lastFrame()!, /Download 2 file\(s\)/);
+  ui.stdin.write("y"); await tick(250);
+  assert.match(ui.lastFrame()!, /Downloaded 2 file\(s\)/);
+  ui.stdin.write("y"); await tick();
+  assert.equal(opened, path.join(localRoot, "synthetic", "schnell_i2i_v1"));
+});
+
+test("Download → Synthetic set → Everything copies the whole folder", async (t) => {
+  const { runner, calls } = syntheticRemote(["cyclegan_vizwiz_v1|2|2048|ready"]);
+  const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} openFile={() => {}} />);
+  await tick();
+  ui.stdin.write("g"); await tick();
+  ui.stdin.write("2"); await tick(250);
+  ui.stdin.write("1"); await tick();
+  ui.stdin.write("2"); await tick(250); // Everything
+  const dry = calls.find((c) => c.cmd === "rsync")!;
+  assert.doesNotMatch(dry.remote, /--include|--exclude/);
+  assert.match(calls.find((c) => c.remote.includes("KIND="))!.remote, /find '\/p\/data\/synthetic\/cyclegan_vizwiz_v1' -type f/);
+  ui.stdin.write("n"); await tick();
+});
+
+test("Download → Synthetic set warns while its GAN is still running", async (t) => {
+  const { runner, calls } = syntheticRemote(["gan_es_v2|41200|629145600|gan-running"]);
+  const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} openFile={() => {}} />);
+  await tick();
+  ui.stdin.write("g"); await tick();
+  ui.stdin.write("2"); await tick(250);
+  ui.stdin.write("1"); await tick();
+  ui.stdin.write("1"); await tick(250);
+  const frame = ui.lastFrame()!;
+  assert.match(frame, /GAN is still running/);
+  assert.match(frame, /Download anyway\?/);
+  ui.stdin.write("n"); await tick();
+  assert.equal(calls.filter((c) => c.cmd === "rsync").length, 0);
+});
+
+test("Download → Synthetic set says so when there are none", async (t) => {
+  const { runner } = syntheticRemote([]);
+  const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} openFile={() => {}} />);
+  await tick();
+  ui.stdin.write("g"); await tick();
+  ui.stdin.write("2"); await tick(250);
+  assert.match(ui.lastFrame()!, /No synthetic sets on the remote yet/);
 });
 
 /** Datasets: the fake remote answers the pre-flight check with `pre`; attaches are recorded. */
