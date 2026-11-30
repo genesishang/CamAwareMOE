@@ -242,6 +242,17 @@ def test_pipeline_script_trains_once_and_makes_every_set(diff_root, tmp_path):
         assert (out / "label_check.json").exists() and (out / "realism.json").exists()
     assert r.stdout.count("== train ==") == 1 and r.stdout.count("== label_check ==") == 2
 
+    # Run again (e.g. Start all): nothing to train, no check to redo, no image to make.
+    again = subprocess.run(["bash", "scripts/gan_pipeline.sh", path], cwd=REPO_ROOT, env=env, capture_output=True,
+                           text=True, timeout=600)
+    assert again.returncode == 0, again.stdout[-3000:] + again.stderr[-3000:]
+    out = again.stdout
+    assert "already trained, skipping" in out and "== train" not in out.replace("== train: already", "")
+    for name in ("check_pairs", "evaluate", "extra_checks", "plot_settings"):
+        assert f"== {name}" in out and f"== {name} ==" not in out, name          # announced as skipped, not run
+    assert "already done (model/eval_per_setting.csv)" in out
+    assert "0 to make" in out
+
 
 def test_micro_batches_give_the_gradients_of_the_whole_batch():
     from generation.diffusion.camera import CondUNet, accumulate, noise_schedule

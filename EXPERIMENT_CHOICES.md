@@ -286,6 +286,20 @@ Text-to-image (prompt v1/v2, `synthetic/schnell_v1` and `schnell_v2`, FLUX.1-dev
 - **Remote UI:** Download → Synthetic set and Status list the sets inside model folders (`diff_es/diff_es_pc150_p0`).
 - **Where:** `generation/gan/common.py` (`images_dir`), `tools/remote-cli/src/actions.ts` (`syntheticSetsCommand`).
 
+### 3.15 Start all four, and re-runs skip finished checks (2026-11-30)
+- **Decision:** the remote UI's Generation menu has **Start all four**: Run all steps for GAN 1, GAN 2 and both diffusion
+  models at once, each in its own tmux session, after one confirmation (one already running is left alone). And
+  `scripts/gan_pipeline.sh` skips a check whose result file is already in `model/` for that checkpoint
+  (`eval_per_setting{tag}.csv`, `extra_checks{tag}.json`, `settings_scatter{tag}.png`, `check_pairs.png`,
+  `strength_sweep.png`), as it already skipped training and images on disk.
+- **Why:** so one click resumes everything without redoing work: the camera diffusion checks take ~20 minutes per
+  checkpoint (4 checkpoints), and used to rerun on every start.
+- **Safety:** training a new model deletes the old model's check results (`common.stale_results`; `check_pairs.png`
+  stays, it checks the data), so an old result never passes for a new model. Realism and the label check still
+  rerun (minutes).
+- **Where:** `scripts/gan_pipeline.sh` (`check`), `generation/gan/train.py`, `generation/gan/common.py`,
+  `tools/remote-cli/src/actions.ts` (`startAll`, `launchGan`).
+
 ---
 
 ## 4. Repo structure and configs

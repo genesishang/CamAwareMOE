@@ -737,7 +737,7 @@ async function startGan(ctx: Ctx, j: Jobs, how: GanStart): Promise<void> {
   const windows = ganWindowList(j);
   if (windows.some((w) => w.running && ganSession(w.name) === session)) {
     ctx.print(`${name} is already running in tmux session '${windows.find((w) => ganSession(w.name) === session)!.session}'. ` +
-      "Watch it with Attach (a), or Stop (4) it here first.", "warn");
+      "Watch it with Attach (a), or Stop (5) it here first.", "warn");
     return;
   }
   const pre = await ctx.remote(
@@ -774,10 +774,20 @@ async function startGan(ctx: Ctx, j: Jobs, how: GanStart): Promise<void> {
       ? `Train and check ${name} in tmux session '${session}'? (no images yet; Run all steps makes them later)`
       : `Start ${name} in tmux session '${session}'? (training takes hours; re-running resumes)`;
   if (!(await ctx.confirm(question))) return;
+  if (!(await launchGan(ctx, j, config, how))) return;
+  ctx.print(`Started ${name}. You can quit this UI: it keeps going on the remote. Start another from Generation (n) too.`, "ok");
+  await attachGan(ctx, { session, name });
+}
+
+/** Starts scripts/remote_gan.sh for one config in its own tmux session (gan-<name>), first closing that config's
+ *  finished window if one is still open. False if a remote command failed. */
+async function launchGan(ctx: Ctx, j: Jobs, config: string, how: GanStart): Promise<boolean> {
+  const name = ganName(config);
+  const session = ganSession(name);
   if (j.ganWindows.includes(session)) {
-    // This GAN's last window, kept open so its outcome could be read.
+    // This model's last window, kept open so its outcome could be read.
     const k = await ctx.remote(`tmux kill-session -t ${session}`, { cd: false, quiet: true });
-    if (k.code !== 0) return;
+    if (k.code !== 0) return false;
     ctx.print(`Closed ${name}'s finished window.`, "info");
   }
   const flags = { run: "", check: "--train-only ", retrain: "--force " }[how];
@@ -785,9 +795,67 @@ async function startGan(ctx: Ctx, j: Jobs, how: GanStart): Promise<void> {
   const r = await ctx.remote(`tmux new-session -d -s ${session} -c "$PWD" ${q(launch)}`, {
     display: `tmux new-session -d -s ${session} '${launch}'`,
   });
-  if (r.code !== 0) return;
-  ctx.print(`Started ${name}. You can quit this UI: it keeps going on the remote. Start another from Generation (n) too.`, "ok");
-  await attachGan(ctx, { session, name });
+  return r.code === 0;
+}
+
+/** The models Start all four starts: every config in the Generation list (GAN 1, GAN 2, then their diffusion twins). */
+export const ALL_MODELS = GAN_CONFIGS.filter((c) => c.value !== "other").map((c) => c.value);
+
+/** Generation → Start all four: Run all steps for every model in ALL_MODELS at once, each in its own tmux session,
+ *  after one confirmation. One already running is left alone. Each run skips what's already done (a trained model,
+ *  checks with a result file, images on disk), so this also resumes everything. Doesn't attach: Attach (a) picks one. */
+async function startAll(ctx: Ctx, j: Jobs): Promise<void> {
+  const running = new Set(ganWindowList(j).filter((w) => w.running).map((w) => ganSession(w.name)));
+  const todo = ALL_MODELS.filter((c) => !running.has(ganSession(ganName(c))));
+  const busy = ALL_MODELS.filter((c) => !todo.includes(c)).map(ganName);
+  if (busy.length) ctx.print(`Already running, left alone: ${busy.join(", ")}.`, "info");
+  if (!todo.length) {
+    ctx.print("All four are already running. Watch one with Attach (a).", "info");
+    return;
+  }
+  const pre = await ctx.remote(
+    [
+      "command -v tmux >/dev/null || echo NO_TMUX",
+      ...[...todo, "scripts/remote_gan.sh"].map((f) => `[ -f ${q(f)} ] || echo MISSING=${f}`),
+      `echo "NPROC=$(nproc 2>/dev/null || echo 0)"`,
+      "true",
+    ].join("; "),
+    { quiet: true, display: "pre-flight checks" },
+  );
+  if (pre.code !== 0) return;
+  if (pre.output.includes("NO_TMUX")) {
+    ctx.print("tmux isn't installed on the remote. Install it with: sudo apt install tmux", "error");
+    return;
+  }
+  const missing = pre.output.split("\n").filter((l) => l.startsWith("MISSING=")).map((l) => l.slice(8).trim());
+  if (missing.length) {
+    ctx.print(`${missing.join(", ")} ${missing.length > 1 ? "aren't" : "isn't"} on the remote yet: Sync code (y) first.`, "error");
+    return;
+  }
+  if (!(await gpuFree(ctx, ["generation", "experiments", "baselines"], "A GAN/diffusion run"))) return;
+  const together = todo.length + busy.length;
+  if (together > 1) {
+    ctx.print(`${together} runs will share the GPU, so each goes slower than alone. One that runs out of GPU memory ` +
+      "stops on its own; Start all four again resumes it.", "info");
+    const cores = Number(field(pre.output, "NPROC") ?? 0);
+    if (cores > 0 && cores < 8 * together) {
+      ctx.print(`The remote has ${cores} CPU cores; each run uses 8 image-loading workers, so they'll also compete ` +
+        "for the CPU.", "warn");
+    }
+  }
+  const names = todo.map(ganName);
+  const question = `Start ${names.join(", ")}, each in its own tmux session (${names.map(ganSession).join(", ")})? ` +
+    "Each skips what's already done: a trained model, finished checks, images on disk.";
+  if (!(await ctx.confirm(question))) return;
+  const started: string[] = [];
+  for (const config of todo) {
+    if (!(await launchGan(ctx, j, config, "run"))) break;
+    started.push(ganName(config));
+  }
+  if (!started.length) return;
+  const left = names.filter((n) => !started.includes(n));
+  ctx.print(`Started ${started.join(", ")}.` + (left.length ? ` Not started (see above): ${left.join(", ")}.` : "") +
+    " You can quit this UI: they keep going on the remote. Watch one with Attach (a).", left.length ? "warn" : "ok");
 }
 
 /** Generation → Results: copy a run's model/ folder (sample grids, scores) here, summarise it, open the latest grid. */
@@ -1340,7 +1408,9 @@ export const ACTIONS: Action[] = [
       "Train and check stops before making images (inspect Results first; with snapshots, pick an epoch).",
       "Retrain from scratch replaces the model and every image. Starting shows the run (detach: ← or Ctrl+b",
       "then d, or watch later with Attach (a)); Stop ends one (a training stopped midway starts over next time).",
-      "Different models can run at the same time (they share the GPU). Results copies the sample grids",
+      "Different models can run at the same time (they share the GPU); Start all four starts every one at once, each",
+      "in its own tmux session, skipping what's done (trained models, finished checks, images on disk), so it also",
+      "resumes them. Results copies the sample grids",
       "and scores to your Mac and opens the latest grid. Needs Tiny ImageNet plus ImageNet-ES or VizWiz (w).",
     ],
     async run(ctx) {
@@ -1351,6 +1421,7 @@ export const ACTIONS: Action[] = [
       const state = [running.length && `running: ${running.join(", ")}`, finished.length && `finished: ${finished.join(", ")}`]
         .filter(Boolean).join("; ") || "nothing running";
       const choice = await ctx.choose(`Generation (${state}): what should it do?`, [
+        { label: "Start all four", value: "all", hint: "GAN 1, GAN 2, Camera and VizWiz LoRA diffusion, each in its own tmux; skips what's done" },
         { label: "Run all steps", value: "run", hint: running.length ? "another model can run alongside (shares the GPU)" : "index, train, checks, generate, realism (tmux; resumable)" },
         { label: "Train and check", value: "check", hint: "the same up to the checks; no images yet" },
         { label: "Retrain from scratch", value: "retrain", hint: "replaces the model and remakes its images" },
@@ -1358,7 +1429,9 @@ export const ACTIONS: Action[] = [
         { label: "Results", value: "results", hint: "copy sample grids and scores to your Mac, open the latest grid" },
       ]);
       if (choice === null) return;
-      if (choice === "run" || choice === "check" || choice === "retrain") {
+      if (choice === "all") {
+        await startAll(ctx, j);
+      } else if (choice === "run" || choice === "check" || choice === "retrain") {
         await startGan(ctx, j, choice);
       } else if (choice === "stop") {
         const w = await pickGanWindow(ctx, j, "Stop which run?");

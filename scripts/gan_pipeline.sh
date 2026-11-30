@@ -5,8 +5,11 @@
 # (...) camera modes only (gan_es, diff_es); [...] diff_vizwiz only (model/strength_sweep.png, to pick
 # generate.strength); {...} sets on all 200 Tiny ImageNet classes (generate.classes: tiny). On the 5090, start it inside tmux (scripts/remote_gan.sh, or
 # GANs in the remote UI); on Turing, scripts/slurm_gan.sh submits it. Stops at the first failing step. A
-# trained model isn't retrained and generate skips images already on disk, so re-running after a failure picks
-# up at the step that failed. A training stopped midway starts again from scratch (no resume).
+# trained model isn't retrained, a check whose result file is already in model/ isn't rerun (per checkpoint:
+# eval_per_setting{_G_epochNN}.csv, extra_checks{...}.json, settings_scatter{...}.png; also check_pairs.png and
+# strength_sweep.png), and generate skips images already on disk, so re-running picks up where it stopped.
+# Training (a new model) deletes the old check results, so they're always redone for it. A training stopped
+# midway starts again from scratch (no resume).
 # Usage: scripts/gan_pipeline.sh [--force] [--train-only] [--per-class N --part K] [--settings S] [CONFIG]
 #                                                         (default configs/generate/gan_es_v2.yaml)
 #        --force       retrains from scratch and remakes every image (replaces the model and images)
@@ -44,9 +47,21 @@ PAIRED=""
 case "$MODE" in gan_es|diff_es) PAIRED=1 ;; esac
 
 step() { echo; echo "== $* =="; $PY -m "generation.gan.$1" --config "$CONFIG" "${@:2}"; }
+MODEL_DIR=$($PY -c "import sys; from generation.gan.common import load_gan_config, model_dir
+print(model_dir(load_gan_config(sys.argv[1])))" "$CONFIG")
+# check STEP RESULT_FILE [ARGS]: the step, unless model/RESULT_FILE is already there (made by this model: training
+# deletes the old ones).
+check() {
+  local name="$1" result="$2"; shift 2
+  if [ -f "$MODEL_DIR/$result" ]; then
+    echo; echo "== $name${*:+ $*}: already done (model/$result), skipping =="
+  else
+    step "$name" "$@"
+  fi
+}
 
 step index
-[ -n "$PAIRED" ] && step check_pairs
+[ -n "$PAIRED" ] && check check_pairs check_pairs.png
 MODEL_STATE=$($PY -c "import sys; from generation.gan.common import load_gan_config, model_state
 print(model_state(load_gan_config(sys.argv[1])))" "$CONFIG")
 if [ -z "$FORCE" ] && [ "$MODEL_STATE" = changed ]; then
@@ -66,20 +81,25 @@ else
   step train
 fi
 if [ -n "$PAIRED" ]; then
-  step evaluate
-  step extra_checks
-  step plot_settings
+  check evaluate eval_per_setting.csv
+  check extra_checks extra_checks.json
+  check plot_settings settings_scatter.png
   SNAPSHOTS=$($PY -c "import sys; from generation.gan.common import load_gan_config as L, snapshots
 print(' '.join(p.name for p in snapshots(L(sys.argv[1]))))" "$CONFIG")
   for snap in $SNAPSHOTS; do
-    step evaluate --checkpoint "$snap"
-    step extra_checks --checkpoint "$snap"
-    step plot_settings --checkpoint "$snap"
+    tag="_${snap%.pt}"
+    check evaluate "eval_per_setting$tag.csv" --checkpoint "$snap"
+    check extra_checks "extra_checks$tag.json" --checkpoint "$snap"
+    check plot_settings "settings_scatter$tag.png" --checkpoint "$snap"
   done
 fi
 if [ "$MODE" = diff_vizwiz ]; then
-  echo; echo "== sweep (pick generate.strength from model/strength_sweep.png) =="
-  $PY -m generation.diffusion.sweep --config "$CONFIG"
+  if [ -f "$MODEL_DIR/strength_sweep.png" ]; then
+    echo; echo "== sweep: already done (model/strength_sweep.png), skipping =="
+  else
+    echo; echo "== sweep (pick generate.strength from model/strength_sweep.png) =="
+    $PY -m generation.diffusion.sweep --config "$CONFIG"
+  fi
 fi
 if [ -n "$TRAIN_ONLY" ]; then
   echo; echo "Stopped before making images (--train-only). Run again without it to generate (from last.pt), or"

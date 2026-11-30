@@ -752,7 +752,7 @@ async function openGans(t: TestContext, respond: (c: Call) => Result, openFile?:
 test("Generation → Run all steps asks which model, then starts it in its own tmux session", async (t) => {
   const { ui, launched } = await openGans(t, ganRemote(""));
   assert.match(ui.lastFrame()!, /Generation \(nothing running\)/);
-  ui.stdin.write("1"); // Run all steps
+  ui.stdin.write("2"); // Run all steps
   await tick(200);
   const list = ui.lastFrame()!;
   assert.match(list, /Run which model\?/);
@@ -771,9 +771,72 @@ test("Generation → Run all steps asks which model, then starts it in its own t
   assert.ok(launch.remote.includes("configs/generate/cyclegan_vizwiz.yaml") && !launch.remote.includes("--force"));
 });
 
+test("Generation → Start all four starts every model in its own tmux session after one confirmation", async (t) => {
+  const { ui, calls, launched } = await openGans(t, ganRemote(""));
+  assert.match(ui.lastFrame()!, /1\. Start all four/);
+  ui.stdin.write("1"); // Start all four
+  await tick(300);
+  const frame = ui.lastFrame()!;
+  assert.match(frame, /Start gan_es_v2, cyclegan_vizwiz, diff_es, diff_vizwiz, each in its own tmux session/);
+  assert.match(frame, /4 runs will share the GPU/);
+  assert.equal(launched().length, 0); // not before the confirmation
+  ui.stdin.write("y");
+  await tick(400);
+  const starts = launched();
+  assert.equal(starts.length, 4);
+  for (const name of ["gan_es_v2", "cyclegan_vizwiz", "diff_es", "diff_vizwiz"]) {
+    const s = starts.find((c) => c.remote.includes(`-s gan-${name} `));
+    assert.ok(s && s.remote.includes("remote_gan.sh") && s.remote.includes(`configs/generate/${name}.yaml`), name);
+    assert.ok(!s.remote.includes("--force") && !s.remote.includes("--train-only"), name);
+  }
+  assert.match(ui.lastFrame()!, /Started gan_es_v2, cyclegan_vizwiz, diff_es, diff_vizwiz\. You can quit this UI/);
+  assert.ok(!calls.some((c) => c.remote.includes("kill-session"))); // no old windows to close
+});
+
+test("Generation → Start all four leaves a running model alone, and starts nothing without the confirmation", async (t) => {
+  const { ui, launched } = await openGans(t, ganRemote(ganJobs(["diff_es"], ["gan_es_v2"])));
+  ui.stdin.write("1");
+  await tick(300);
+  const frame = ui.lastFrame()!;
+  assert.match(frame, /Already running, left alone: diff_es\./);
+  assert.match(frame, /Start gan_es_v2, cyclegan_vizwiz, diff_vizwiz, each/);
+  ui.stdin.write("n");
+  await tick(250);
+  assert.equal(launched().length, 0);
+
+  const again = await openGans(t, ganRemote(ganJobs(["diff_es"], ["gan_es_v2"])));
+  again.ui.stdin.write("1");
+  await tick(300);
+  again.ui.stdin.write("y");
+  await tick(400);
+  const starts = again.launched();
+  assert.equal(starts.length, 3);
+  assert.ok(!starts.some((c) => c.remote.includes("-s gan-diff_es ")));
+  // gan_es_v2's finished window is closed first, then started again
+  const kill = again.calls.findIndex((c) => c.remote.includes("tmux kill-session -t gan-gan_es_v2"));
+  const start = again.calls.findIndex((c) => c.remote.includes("tmux new-session -d -s gan-gan_es_v2 "));
+  assert.ok(kill >= 0 && start > kill);
+});
+
+test("Generation → Start all four says to sync when a config isn't on the remote, and when all are running", async (t) => {
+  const respond = ganRemote("");
+  const { ui, launched } = await openGans(t, (c) => (c.remote.includes("MISSING=")
+    ? { code: 0, output: "MISSING=configs/generate/diff_vizwiz.yaml\nNPROC=32\n" } : respond(c)));
+  ui.stdin.write("1");
+  await tick(300);
+  assert.match(ui.lastFrame()!, /configs\/generate\/diff_vizwiz\.yaml isn't on the remote yet: Sync code/);
+  assert.equal(launched().length, 0);
+
+  const all = await openGans(t, ganRemote(ganJobs(["gan_es_v2", "cyclegan_vizwiz", "diff_es", "diff_vizwiz"])));
+  all.ui.stdin.write("1");
+  await tick(300);
+  assert.match(all.ui.lastFrame()!, /All four are already running/);
+  assert.equal(all.launched().length, 0);
+});
+
 test("Generation → Retrain from scratch warns and passes --force", async (t) => {
   const { ui, launched } = await openGans(t, ganRemote(""));
-  ui.stdin.write("3"); // Retrain
+  ui.stdin.write("4"); // Retrain
   await tick(200);
   ui.stdin.write("1"); // ImageNet-ES style
   await tick(250);
@@ -785,7 +848,7 @@ test("Generation → Retrain from scratch warns and passes --force", async (t) =
 
 test("Generation → Other config takes a typed path and refuses one outside the project", async (t) => {
   const { ui, launched } = await openGans(t, ganRemote(""));
-  ui.stdin.write("1");
+  ui.stdin.write("2");
   await tick(200);
   ui.stdin.write("5"); // Other config…
   await tick(150);
@@ -800,7 +863,7 @@ test("Generation → Other config takes a typed path and refuses one outside the
 test("Generation refuses to start the same GAN twice, and says to sync when the config isn't on the remote", async (t) => {
   const busy = await openGans(t, ganRemote(ganJobs(["gan_es_v2"])));
   assert.match(busy.ui.lastFrame()!, /Generation \(running: gan_es_v2\)/);
-  busy.ui.stdin.write("1"); // Run all steps
+  busy.ui.stdin.write("2"); // Run all steps
   await tick(200);
   busy.ui.stdin.write("1"); // ImageNet-ES style: the one already running
   await tick(250);
@@ -808,7 +871,7 @@ test("Generation refuses to start the same GAN twice, and says to sync when the 
   assert.equal(busy.launched().length, 0);
 
   const unsynced = await openGans(t, ganRemote("", { synced: false }));
-  unsynced.ui.stdin.write("1");
+  unsynced.ui.stdin.write("2");
   await tick(200);
   unsynced.ui.stdin.write("1");
   await tick(250);
@@ -818,7 +881,7 @@ test("Generation refuses to start the same GAN twice, and says to sync when the 
 
 test("Generation warns before starting while an experiment batch is using the GPU", async (t) => {
   const { ui, launched } = await openGans(t, ganRemote("EXP_SESSION\nEXP_ACTIVE\n"));
-  ui.stdin.write("1");
+  ui.stdin.write("2");
   await tick(200);
   ui.stdin.write("1");
   await tick(250);
@@ -830,7 +893,7 @@ test("Generation warns before starting while an experiment batch is using the GP
 
 test("Generation → Stop with one run open asks, then ends that run's session", async (t) => {
   const { ui, calls } = await openGans(t, ganRemote(ganJobs(["gan_es"])));
-  ui.stdin.write("4");
+  ui.stdin.write("5");
   await tick();
   assert.match(ui.lastFrame()!, /Stop gan_es\?/);
   ui.stdin.write("y");
@@ -841,7 +904,7 @@ test("Generation → Stop with one run open asks, then ends that run's session",
 test("Generation starts a different GAN alongside a running one, warning when CPU cores are few", async (t) => {
   const { ui, launched } = await openGans(t, ganRemote(ganJobs(["gan_es"]), { cores: 8 }));
   assert.match(ui.lastFrame()!, /another model can run alongside/);
-  ui.stdin.write("1"); // Run all steps
+  ui.stdin.write("2"); // Run all steps
   await tick(200);
   ui.stdin.write("2"); // VizWiz style
   await tick(250);
@@ -860,7 +923,7 @@ test("Generation starts a different GAN alongside a running one, warning when CP
 test("Generation → Stop asks which run when several windows are open, and touches only that one", async (t) => {
   const { ui, calls } = await openGans(t, ganRemote(ganJobs(["gan_es"], ["cyclegan_vizwiz"])));
   assert.match(ui.lastFrame()!, /running: gan_es; finished: cyclegan_vizwiz/);
-  ui.stdin.write("4"); // Stop
+  ui.stdin.write("5"); // Stop
   await tick(200);
   const frame = ui.lastFrame()!;
   assert.match(frame, /Stop which run\?/);
@@ -881,7 +944,7 @@ test("Generation still recognises the older single 'gan' window", async (t) => {
   const flags = "GANWIN=gan\nGANRUN=77 bash scripts/gan_pipeline.sh configs/generate/gan_es_v2.yaml\nGAN_ACTIVE\n";
   const { ui, calls, launched } = await openGans(t, ganRemote(flags));
   assert.match(ui.lastFrame()!, /running: gan_es/);
-  ui.stdin.write("1");
+  ui.stdin.write("2");
   await tick(200);
   ui.stdin.write("1"); // gan_es_v2: already running, in the old window
   await tick(250);
@@ -889,7 +952,7 @@ test("Generation still recognises the older single 'gan' window", async (t) => {
   assert.equal(launched().length, 0);
   ui.stdin.write("n");
   await tick(200);
-  ui.stdin.write("4"); // Stop: the only window, the old one
+  ui.stdin.write("5"); // Stop: the only window, the old one
   await tick(200);
   ui.stdin.write("y");
   await tick(200);
@@ -924,7 +987,7 @@ test("Generation → Results copies the model folder's grids and scores, summari
   fs.writeFileSync(path.join(local, "realism.json"), JSON.stringify({ n: 4000, history: [{ auc: 0.9 }, { auc: 0.6123 }] }));
   const opened: string[] = [];
   const { ui, calls } = await openGans(t, ganRemote(""), (f) => opened.push(f));
-  ui.stdin.write("5"); // Results
+  ui.stdin.write("6"); // Results
   await tick(200);
   ui.stdin.write("1"); // ImageNet-ES style
   await tick(300);
@@ -955,7 +1018,7 @@ test("Generation → Results shows the extra checks of last.pt and each snapshot
   fs.writeFileSync(path.join(local, "extra_checks.json"), check("last.pt", 0.21));
   fs.writeFileSync(path.join(local, "extra_checks_G_epoch04.json"), check("G_epoch04.pt", 0.19));
   const { ui } = await openGans(t, ganRemote(""));
-  ui.stdin.write("5"); // Results
+  ui.stdin.write("6"); // Results
   await tick(200);
   ui.stdin.write("1"); // ImageNet-ES style
   await tick(300);
@@ -967,7 +1030,7 @@ test("Generation → Results shows the extra checks of last.pt and each snapshot
 
 test("Generation → Results says when a GAN has no results yet", async (t) => {
   const { ui, calls } = await openGans(t, ganRemote("", { modelDir: false }));
-  ui.stdin.write("5");
+  ui.stdin.write("6");
   await tick(200);
   ui.stdin.write("2");
   await tick(300);
@@ -978,7 +1041,7 @@ test("Generation → Results says when a GAN has no results yet", async (t) => {
 test("Generation → Train and check starts GAN 1 with --train-only", async (t) => {
   const { ui, launched } = await openGans(t, ganRemote(""));
   assert.match(ui.lastFrame()!, /Train and check/);
-  ui.stdin.write("2"); // Train and check
+  ui.stdin.write("3"); // Train and check
   await tick(200);
   assert.match(ui.lastFrame()!, /Train and check which model\?/);
   ui.stdin.write("1"); // ImageNet-ES style
@@ -1078,7 +1141,7 @@ test("Attach goes straight to the only open window, and says when nothing is ope
 test("the GANs and Experiments menus no longer have their own Attach", async (t) => {
   const gans = await openGans(t, ganRemote(ganJobs(["gan_es"])));
   assert.doesNotMatch(gans.ui.lastFrame()!, /\d\. Attach/);
-  assert.match(gans.ui.lastFrame()!, /4\. Stop/);
+  assert.match(gans.ui.lastFrame()!, /5\. Stop/);
   const exp = await openExperiments(t, expRemote("EXP_SESSION\nEXP_ACTIVE\n", 0));
   assert.doesNotMatch(exp.ui.lastFrame()!, /\d\. Attach/);
   assert.match(exp.ui.lastFrame()!, /4\. Stop/);
@@ -1202,7 +1265,7 @@ test("Baselines → Results rebuilds the table, copies it and lists failed steps
 
 test("Generation warn when the baselines plan is using the GPU", async (t) => {
   const { ui, launched } = await openGans(t, ganRemote("BASE_ACTIVE\n"));
-  ui.stdin.write("1");
+  ui.stdin.write("2");
   await tick(200);
   ui.stdin.write("1");
   await tick(250);

@@ -92,6 +92,18 @@ def snapshots(cfg):
     return sorted(model_dir(cfg).glob("G_epoch*.pt"))
 
 
+# What the checks write in model/ about one trained model (per checkpoint: '' or '_G_epochNN' in the name). Training
+# deletes them: scripts/gan_pipeline.sh skips a check whose file exists, so an old model's result mustn't pass for a
+# new one's. check_pairs.png isn't among them: it checks the data, not the model.
+MODEL_RESULTS = ("eval_per_setting*.csv", "extra_checks*.json", "settings_scatter*.png", "strength_sweep.png",
+                 "realism.json")
+
+
+def stale_results(cfg):
+    """The check results in model/ (MODEL_RESULTS), e.g. to delete before training a new model."""
+    return sorted({p for pattern in MODEL_RESULTS for p in model_dir(cfg).glob(pattern)})
+
+
 def resolve_checkpoint(cfg, name=None):
     """--checkpoint: None = last.pt; otherwise a file name in model/ (e.g. G_epoch08.pt) or a path."""
     if not name:

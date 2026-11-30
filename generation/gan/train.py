@@ -42,6 +42,7 @@ from .common import (
     model_dir,
     read_index,
     snapshots,
+    stale_results,
     train_settings,
 )
 from .data import ImageSet, PairedCaptures
@@ -241,6 +242,8 @@ def main(argv=None):
                  "generate --force), or use a new output_dir in a new config.")
     done_marker(cfg).unlink(missing_ok=True)
     for old in snapshots(cfg):  # from an earlier training: they'd pass for this one's
+        old.unlink()
+    for old in stale_results(cfg):  # the old model's check results: the pipeline skips checks whose file exists
         old.unlink()
     # Without a checkpoint there's no model to protect (e.g. a training that failed at once): new settings may replace
     # the saved ones.

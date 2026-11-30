@@ -218,10 +218,15 @@ def test_gan_es_end_to_end(gan_data, tmp_path):
     used = json.loads((run / "generation_config.json").read_text())
     assert used["checkpoint"].endswith("G_epoch01.pt")
 
-    # Retraining clears the old snapshots, so they can't pass for the new training's.
+    # Retraining clears the old snapshots and check results, so they can't pass for the new training's (the
+    # pipeline skips a check whose result file exists); the data check (check_pairs.png) stays.
     (run / "model/G_epoch07.pt").write_bytes(b"old")
+    assert (run / "model/extra_checks_G_epoch01.json").exists() and (run / "model/realism.json").exists()
     train.main(["--config", path, "--max-steps", "1", "--device", "cpu", "--force"])
     assert sorted(p.name for p in (run / "model").glob("G_epoch*.pt")) == ["G_epoch01.pt"]
+    left = {p.name for p in (run / "model").iterdir()}
+    assert not {n for n in left if n.startswith(("eval_per_setting", "extra_checks", "settings_scatter", "realism"))}
+    assert "check_pairs.png" in left
 
 
 def test_cyclegan_end_to_end(gan_data, tmp_path):

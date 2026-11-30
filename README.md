@@ -218,7 +218,9 @@ we use; GAN 1 v1 (30 epochs, no snapshots) and GAN 2 v2 (weaker identity loss) w
 Each step is `uv run python -m generation.gan.<step> --config <config>`; `scripts/gan_pipeline.sh
 <config>` runs them all in order (in tmux on the 5090; `sbatch scripts/slurm_gan.sh <config>` on Turing).
 In the remote UI (`scripts/remote`), **Generation** (`n`; one list, the GANs first, then their diffusion versions)
-starts, watches and stops runs and copies their sample grids and scores back (Results). Each config runs in its own
+starts, watches and stops runs and copies their sample grids and scores back (Results); **Start all four** starts
+all four models at once, each in its own tmux session. Re-running skips what's done: a trained model, a check whose
+result file is already in `model/` (training a new model deletes them), images on disk. Each config runs in its own
 tmux session (`gan-<config>`), so several can train at the same time on the 5090; they share the GPU, so each is
 slower than alone:
 
