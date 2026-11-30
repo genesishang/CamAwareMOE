@@ -110,16 +110,19 @@ def evaluate(model, sets, tf, args, dev, prec, out=None):
     for name, df in sets.items():
         df.attrs["name"] = name
         p = predict(model, df, tf, args, dev, prec)
-        ok = p == df.label.to_numpy()
+        if "labels" in df:   # VizWiz: several valid answers per photo; correct if the guess is any of them
+            ok = np.array([int(q) in set(map(int, str(ls).split(";"))) for q, ls in zip(p, df["labels"])])
+        else:
+            ok = p == df.label.to_numpy()
         res[name] = float(ok.mean())
+        d = df.copy()
+        d["pred"], d["correct"] = p, ok
         if out is not None:
-            d = df.copy()
-            d["pred"], d["correct"] = p, ok
             d.to_csv(out / f"predictions_{name}.csv", index=False)
-            for col in ["capture", "light"]:          # ImageNet-ES breakdowns
-                if col in d and d[col].notna().any():
-                    for k, g in d.groupby(col):
-                        res[f"{name}/{col}={k}"] = float(g.correct.mean())
+        for col in ["capture", "light"]:              # ImageNet-ES breakdowns
+            if col in d and d[col].notna().any():
+                for k, g in d.groupby(col):
+                    res[f"{name}/{col}={k}"] = float(g.correct.mean())
     return res
 
 
@@ -158,9 +161,15 @@ def main():
             "tiny_clean": lim(tiny[tiny.role == "tune"])}
     args.restrict_to = None
     if args.vizwiz_test:
+        # CSV columns: path, labels ("12;45" = Tiny class ids, all within the shared classes),
+        # plus any flaw columns (copied into predictions_vizwiz.csv for per-flaw breakdowns).
         vz = pd.read_csv(args.vizwiz_test)
+        if "label" not in vz:
+            vz["label"] = vz["labels"].astype(str).str.split(";").str[0].astype(int)
         test["vizwiz"] = lim(vz)
-        args.restrict_to = sorted(vz.label.astype(int).unique().tolist())
+        allowed = vz["labels"] if "labels" in vz else vz["label"]
+        args.restrict_to = sorted({int(c) for ls in allowed for c in str(ls).split(";")})
+        print(f"VizWiz: {len(vz)} photos, guesses restricted to {len(args.restrict_to)} classes")
     print(f"device: {prec.describe()}")
     print("training images by source:\n" + train_df.source.value_counts().to_string())
     print("test sets: " + ", ".join(f"{k}={len(v)}" for k, v in test.items()))
@@ -192,10 +201,12 @@ def main():
             run += loss.item()
             if i % 200 == 0:
                 print(f"epoch {ep} step {i}/{len(dl)} loss {loss.item():.3f}", flush=True)
-        tune_acc = evaluate(model, tune, eval_tf, args, dev, prec)["es_tune"]
-        history.append(dict(epoch=ep, loss=run / len(dl), es_tune=tune_acc, minutes=(time.time() - t0) / 60))
+        tr = evaluate(model, tune, eval_tf, args, dev, prec)
+        tune_acc, tune_ae = tr["es_tune"], tr.get("es_tune/capture=auto", float("nan"))
+        history.append(dict(epoch=ep, loss=run / len(dl), es_tune=tune_acc, es_tune_ae=tune_ae,
+                            minutes=(time.time() - t0) / 60))
         print(f"== epoch {ep}: train loss {run / len(dl):.3f}  ES tune acc {tune_acc:.4f}  "
-              f"({history[-1]['minutes']:.1f} min)", flush=True)
+              f"(AE {tune_ae:.4f})  ({history[-1]['minutes']:.1f} min)", flush=True)
         if tune_acc > best:
             best = tune_acc
             torch.save({"model": model.state_dict(), "args": vars(args), "epoch": ep}, out / "best.pt")
@@ -204,7 +215,7 @@ def main():
     model.load_state_dict(ck["model"])
     results = evaluate(model, test, eval_tf, args, dev, prec, out=out)
     summary = {"arch": args.arch, "extra": args.extra, "extra_n": args.extra_n, "best_epoch": ck["epoch"],
-               "es_tune": best, "test": results, "history": history,
+               "es_tune": best, "es_tune_ae": history[ck["epoch"] - 1]["es_tune_ae"], "test": results, "history": history,
                "n_train": train_df.source.value_counts().to_dict()}
     (out / "results.json").write_text(json.dumps(summary, indent=2))
     print("\n== test results (best epoch %d) ==" % ck["epoch"])
