@@ -27,6 +27,8 @@ def main():
     ap.add_argument("--out", default="data/synth_vizwiz")
     ap.add_argument("--batch", type=int, default=128)
     ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--per-class", type=int, default=0, help="random N clean images per class (0 = all)")
+    ap.add_argument("--part", type=int, default=0, help="with --per-class: which disjoint slice (0, 1, 2, ...)")
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     args = ap.parse_args()
 
@@ -41,6 +43,12 @@ def main():
     df = df[df.role == args.role].reset_index(drop=True)
     if args.limit:
         df = df.head(args.limit)
+    if args.per_class:
+        # shuffle within each class (fixed seed), then take slice --part: parts 0,1,2 are disjoint
+        df = df.sample(frac=1, random_state=0)
+        k = df.groupby("wnid").cumcount()
+        df = df[(k >= args.part * args.per_class) & (k < (args.part + 1) * args.per_class)]
+        df = df.sort_values("path").reset_index(drop=True)
     out = Path(args.out)
     rows = []
     for s in range(0, len(df), args.batch):
