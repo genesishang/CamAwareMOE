@@ -651,12 +651,13 @@ async function runDownload(ctx: Ctx, ds: Dataset, sessionOpen: boolean, download
   await attach();
 }
 
-/** The GANs menu's configs (configs/generate/): the diffusion versions of Genesis's GANs (the GANs themselves are
- *  his; this repo doesn't train its own). A copied config can be typed in instead. */
+/** The GANs menu's configs (configs/generate/); a copied GAN config can be typed in instead. */
 export const GAN_CONFIGS: Choice[] = [
-  { label: "Camera diffusion", value: "configs/generate/diff_es.yaml", hint: "diffusion version of GAN 1 (ImageNet-ES style): makes the manual and auto sets on all 200 Tiny classes" },
-  { label: "VizWiz diffusion (LoRA)", value: "configs/generate/diff_vizwiz.yaml", hint: "diffusion version of GAN 2 (VizWiz style): SD 1.5 LoRA, then img2img; Train and check also draws the strength sweep" },
-  { label: "Other config…", value: "other", hint: "a copied diffusion config in configs/generate/" },
+  { label: "ImageNet-ES style", value: "configs/generate/gan_es_v2.yaml", hint: "GAN 1: learns from ImageNet-ES photo pairs, images keep their camera settings; a snapshot every 4 epochs, pick the best" },
+  { label: "VizWiz style", value: "configs/generate/cyclegan_vizwiz.yaml", hint: "GAN 2: CycleGAN from unpaired Tiny ImageNet and VizWiz photos" },
+  { label: "Camera diffusion", value: "configs/generate/diff_es.yaml", hint: "diffusion version of ImageNet-ES style: makes the manual and auto sets on all 200 Tiny classes" },
+  { label: "VizWiz diffusion (LoRA)", value: "configs/generate/diff_vizwiz.yaml", hint: "diffusion version of VizWiz style: SD 1.5 LoRA, then img2img; Train and check also draws the strength sweep" },
+  { label: "Other config…", value: "other", hint: "a copied GAN or diffusion config in configs/generate/" },
 ];
 /** What GANs → Results copies from a run's model/ folder: sample grids, scores, settings (not checkpoints). */
 export const GAN_RESULT_FILES = ["/*.png", "/*.csv", "/*.json"];
@@ -1321,11 +1322,10 @@ export const ACTIONS: Action[] = [
   },
   {
     id: "gans", key: "n", label: "GANs", needsConnection: true,
-    summary: "Train a diffusion version of a GAN and make its images (ImageNet-ES or VizWiz style)",
+    summary: "Train a GAN and make its images (ImageNet-ES or VizWiz style)",
     help: [
-      "Training images from Tiny ImageNet photos by the diffusion versions of Genesis's GANs (the GANs",
-      "themselves are his): Camera diffusion (ImageNet-ES style, keeps the camera settings it made each",
-      "photo for) or VizWiz diffusion (LoRA). Run all steps: index,",
+      "GAN-made training images from Tiny ImageNet photos: ImageNet-ES style (keeps the camera settings",
+      "it made each photo for; a snapshot every 4 epochs) or VizWiz style, and their diffusion versions. Run all steps: index,",
       "train, evaluate and extra checks (each snapshot too), generate and the",
       "realism check (scripts/gan_pipeline.sh) in its own tmux session, gan-<config> (survives logout);",
       "training takes hours. Re-running resumes: a trained model isn't retrained, images on disk are kept.",

@@ -151,7 +151,7 @@ def test_diff_vizwiz_end_to_end(diff_root, tmp_path):
     ck = __import__("torch").load(run / "model/last.pt")
     assert ck["rank"] == 16 and ck["lora"] and all("lora" in k for k in ck["lora"])
     assert (run / "model/sample_000002.png").exists()
-    with pytest.raises(SystemExit, match="camera mode"):
+    with pytest.raises(SystemExit, match="camera modes"):
         evaluate.main(["--config", path, "--device", "cpu"])
 
     sweep.main(["--config", path, "--n", "3", "--strengths", "0.3,0.6", "--device", "cpu"])
@@ -173,8 +173,9 @@ def test_diffusion_configs_load():
     es, vz = load_gan_config("configs/generate/diff_es.yaml"), load_gan_config("configs/generate/diff_vizwiz.yaml")
     assert (es["generate"]["part"], vz["generate"]["part"]) == (0, 2) and es["data"]["es_split"] == "index"
     assert es["generate"]["classes"] == vz["generate"]["classes"] == "tiny"
-    # The same data as Genesis's GAN 1: 128 px, auto-exposure pairs included and drawn 4x as often.
-    assert (es["train"]["res"], es["train"]["include_auto"], es["train"]["auto_weight"]) == (128, True, 4.0)
+    gan = load_gan_config("configs/generate/gan_es_v2.yaml")
+    for key in ("res", "include_auto", "auto_weight"):                # the same data as GAN 1
+        assert es["train"][key] == gan["train"][key]
 
 
 def test_pipeline_script_trains_once_and_makes_every_set(diff_root, tmp_path):

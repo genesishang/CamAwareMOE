@@ -43,7 +43,7 @@ def read_json(path):
 
 
 def extra_label(config):
-    """'' for runs without extra training sets, else e.g. 'diff_es_pc150_p0 (30,000)'."""
+    """'' for runs without extra training sets, else e.g. 'gan_es_v2_pc100_p0 (20,000)'."""
     used = (config or {}).get("extra_used") or {}
     if not used:
         return ""

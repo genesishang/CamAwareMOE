@@ -1,4 +1,4 @@
-# The diffusion version of Genesis's generator 1 (GAN 1): clean image + camera setting -> what that camera would have
+# The diffusion version of generator 1 (gan_es): clean image + camera setting -> what that camera would have
 # captured, as a conditional image-to-image diffusion model (generation/diffusion/camera.py). Everything but the
 # generator is GAN 1's: the same ImageNet-ES pairs (the index's train scenes), preprocessing, auto-exposure
 # weighting, condition, checks and output format, so the two compare directly. Genesis's design note: "Diffusion

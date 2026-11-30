@@ -1,0 +1,6 @@
+# ResNet-50 fine-tuned on img2img + GAN ImageNet-ES-style photos: generated camera photos vs real ones (r50_ft_i2i_es)
+model: resnet50
+data: synth_i2i_gan_es
+train: finetune_short
+eval: [vizwiz_cls, imagenet_es_test]   # plus the training data's own test split
+seeds: [0, 1, 2]

@@ -247,25 +247,6 @@ Text-to-image (prompt v1/v2, `synthetic/schnell_v1` and `schnell_v2`, FLUX.1-dev
   (`synthetic/gan_es_v1/`, `cyclegan_vizwiz_v2/`) are left alone; nothing reads them any more. An exception to the
   rule of keeping every config a run used (configs/README.md): git history still has them.
 - **Where:** `configs/generate/`, `configs/data/synth_gan_es.yaml`, `generation/gan/common.py`, remote UI.
-- **Superseded by 3.13** (the same day): the repo no longer has GANs of its own.
-
-### 3.13 The GANs are Genesis's; this repo keeps only their diffusion versions (2026-11-30)
-- **Decision:** we don't train or generate with GANs of our own. The GAN side of every comparison is Genesis's GAN
-  sets (`synth_es_manual`, `synth_es_auto`, `synth_vizwiz`, from his `genesis-gan` code); this repo keeps the
-  diffusion versions (`diff_es`, `diff_vizwiz`, section 11) and the steps they run through.
-- **Why:** our two GAN runs were ported for the MoE track (3.9) and so made 55-class sets in our label space, while
-  Genesis's sets and the diffusion sets are all 200 Tiny ImageNet classes, 150 per class, parts 0 / 1 / 2 of the
-  same photos (11.2). Two sets of GANs made the GAN vs diffusion comparison unequal and ambiguous; one (his) isn't.
-- **Removed:** `configs/generate/gan_es_v2.yaml`, `cyclegan_vizwiz.yaml`; the GAN architectures
-  (`generation/gan/models.py`) and the `gan_es` / `cyclegan` modes and trainers; the main track's GAN data and
-  experiments (`synth_gan_es`, `synth_gan_vizwiz`, `synth_i2i_gan_es`, `synth_i2i_gan_vizwiz`, `r50_ft_i2i_gan_es`,
-  `r50_ft_i2i_gan_vizwiz`, experiment group G in section 7); the two GAN entries of the remote UI's GANs menu.
-- **Kept:** the shared steps in `generation/gan/` (index, check_pairs, train, evaluate, extra_checks, plot_settings,
-  generate, realism; the package name stays), `scripts/gan_pipeline.sh`, the GANs menu (now the two diffusion
-  configs). Tests of the shared steps moved to `tests/test_generation_steps.py`.
-- **Not deleted:** the run folders on the 5090 (`synthetic/gan_es_v2/`, `cyclegan_vizwiz_v1/`); nothing reads them
-  any more. Genesis's sets still need copying to the 5090 for the comparison.
-- **Where:** `generation/gan/`, `configs/`, `src/camawaremoe/train/run_all.py`, `tools/remote-cli/src/actions.ts`.
 
 ---
 
@@ -488,11 +469,11 @@ Text-to-image (prompt v1/v2, `synthetic/schnell_v1` and `schnell_v2`, FLUX.1-dev
 | `r50_ft_i2i_es` | ResNet-50 | synthetic + ImageNet-ES | Adding real camera photos. Needed to read the combined run. | built, not run |
 | `r50_ft_i2i_camsim_es` | ResNet-50 | synthetic + camera sim + ImageNet-ES (not degraded) | Simulated and real together. | built, not run |
 
-### G. GAN-made photos (3.9): removed (3.13)
+### G. GAN-made photos (3.9)
 | Experiment | Model | Trained on | Why it's needed | Status |
 |---|---|---|---|---|
-| `r50_ft_i2i_gan_es` | ResNet-50 | synthetic + GAN ImageNet-ES-style photos | Can generated camera photos stand in for real ones? Read against `r50_ft_i2i_es`. | removed (3.13) |
-| `r50_ft_i2i_gan_vizwiz` | ResNet-50 | synthetic + GAN VizWiz-style photos | Does a learned VizWiz look help? Read against `r50_ft_i2i` and `r50_ft_i2i_camsim`. | removed (3.13) |
+| `r50_ft_i2i_gan_es` | ResNet-50 | synthetic + GAN ImageNet-ES-style photos | Can generated camera photos stand in for real ones? Read against `r50_ft_i2i_es`. | built, not run |
+| `r50_ft_i2i_gan_vizwiz` | ResNet-50 | synthetic + GAN VizWiz-style photos | Does a learned VizWiz look help? Read against `r50_ft_i2i` and `r50_ft_i2i_camsim`. | built, not run |
 
 ### E. A fair size comparison
 | Experiment | Model | Trained on | Why it's needed | Status |
@@ -513,6 +494,8 @@ Text-to-image (prompt v1/v2, `synthetic/schnell_v1` and `schnell_v2`, FLUX.1-dev
 | Do the corruptions help? | `r50_ft_i2i` → `r50_ft_i2i_corrupt` |
 | Do real camera photos help? | `r50_ft_i2i` → `r50_ft_i2i_es` |
 | Real or simulated, which is better? | `r50_ft_i2i_camsim` vs. `r50_ft_i2i_es` |
+| Can GAN camera photos replace real ones? | `r50_ft_i2i_es` vs. `r50_ft_i2i_gan_es` |
+| Does a learned VizWiz look help? | `r50_ft_i2i` → `r50_ft_i2i_gan_vizwiz` (and vs. `r50_ft_i2i_camsim`) |
 | Is the MoE better than a plain model? | `r50_ft_<best>`, `r152_ft_<best>` → `moe_<best>` |
 | Do the quality labels matter? | `moe_<best>_nolabels` → `moe_<best>` |
 
@@ -772,8 +755,7 @@ From Genesis's design note "Diffusion versions of our GAN pipelines" (Joyce's qu
 - **How:** `generate.classes: tiny` reads the Tiny train photos from the baselines index (never its 50 held-out per
   class), labels with Tiny ids and keeps the wnid; `--settings grid / auto` (or a config's `sets:` list) makes the
   manual and auto sets from one model. Main's own GANs can make the same kind of set with the same keys.
-- **Not done:** main's GANs aren't regenerated in this format; the comparison uses his sets as they are. (Since
-  3.13 main has no GANs of its own.)
+- **Not done:** main's GANs aren't regenerated in this format; the comparison uses his sets as they are.
 
 ### 11.3 The camera models train on the index's scenes
 - **Decision:** `data.es_split: index` takes the ImageNet-ES train / tune scenes from the baselines index (800 / 200,

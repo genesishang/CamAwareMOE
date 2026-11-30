@@ -1,0 +1,9 @@
+# GAN generator 1 (configs/generate/gan_es_v2.yaml): Tiny ImageNet images of our 55 overlapping classes
+# turned into ImageNet-ES-style photos, each with the camera it was made for. Split 90/5/5 by Tiny
+# ImageNet image, so an image's variants stay together.
+kind: synthetic
+runs: [synthetic/gan_es_v2]
+val_frac: 0.05
+test_frac: 0.05
+loss_classes: covered          # trained alone, the loss covers only its 55 classes (a mix ignores this)
+breakdowns: [origin, mode, light, iso, shutter, aperture]

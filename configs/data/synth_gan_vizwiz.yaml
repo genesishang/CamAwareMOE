@@ -1,0 +1,8 @@
+# GAN generator 2 (configs/generate/cyclegan_vizwiz.yaml): Tiny ImageNet images of our 55 overlapping
+# classes turned into VizWiz-style photos (no camera settings). Split 90/5/5 by Tiny ImageNet image.
+kind: synthetic
+runs: [synthetic/cyclegan_vizwiz_v1]
+val_frac: 0.05
+test_frac: 0.05
+loss_classes: covered          # trained alone, the loss covers only its 55 classes (a mix ignores this)
+breakdowns: [origin]

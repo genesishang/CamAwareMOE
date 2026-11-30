@@ -1,7 +1,7 @@
 #!/bin/bash
 # The plain classifier (python -m baselines.classifier) as a SLURM job on Turing. From the repo root:
 #   sbatch scripts/slurm_cls.sh                                         # ResNet-50 on Tiny + ES, seed 0
-#   sbatch scripts/slurm_cls.sh --extra synthetic/diff_es_pc150_p0,synthetic/diff_es_pc150_p1,synthetic/diff_vizwiz_pc150_p2 --extra-n 90000
+#   sbatch scripts/slurm_cls.sh --extra synthetic/gan_es_v2,synthetic/cyclegan_vizwiz_v1 --extra-n 90000
 #   sbatch scripts/slurm_cls.sh --real tiny                             # clean Tiny only
 #   sbatch scripts/slurm_cls.sh --arch mobilenet_v3_large --seed 1
 # Any baselines.classifier option can be added; the run folder is named after them

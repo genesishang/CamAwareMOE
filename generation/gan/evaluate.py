@@ -1,6 +1,6 @@
-"""diff_es only: how close are the generator's photos to real ones of held-out scenes?
+"""gan_es only: how close are the generator's photos to real ones of held-out scenes?
 
-    python -m generation.gan.evaluate --config configs/generate/diff_es.yaml
+    python -m generation.gan.evaluate --config configs/generate/gan_es_v2.yaml
 
 Uses the tune scenes (never seen in GAN training). For each real photo the generator gets the same
 clean original and the same camera, so real and generated compare directly. Reports, per camera
@@ -47,7 +47,7 @@ def camera_key(r):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--config", help="config (default: configs/generate/diff_es.yaml)")
+    p.add_argument("--config", help="GAN config (default: configs/generate/gan_es_v2.yaml)")
     p.add_argument("--batch", type=int, default=128)
     p.add_argument("--limit", type=int, default=0, help="only the first N tune photos (quick checks)")
     p.add_argument("--workers", type=int, default=8)
@@ -57,7 +57,7 @@ def main(argv=None):
 
     cfg = load_gan_config(args.config)
     if not paired(cfg):
-        sys.exit("evaluate is for the camera mode (diff_es); use generation.gan.realism for diff_vizwiz.")
+        sys.exit("evaluate is for the camera modes (gan_es, diff_es); use generation.gan.realism for the VizWiz ones.")
     dev = pick_device(args.device)
     ckpt = resolve_checkpoint(cfg, args.checkpoint)
     G, res = load_generator(cfg, dev, ckpt)

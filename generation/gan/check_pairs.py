@@ -1,11 +1,11 @@
-"""diff_es only: run before training. Answers two questions about ImageNet-ES:
+"""gan_es only: run before training. Answers two questions about ImageNet-ES:
 
 1. Do photos line up with their clean original? The L1 loss compares them pixel by pixel, so a large
    offset or crop mismatch would make the generator blur everything. Look at the grid: top row clean
    originals, bottom row photos.
 2. Which light folder (l1 or l5) is "lights on"? The brighter one. generation.gan.settings assumes l1.
 
-    python -m generation.gan.check_pairs --config configs/generate/diff_es.yaml
+    python -m generation.gan.check_pairs --config configs/generate/gan_es_v2.yaml
 
 The grid goes to model/check_pairs.png.
 """
@@ -25,14 +25,14 @@ from .data import load_rgb
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--config", help="config (default: configs/generate/diff_es.yaml)")
+    p.add_argument("--config", help="GAN config (default: configs/generate/gan_es_v2.yaml)")
     p.add_argument("--res", type=int, default=128)
     p.add_argument("--n", type=int, default=8, help="pairs in the grid")
     args = p.parse_args(argv)
 
     cfg = load_gan_config(args.config)
     if not paired(cfg):
-        sys.exit("check_pairs is for the camera mode (diff_es: paired ImageNet-ES data).")
+        sys.exit("check_pairs is for the camera modes (gan_es, diff_es: paired ImageNet-ES data).")
     rng = random.Random(0)
     man = [r for r in read_index(cfg, "es_pairs") if r["role"] == "train" and r["mode"] == "param_control"]
     if not man:

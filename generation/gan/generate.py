@@ -1,6 +1,6 @@
-"""Step 3: turn clean Tiny ImageNet images into training images (diff_es or diff_vizwiz).
+"""Step 3: turn clean Tiny ImageNet images into training images (GAN or diffusion, any mode).
 
-    python -m generation.gan.generate --config configs/generate/diff_es.yaml
+    python -m generation.gan.generate --config configs/generate/gan_es_v2.yaml
     python -m generation.gan.generate --config configs/generate/diff_es.yaml --per-class 150 --part 0 --settings grid
 
 Writes the same layout as a filtered FLUX run, so a configs/data/ entry with kind: synthetic reads it:
@@ -12,7 +12,7 @@ Writes the same layout as a filtered FLUX run, so a configs/data/ entry with kin
                         iso/shutter_s/aperture None for auto_exposure)
     generation_config.json   the config and checkpoint the images came from
 
-The camera mode (diff_es) picks each image's camera with `generate.settings` (configs/generate/diff_es.yaml),
+The camera modes (gan_es, diff_es) pick each image's camera with `generate.settings` (configs/generate/gan_es_v2.yaml),
 seeded by the image id, so a resumed or repeated run gets the same cameras. Re-running skips images already on
 disk; --force regenerates all (needed after retraining, or to switch checkpoint). --checkpoint G_epochNN.pt
 makes the images with a snapshot instead of last.pt (the best epoch, say, by evaluate and extra_checks).
@@ -63,20 +63,30 @@ from .common import (
     resolve_checkpoint,
 )
 from .data import load_clean
-from .settings import condition, sample_camera
+from .models import Generator, ResnetGenerator
+from .settings import COND_DIM, condition, sample_camera
 
 
 def load_generator(cfg, dev, path=None):
-    """(generator, res) from last.pt, or from another checkpoint (a snapshot). diff_es: G(clean, condition);
-    diff_vizwiz: G(clean, prompts). Images in and out are [-1, 1] tensors."""
+    """(generator, res) from last.pt, or from another checkpoint (a snapshot). Camera modes: G(clean, condition);
+    cyclegan: G(clean); diff_vizwiz: G(clean, prompts). Images in and out are [-1, 1] tensors."""
     path = path or checkpoint(cfg)
     if not path.exists():
         sys.exit(f"No checkpoint at {path}: run python -m generation.gan.train --config <this config> first.")
     if cfg["mode"] == "diff_es":
         from generation.diffusion.camera import load_sampler
         return load_sampler(cfg, dev, path)
-    from generation.diffusion.vizwiz import load_img2img
-    return load_img2img(cfg, dev, path)
+    if cfg["mode"] == "diff_vizwiz":
+        from generation.diffusion.vizwiz import load_img2img
+        return load_img2img(cfg, dev, path)
+    ck = torch.load(path, map_location=dev)
+    if cfg["mode"] == "gan_es":
+        G = Generator(meta_dim=ck.get("cond_dim", COND_DIM))
+        G.load_state_dict(ck["G"])
+    else:
+        G = ResnetGenerator()
+        G.load_state_dict(ck["G_AB"])
+    return G.to(dev).eval(), ck["train"]["res"]
 
 
 def part_of(rows, per_class, part):
@@ -198,7 +208,7 @@ def write_handoff(cfg, out, rows):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--config", help="config (default: configs/generate/diff_es.yaml)")
+    p.add_argument("--config", help="GAN config (default: configs/generate/gan_es_v2.yaml)")
     p.add_argument("--limit", type=int, default=0, help="only the first N clean images (quick checks)")
     p.add_argument("--device", help="cuda, mps or cpu (default: the best available)")
     p.add_argument("--force", action="store_true", help="regenerate every image, even ones on disk")
@@ -234,8 +244,10 @@ def main(argv=None):
             if paired(cfg):
                 m = torch.from_numpy(np.stack([condition(row["camera"]) for _, _, row in chunk])).to(dev)
                 fake = G(clean, m)
-            else:
+            elif cfg["mode"] == "diff_vizwiz":
                 fake = G(clean, [cfg["generate"]["prompt"].format(name=row["class"]) for _, _, row in chunk])
+            else:
+                fake = G(clean)
         for (_, _, row), img in zip(chunk, fake.float() * 0.5 + 0.5, strict=True):
             path = out / row["file"]
             path.parent.mkdir(parents=True, exist_ok=True)
