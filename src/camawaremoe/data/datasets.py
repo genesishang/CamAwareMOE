@@ -120,7 +120,7 @@ def synthetic_items(cfg, split):
             flaws = [k for k, votes in (r.get("source_flaws") or {}).items() if votes >= VOTE_MAJORITY]
             meta = {"origin": folder.name, "source_flaws": flaws}
             camera = r.get("camera")
-            if camera:  # GAN images made with a chosen camera (generation.gan, gan_es)
+            if camera:  # generated images made with a chosen camera (generation.gan, diff_es)
                 meta.update(mode=camera["mode"], light=camera["light"], iso=camera["iso"],
                             aperture=camera["aperture"],
                             shutter=shutter_label(camera["shutter_s"]) if camera["shutter_s"] else None)

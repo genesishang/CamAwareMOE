@@ -1,4 +1,4 @@
-# The diffusion version of generator 2 (cyclegan_vizwiz): a VizWiz look for Tiny ImageNet photos. A LoRA on
+# The diffusion version of Genesis's generator 2 (CycleGAN): a VizWiz look for Tiny ImageNet photos. A LoRA on
 # Stable Diffusion 1.5 learns what VizWiz photos look like (generation/diffusion/vizwiz.py); img2img on each
 # upscaled Tiny photo then applies it, and the Tiny label stays. Genesis's design note: "Diffusion versions of
 # our GAN pipelines".

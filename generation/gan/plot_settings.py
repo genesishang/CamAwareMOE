@@ -1,6 +1,6 @@
-"""Real vs generated, setting by setting: the main check that GAN 1 gets each camera setting right.
+"""Real vs generated, setting by setting: the main check that diff_es gets each camera setting right.
 
-    python -m generation.gan.plot_settings --config configs/generate/gan_es_v2.yaml
+    python -m generation.gan.plot_settings --config configs/generate/diff_es.yaml
     python -m generation.gan.plot_settings --config ... --checkpoint G_epoch08.pt
 
 Reads the per-setting table generation.gan.evaluate wrote (model/eval_per_setting{tag}.csv) and draws
@@ -8,7 +8,7 @@ three panels, brightness, noise and sharpness. Each dot is one camera setting un
 light's auto-exposure shots): x = the real photos' average, y = the generated images' average, on
 held-out scenes. Dots on the diagonal mean the generator reproduces that setting's effect exactly; each
 panel also gives the median generated / real ratio and the correlation. Writes
-model/settings_scatter{tag}.png (gan_es configs only: CycleGAN has no settings).
+model/settings_scatter{tag}.png (diff_es only: diff_vizwiz has no settings).
 """
 
 import argparse
@@ -106,14 +106,14 @@ def plot(rows, out, title):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--config", help="GAN config (default: configs/generate/gan_es_v2.yaml)")
+    p.add_argument("--config", help="config (default: configs/generate/diff_es.yaml)")
     p.add_argument("--checkpoint", help="plot a snapshot's table (e.g. G_epoch08.pt) instead of last.pt's")
     p.add_argument("--out", help="image path (default: model/settings_scatter{tag}.png)")
     args = p.parse_args(argv)
 
     cfg = load_gan_config(args.config)
     if not paired(cfg):
-        sys.exit("plot_settings is for the camera modes (gan_es, diff_es): the VizWiz ones make no camera settings.")
+        sys.exit("plot_settings is for the camera mode (diff_es): diff_vizwiz makes no camera settings.")
     tag = checkpoint_tag(cfg, resolve_checkpoint(cfg, args.checkpoint))
     table = model_dir(cfg) / f"eval_per_setting{tag}.csv"
     if not table.exists():

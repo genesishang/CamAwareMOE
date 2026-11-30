@@ -9,5 +9,6 @@ val/     50 per class, labels in val_annotations.txt
 ```
 
 Read by `camawaremoe.data.tiny_imagenet`. Not trained on directly (EXPERIMENT_CHOICES.md 2.3), but
-the GAN runs (`generation.gan`, configs `gan_es` and `cyclegan_vizwiz`) learn from all of train/ and turn
-the images of our 55 classes into training images. val/ is never used by them: ImageNet-ES re-shoots it.
+the diffusion runs (`generation.gan` steps, configs `diff_es` and `diff_vizwiz`) turn its train/ images
+(all 200 classes, from the baselines index) into training images. val/ is never used by them: ImageNet-ES
+re-shoots it.

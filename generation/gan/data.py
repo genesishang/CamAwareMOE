@@ -1,5 +1,5 @@
-"""Torch datasets over the index lists (generation.gan.index): paired ImageNet-ES photos for gan_es,
-plain image sets for the CycleGAN. Images are [-1, 1] tensors."""
+"""Torch datasets over the index lists (generation.gan.index): paired ImageNet-ES photos for diff_es,
+plain image sets for diff_vizwiz. Images are [-1, 1] tensors."""
 
 import numpy as np
 import torch

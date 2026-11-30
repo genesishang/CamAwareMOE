@@ -1,10 +1,9 @@
 """Real or generated: can a small classifier tell a run's images from real photos?
 
-    python -m generation.gan.realism --config configs/generate/gan_es_v2.yaml
+    python -m generation.gan.realism --config configs/generate/diff_es.yaml
 
-Real side: camera modes (gan_es, diff_es): ImageNet-ES photos of the tune scenes; VizWiz modes (cyclegan,
-diff_vizwiz): the held-out (tune) VizWiz photos.
-Neither was seen in GAN training. Generated side: the run's images (after generate).
+Real side: diff_es: ImageNet-ES photos of the tune scenes; diff_vizwiz: the held-out (tune) VizWiz photos.
+Neither was seen in training. Generated side: the run's images (after generate).
 
 Trains a small CNN on a balanced set and reports AUC (and accuracy) on held-out images: AUC ~0.5 means
 it can't tell them apart (realistic), ~1.0 means the generated ones are easy to spot. Both sides get the
@@ -131,7 +130,7 @@ def probe(real, fake, res, epochs, n_max, seed=0, device=None, workers=4, log=pr
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--config", help="GAN config (default: configs/generate/gan_es_v2.yaml)")
+    p.add_argument("--config", help="config (default: configs/generate/diff_es.yaml)")
     p.add_argument("--n", type=int, help="images per side, at most (default: the config's realism.n)")
     p.add_argument("--epochs", type=int, help="default: the config's realism.epochs")
     p.add_argument("--workers", type=int, default=4)

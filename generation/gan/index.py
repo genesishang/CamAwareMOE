@@ -1,13 +1,13 @@
 """Step 1: the image lists every later GAN step reads, in <output_dir>/index/.
 
-    python -m generation.gan.index --config configs/generate/gan_es_v2.yaml
+    python -m generation.gan.index --config configs/generate/diff_es.yaml
 
 tiny.jsonl (both modes)
     Tiny ImageNet train images, the clean inputs: path, wnid, label (our class, or None), role.
     role tune (tiny_tune_frac, by hash) is held out of GAN training. Only the train split is used:
     ImageNet-ES re-shoots Tiny ImageNet *val* photos, so the two never share a photo.
 
-es_pairs.jsonl (camera modes: gan_es, diff_es)
+es_pairs.jsonl (camera mode: diff_es)
     Every ImageNet-ES es-val photo (param_control and auto_exposure) with its source photo's clean
     original (ref_path) and camera values. role is train or tune, by data.es_split:
       index  the Tiny ImageNet baselines' index (python -m baselines.index): its 800 train / 200 tune
@@ -17,7 +17,7 @@ es_pairs.jsonl (camera modes: gan_es, diff_es)
     Source photos es-test also has are left out entirely, as es_val_train does, so es-test stays
     unseen. es-test itself is never read except for that list.
 
-vizwiz_pool.jsonl, vizwiz_excluded.jsonl (VizWiz modes: cyclegan, diff_vizwiz)
+vizwiz_pool.jsonl, vizwiz_excluded.jsonl (VizWiz mode: diff_vizwiz)
     VizWiz photos for the VizWiz side: every VizWiz-Classification test photo is removed by name, and
     so is any photo whose dHash matches one (as generation.sources does for img2img), so test photos
     never shape the generator. role tune (tune_frac) is held out: the realism probe's real side.
@@ -171,7 +171,7 @@ def summary(name, rows):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--config", help="GAN config (default: configs/generate/gan_es_v2.yaml)")
+    p.add_argument("--config", help="config (default: configs/generate/diff_es.yaml)")
     p.add_argument("--workers", type=int, default=min(16, os.cpu_count() or 1))
     args = p.parse_args(argv)
 

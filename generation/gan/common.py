@@ -1,9 +1,9 @@
-"""Shared by the GAN steps (and their diffusion versions, generation.diffusion): the config, where a run's
-files go, and its image lists.
+"""Shared by the generation steps (generation.diffusion runs through them): the config, where a run's files
+go, and its image lists.
 
-Modes: gan_es (GAN 1, camera settings) and cyclegan (GAN 2, VizWiz look); diff_es and diff_vizwiz are the
-diffusion versions of the same two jobs. The paired modes (gan_es, diff_es) learn from ImageNet-ES pairs
-and get the per-setting checks; the other two learn a look from VizWiz photos."""
+Modes: diff_es (camera settings) and diff_vizwiz (VizWiz look), the diffusion versions of Genesis's GAN 1 and
+GAN 2 (the GANs themselves are his: this repo no longer trains its own). The paired mode (diff_es) learns from
+ImageNet-ES pairs and gets the per-setting checks; diff_vizwiz learns a look from VizWiz photos."""
 
 import json
 import sys
@@ -13,9 +13,9 @@ from camawaremoe.utils.config import load_config
 from camawaremoe.utils.io import read_jsonl
 from camawaremoe.utils.paths import data_root, resolve_data_path
 
-MODES = ("gan_es", "cyclegan", "diff_es", "diff_vizwiz")
-PAIRED = ("gan_es", "diff_es")
-DEFAULT_CONFIG = "configs/generate/gan_es_v2.yaml"
+MODES = ("diff_es", "diff_vizwiz")
+PAIRED = ("diff_es",)
+DEFAULT_CONFIG = "configs/generate/diff_es.yaml"
 
 
 def load_gan_config(path=None):
@@ -27,7 +27,7 @@ def load_gan_config(path=None):
 
 
 def paired(cfg):
-    """True for the camera-settings modes, which learn from ImageNet-ES pairs (gan_es, diff_es)."""
+    """True for the camera-settings mode, which learns from ImageNet-ES pairs (diff_es)."""
     return cfg["mode"] in PAIRED
 
 
@@ -67,7 +67,7 @@ def apply_part_args(cfg, args):
         cfg["generate"]["part"] = args.part
     if getattr(args, "settings", None) is not None:
         if not paired(cfg):
-            sys.exit("--settings is for the camera modes (gan_es, diff_es): the others make no camera settings.")
+            sys.exit("--settings is for the camera mode (diff_es): diff_vizwiz makes no camera settings.")
         cfg["generate"]["settings"] = args.settings
     if cfg["generate"].get("part") and not cfg["generate"].get("per_class"):
         sys.exit("--part / generate.part needs --per-class / generate.per_class (images per class in each part).")

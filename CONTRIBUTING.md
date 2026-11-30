@@ -83,9 +83,9 @@ built with it would change (`manifest` refuses to overwrite a different one).
 
 **3. Only for a different diffusion model or mode** (not FLUX img2img): that needs
 code in `generation/generate.py`. Talk to the team first; it's the one part that isn't config.
-GAN runs are the exception: `configs/generate/gan_es_v2.yaml` and `cyclegan_vizwiz.yaml` run with
-`generation.gan` (`scripts/gan_pipeline.sh <config>`, see the README), and a new GAN setting is again a
-copied config with a new `output_dir`.
+The diffusion versions of Genesis's GANs are the exception: `configs/generate/diff_es.yaml` and
+`diff_vizwiz.yaml` run with `generation.gan` (`scripts/gan_pipeline.sh <config>`, see the README), and a new
+setting is again a copied config with a new `output_dir`. The GANs themselves are Genesis's; we don't train our own.
 
 **4. Pilot, then the full run**, from the remote UI (`./scripts/remote`):
 

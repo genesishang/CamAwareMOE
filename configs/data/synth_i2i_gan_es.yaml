@@ -1,5 +1,0 @@
-# img2img synthetic images + GAN ImageNet-ES-style photos. Compare with synth_i2i_es (the real
-# ImageNet-ES photos instead): can generated camera photos stand in for real ones?
-kind: mix
-parts: [synth_i2i_v1, synth_gan_es]
-breakdowns: [origin]

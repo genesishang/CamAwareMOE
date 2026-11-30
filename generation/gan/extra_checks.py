@@ -1,7 +1,7 @@
-"""gan_es only: three more checks on a generator checkpoint (last.pt or a snapshot).
+"""diff_es only: three more checks on a generator checkpoint (last.pt or a snapshot).
 
-    python -m generation.gan.extra_checks --config configs/generate/gan_es_v2.yaml
-    python -m generation.gan.extra_checks --config configs/generate/gan_es_v2.yaml --checkpoint G_epoch08.pt
+    python -m generation.gan.extra_checks --config configs/generate/diff_es.yaml
+    python -m generation.gan.extra_checks --config configs/generate/diff_es.yaml --checkpoint G_epoch08.pt
 
 1. Overfitting: L1 between generated and real photos on a sample of train scenes and of tune scenes (never
    trained on). Tune/train ratio about 1.0-1.2 = generalises; well above = memorising.
@@ -76,7 +76,7 @@ def per_setting_summary(path):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--config", help="GAN config (default: configs/generate/gan_es_v2.yaml)")
+    p.add_argument("--config", help="config (default: configs/generate/diff_es.yaml)")
     p.add_argument("--checkpoint", help="a snapshot in model/ (e.g. G_epoch08.pt) instead of last.pt")
     p.add_argument("--n", type=int, default=3000, help="pairs per role (at most)")
     p.add_argument("--batch", type=int, default=128)
@@ -86,7 +86,7 @@ def main(argv=None):
 
     cfg = load_gan_config(args.config)
     if not paired(cfg):
-        sys.exit("extra_checks is for the camera modes (gan_es, diff_es: paired data).")
+        sys.exit("extra_checks is for the camera mode (diff_es: paired data).")
     dev = pick_device(args.device)
     prec = Precision(dev)
     ckpt = resolve_checkpoint(cfg, args.checkpoint)

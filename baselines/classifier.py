@@ -3,8 +3,8 @@ then test it on ImageNet-ES test (auto-exposure and manual photos separately), c
 photos and VizWiz-Classification.
 
     python -m baselines.classifier --arch resnet50 --out runs/baselines/cls/resnet50_real_s0
-    python -m baselines.classifier --arch resnet50 --extra synthetic/gan_es_v2,synthetic/cyclegan_vizwiz_v1 \\
-        --extra-n 90000
+    python -m baselines.classifier --arch resnet50 --extra-n 90000 \\
+        --extra synthetic/diff_es_pc150_p0,synthetic/diff_es_pc150_p1,synthetic/diff_vizwiz_pc150_p2
     sbatch scripts/slurm_cls.sh ...         # the same on Turing
 
 Training data : Tiny-ImageNet train + ImageNet-ES training scenes (--real) + synthetic (--extra: CSVs in

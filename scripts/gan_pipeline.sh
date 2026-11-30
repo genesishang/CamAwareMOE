@@ -1,14 +1,14 @@
 #!/bin/bash
-# Every step for one GAN or diffusion config (generation.gan, generation.diffusion), in order:
+# Every step for one diffusion config (generation.gan steps, generation.diffusion models), in order:
 #   index -> (check_pairs) -> train -> (evaluate, extra_checks, plot_settings: last.pt and every snapshot)
 #   -> [sweep] -> generate -> realism -> {label_check}
-# (...) camera modes only (gan_es, diff_es); [...] diff_vizwiz only (model/strength_sweep.png, to pick
+# (...) camera mode only (diff_es); [...] diff_vizwiz only (model/strength_sweep.png, to pick
 # generate.strength); {...} sets on all 200 Tiny ImageNet classes (generate.classes: tiny). On the 5090, start it inside tmux (scripts/remote_gan.sh, or
 # GANs in the remote UI); on Turing, scripts/slurm_gan.sh submits it. Stops at the first failing step. A
 # trained model isn't retrained and generate skips images already on disk, so re-running after a failure picks
 # up at the step that failed. A training stopped midway starts again from scratch (no resume).
 # Usage: scripts/gan_pipeline.sh [--force] [--train-only] [--per-class N --part K] [--settings S] [CONFIG]
-#                                                         (default configs/generate/gan_es_v2.yaml)
+#                                                         (default configs/generate/diff_es.yaml)
 #        --force       retrains from scratch and remakes every image (replaces the model and images)
 #        --train-only  stops after training and the checks, before any image is made
 #        --per-class N --part K   makes only part K (0, 1, 2, ...) of N clean images per class, into
@@ -36,11 +36,11 @@ while [ $# -gt 0 ] && [ "${1#--}" != "$1" ]; do
   esac
   shift
 done
-CONFIG="${1:-configs/generate/gan_es_v2.yaml}"
+CONFIG="${1:-configs/generate/diff_es.yaml}"
 PY="${PY:-uv run python}"
 MODE=$($PY -c "import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))['mode'])" "$CONFIG")
 PAIRED=""
-case "$MODE" in gan_es|diff_es) PAIRED=1 ;; esac
+case "$MODE" in diff_es) PAIRED=1 ;; esac
 
 step() { echo; echo "== $* =="; $PY -m "generation.gan.$1" --config "$CONFIG" "${@:2}"; }
 

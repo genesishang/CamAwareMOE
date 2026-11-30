@@ -1,4 +1,0 @@
-# img2img synthetic images + GAN VizWiz-style photos: does a learned VizWiz look add to img2img?
-kind: mix
-parts: [synth_i2i_v1, synth_gan_vizwiz]
-breakdowns: [origin]
