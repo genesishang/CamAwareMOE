@@ -177,7 +177,7 @@ export function App({ initialConfig, runner, saveConfig, openFile = defaultOpen 
         if (key.upArrow) setPrompt({ ...prompt, index: (prompt.index - 1 + n) % n });
         else if (key.downArrow) setPrompt({ ...prompt, index: (prompt.index + 1) % n });
         else if (key.return) { setPrompt(null); prompt.resolve(prompt.choices[prompt.index].value); }
-        else if (key.escape) { setPrompt(null); prompt.resolve(null); }
+        else if (key.escape || key.leftArrow) { setPrompt(null); prompt.resolve(null); }
         else if (/^[1-9]$/.test(input) && Number(input) <= n) { setPrompt(null); prompt.resolve(prompt.choices[Number(input) - 1].value); }
       }
       return;
@@ -311,7 +311,7 @@ function PromptBox({ prompt }: { prompt: Prompt }) {
       )}
       {prompt.kind === "choose" && (
         <>
-          <Text>{prompt.question} <Text dimColor>(↑↓ Enter · Esc cancel)</Text></Text>
+          <Text>{prompt.question} <Text dimColor>(↑↓ Enter · ← or Esc back)</Text></Text>
           {prompt.choices.map((c, i) => (
             <Text key={c.value} color={i === prompt.index ? "cyan" : undefined}>
               {i === prompt.index ? "❯ " : "  "}{i + 1}. {c.label}

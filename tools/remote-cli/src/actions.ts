@@ -236,14 +236,20 @@ async function topUp(ctx: Ctx): Promise<void> {
 /** Where Report only puts results/summary.csv on this Mac (tests point it elsewhere). */
 const resultsDir = () => process.env.CAMAWARE_RESULTS_DIR || path.join(REPO_ROOT, "results");
 
-/** Show a tmux window on the remote in this terminal until the user detaches (Ctrl+b, then d). */
-async function attachWindow(ctx: Ctx, session: string, label: string): Promise<void> {
+/** The remote command that shows a tmux session until the user detaches. While it's shown, ← detaches too
+ * (a root-table binding, removed again on detach so other tmux use keeps its Left arrow; copy mode is
+ * unaffected). Ctrl+b, then d still works. */
+export const tmuxAttach = (session: string) =>
+  `tmux bind-key -n Left detach-client \\; attach -t ${session}; tmux unbind-key -n Left`;
+
+/** Show a tmux window on the remote in this terminal until the user detaches (← or Ctrl+b, then d). */
+async function attachWindow(ctx: Ctx, session: string, label: string, after = "Detached. Press a to watch something else."): Promise<void> {
   await ctx.interactive(
-    `Showing ${label}. Detach with Ctrl+b, then d (it keeps going).`,
+    `Showing ${label}. Detach with ← (or Ctrl+b, then d); it keeps going.`,
     "ssh",
-    [...sshBase(ctx.cfg), "-tt", target(ctx.cfg), `tmux attach -t ${session}`],
+    [...sshBase(ctx.cfg), "-tt", target(ctx.cfg), tmuxAttach(session)],
   );
-  ctx.print("Detached. Press a to watch something else.", "info");
+  if (after) ctx.print(after, "info");
 }
 
 async function attachExperiments(ctx: Ctx): Promise<void> {
@@ -608,9 +614,9 @@ async function runDownload(ctx: Ctx, ds: Dataset, sessionOpen: boolean, download
   const status = `bash scripts/${ds.script} --status`;
   const attach = async () => {
     await ctx.interactive(
-      "Showing the download. Detach with Ctrl+b, then d (it keeps going).",
+      "Showing the download. Detach with ← (or Ctrl+b, then d); it keeps going.",
       "ssh",
-      [...sshBase(ctx.cfg), "-tt", target(ctx.cfg), `tmux attach -t ${ds.session}`],
+      [...sshBase(ctx.cfg), "-tt", target(ctx.cfg), tmuxAttach(ds.session)],
     );
     ctx.print("Detached. Press w again to check on the download.", "info");
   };
@@ -1107,7 +1113,7 @@ export const ACTIONS: Action[] = [
       "ImageNet-ES: es-val and es-test (26 GB zip, ~54 GB disk at peak) into <data root>/imagenet_es/.",
       "Tiny ImageNet: train and val (248 MB zip, 110k 64×64 photos) into <data root>/tiny_imagenet/.",
       "Check what's there: counts, free disk, the end of the log. Finished parts are skipped and a",
-      "stopped download resumes. Detach with Ctrl+b then d; press w again to re-attach.",
+      "stopped download resumes. Detach with ← (or Ctrl+b then d); press w again to re-attach.",
     ],
     async run(ctx) {
       const checks = DATASETS.flatMap((d) => [
@@ -1245,24 +1251,30 @@ export const ACTIONS: Action[] = [
       "Lists every open window on the remote (the FLUX full run or top-up, each GAN run, the experiment",
       "batch, the baselines plan, dataset downloads and any other tmux session), each marked running or",
       "finished, and shows the one you pick right here (just that one when only one is open). To come back without stopping",
-      "it: press Ctrl+b, release, then d. Ctrl+c in there stops that job.",
+      "it: press ← (or Ctrl+b, release, then d); that brings back this list. ← or Esc in the list goes back to",
+      "the menu. Ctrl+c in there stops that job.",
     ],
     async run(ctx) {
-      const windows = await openWindows(ctx);
-      if (!windows) return;
-      if (!windows.length) {
-        ctx.print("Nothing is open on the remote. Start something with Full run (f), GANs (n), Experiments (p), Baselines (b) or Datasets (w).", "info");
-        return;
+      const state = (w: OpenWindow) => (w.running === null ? "tmux session" : w.running ? "running" : "finished, window open");
+      for (let first = true; ; first = false) {
+        const windows = await openWindows(ctx);
+        if (!windows) return;
+        if (!windows.length) {
+          ctx.print(first
+            ? "Nothing is open on the remote. Start something with Full run (f), GANs (n), Experiments (p), Baselines (b) or Datasets (w)."
+            : "Nothing is open on the remote any more.", "info");
+          return;
+        }
+        let pick: OpenWindow | undefined = windows[0];
+        if (!first || windows.length > 1) { // after a detach, always the list, so ← doesn't drop straight back in
+          const chosen = await ctx.choose("Attach to which window? (detach: ←; back: ← or Esc)", windows.map((w) => ({
+            label: w.label, value: w.session, hint: `${state(w)} · tmux '${w.session}'`,
+          })));
+          pick = windows.find((w) => w.session === chosen);
+        }
+        if (!pick) return;
+        await attachWindow(ctx, pick.session, pick.label, "");
       }
-      let pick: OpenWindow | undefined = windows[0];
-      if (windows.length > 1) {
-        const state = (w: OpenWindow) => (w.running === null ? "tmux session" : w.running ? "running" : "finished, window open");
-        const chosen = await ctx.choose("Attach to which window? (detach: Ctrl+b, then d)", windows.map((w) => ({
-          label: w.label, value: w.session, hint: `${state(w)} · tmux '${w.session}'`,
-        })));
-        pick = windows.find((w) => w.session === chosen);
-      }
-      if (pick) await attachWindow(ctx, pick.session, pick.label);
     },
   },
   {
@@ -1318,8 +1330,8 @@ export const ACTIONS: Action[] = [
       "realism check (scripts/gan_pipeline.sh) in its own tmux session, gan-<config> (survives logout);",
       "training takes hours. Re-running resumes: a trained model isn't retrained, images on disk are kept.",
       "Train and check stops before making images (inspect Results first; with snapshots, pick an epoch).",
-      "Retrain from scratch replaces the model and every image. Starting shows the run (detach: Ctrl+b then",
-      "d, or watch later with Attach (a)); Stop ends one (a training stopped midway starts over next time).",
+      "Retrain from scratch replaces the model and every image. Starting shows the run (detach: ← or Ctrl+b",
+      "then d, or watch later with Attach (a)); Stop ends one (a training stopped midway starts over next time).",
       "Different GANs can run at the same time (they share the GPU). Results copies the sample grids",
       "and scores to your Mac and opens the latest grid. Needs Tiny ImageNet plus ImageNet-ES or VizWiz (w).",
     ],
@@ -1366,7 +1378,7 @@ export const ACTIONS: Action[] = [
       "(survives logout), then writes results/summary.csv. Expect a day or more for the full set.",
       "Re-running resumes: finished runs are skipped, a stopped one continues from its last epoch.",
       "Run what's ready: the same, skipping experiments whose data is missing.",
-      "Attach (a) shows the batch, or a finished batch's outcome (detach: Ctrl+b then d). Stop ends it",
+      "Attach (a) shows the batch, or a finished batch's outcome (detach: ←, or Ctrl+b then d). Stop ends it",
       "(progress is kept) or closes a finished batch's window. Report only rebuilds the report from",
       "the runs so far and copies results/summary.csv to your Mac. The numbers never change meaning.",
     ],

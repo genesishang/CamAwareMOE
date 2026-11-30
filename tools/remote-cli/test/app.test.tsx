@@ -10,6 +10,8 @@ import type { Result, Runner } from "../src/ssh.js";
 
 const cfg: RemoteConfig = { user: "robel", host: "10.0.0.5", port: 8092, remoteDir: "diffusion", genConfig: "configs/generate/schnell_i2i.yaml" };
 const tick = (ms = 120) => new Promise((r) => setTimeout(r, ms));
+/** What the UI runs on the remote to show a tmux session: ← detaches while it's shown. */
+const attachCmd = (session: string) => `tmux bind-key -n Left detach-client \\; attach -t ${session}; tmux unbind-key -n Left`;
 
 /** Render and always unmount, even if the test fails (a mounted UI keeps the process alive). */
 function mount(t: TestContext, el: React.ReactElement) {
@@ -432,7 +434,7 @@ test("Datasets → VizWiz downloads only val and test when chosen, then attaches
   assert.ok(launch, "a download was launched");
   assert.match(launch.remote, /-s vizwiz .*download_vizwiz\.sh val test;/);
   assert.ok(!calls.some((c) => c.remote.includes("kill-session")), "nothing to replace");
-  assert.deepEqual(attached, ["tmux attach -t vizwiz"]);
+  assert.deepEqual(attached, [attachCmd("vizwiz")]);
 });
 
 test("Datasets re-attaches to a download that is still running", async (t) => {
@@ -442,7 +444,7 @@ test("Datasets re-attaches to a download that is still running", async (t) => {
   await datasets(ui, "1");
   await tick(200);
   assert.equal(calls.length, 1); // pre-flight only: no options menu, nothing launched
-  assert.deepEqual(attached, ["tmux attach -t vizwiz"]);
+  assert.deepEqual(attached, [attachCmd("vizwiz")]);
 });
 
 test("Datasets replaces an ended download's window instead of re-attaching to it", async (t) => {
@@ -480,7 +482,7 @@ test("Datasets → ImageNet-ES downloads in its own tmux session", async (t) => 
   const launch = calls.find((c) => c.remote.includes("tmux new-session"));
   assert.ok(launch);
   assert.match(launch.remote, /-s imagenet-es .*download_imagenet_es\.sh;/);
-  assert.deepEqual(attached, ["tmux attach -t imagenet-es"]);
+  assert.deepEqual(attached, [attachCmd("imagenet-es")]);
 });
 
 test("Datasets → Tiny ImageNet downloads in its own tmux session", async (t) => {
@@ -494,7 +496,7 @@ test("Datasets → Tiny ImageNet downloads in its own tmux session", async (t) =
   const launch = calls.find((c) => c.remote.includes("tmux new-session"));
   assert.ok(launch);
   assert.match(launch.remote, /-s tiny-imagenet .*download_tiny_imagenet\.sh;/);
-  assert.deepEqual(attached, ["tmux attach -t tiny-imagenet"]);
+  assert.deepEqual(attached, [attachCmd("tiny-imagenet")]);
 });
 
 test("Connection connects when not connected, then checks the machine", async (t) => {
@@ -1024,9 +1026,17 @@ test("Attach lists every open window with its state, and attaches to the one pic
   assert.match(frame, /Download: ImageNet-ES\s+running/);
   assert.match(frame, /Other: vizdl\s+tmux session/);
   ui.stdin.write("3"); // GAN: gan_es_v2
+  await tick(250);
+  assert.deepEqual(attached, [attachCmd("gan-gan_es_v2")]);
+  // Detaching brings the list back; another pick attaches again, ← goes back to the menu
+  assert.match(ui.lastFrame()!, /Attach to which window\?/);
+  ui.stdin.write("2"); // GAN: cyclegan_vizwiz
+  await tick(250);
+  assert.deepEqual(attached, [attachCmd("gan-gan_es_v2"), attachCmd("gan-cyclegan_vizwiz")]);
+  ui.stdin.write("\u001b[D"); // ←
   await tick(200);
-  assert.deepEqual(attached, ["tmux attach -t gan-gan_es_v2"]);
-  assert.match(ui.lastFrame()!, /Press a to watch something else/);
+  assert.doesNotMatch(ui.lastFrame()!, /Attach to which window\?/);
+  assert.equal(attached.length, 2);
 });
 
 test("Attach goes straight to the only open window, and says when nothing is open", async (t) => {
@@ -1034,8 +1044,13 @@ test("Attach goes straight to the only open window, and says when nothing is ope
   await tick();
   one.ui.stdin.write("a");
   await tick(250);
-  assert.deepEqual(one.attached, ["tmux attach -t gan-gan_es"]);
+  assert.deepEqual(one.attached, [attachCmd("gan-gan_es")]);
+  // after detaching, the list (of one) shows instead of attaching again; Esc goes back
+  assert.match(one.ui.lastFrame()!, /Attach to which window/);
+  one.ui.stdin.write("\u001b");
+  await tick(200);
   assert.doesNotMatch(one.ui.lastFrame()!, /Attach to which window/);
+  assert.equal(one.attached.length, 1);
 
   const none = mountWithAttach(t, attachRemote("", []));
   await tick();
