@@ -7,7 +7,7 @@
 # Before generating, pick the strength by eye (train first with gan_pipeline.sh --train-only):
 #   python -m generation.diffusion.sweep --config configs/generate/diff_vizwiz.yaml   -> model/strength_sweep.png
 # The set (150 Tiny images per class, all 200 classes, Genesis's part 2):
-#   scripts/gan_pipeline.sh configs/generate/diff_vizwiz.yaml   -> <data root>/synthetic/diff_vizwiz_pc150_p2/
+#   scripts/gan_pipeline.sh configs/generate/diff_vizwiz.yaml   -> <data root>/synthetic/diff_vizwiz/diff_vizwiz_pc150_p2/
 
 mode: diff_vizwiz
 output_dir: synthetic/diff_vizwiz

@@ -11,7 +11,7 @@ Runs on a Mac (Apple GPU, "mps"), an NVIDIA GPU or the CPU. Needs the index (pyt
     # Tiny only, no real ES photos
     python -m baselines.train --mode clean --train-data tiny
     # plus 20,000 pre-generated images, half from each set (CSVs or synthetic run folders)
-    python -m baselines.train --mode clean --extra a.csv,synthetic/gan_es_v2_pc100_p0 --extra-n 20000
+    python -m baselines.train --mode clean --extra a.csv,synthetic/gan_es_v2/gan_es_v2_pc150_p0 --extra-n 20000
 
 Data (the fixed splits in <data root>/baselines/index/):
     training    Tiny role=train (damaged by --mode), plus with --train-data tiny+es

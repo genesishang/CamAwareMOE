@@ -29,8 +29,9 @@ uses N clean images per class, slice k of a fixed per-class shuffle, so parts 0,
 source image. The shuffle doesn't depend on the config, so every model's part k uses the same images. For
 classes: tiny it is Genesis's rule (camera-moe/gan/generate.py: shuffle the train rows with random_state=0,
 then rows k*N..(k+1)*N-1 of each class), so part k is the same photos as his GAN sets. The model is the
-run's own (trained once); each part's images and metadata.jsonl go to a folder of their own,
-<output_dir>_pc<N>_p<k>. Camera modes: --settings grid / auto makes a manual-settings or an auto-exposure set.
+run's own (trained once); each part's images and metadata.jsonl go to a folder of their own inside the
+run's, <output_dir>/<name>_pc<N>_p<k> (e.g. synthetic/diff_es/diff_es_pc150_p0). Camera modes: --settings
+grid / auto makes a manual-settings or an auto-exposure set.
 """
 
 import argparse

@@ -248,6 +248,44 @@ Text-to-image (prompt v1/v2, `synthetic/schnell_v1` and `schnell_v2`, FLUX.1-dev
   rule of keeping every config a run used (configs/README.md): git history still has them.
 - **Where:** `configs/generate/`, `configs/data/synth_gan_es.yaml`, `generation/gan/common.py`, remote UI.
 
+### 3.13 The GANs generate Genesis's way (2026-11-30)
+- **Decision:** GAN 1 and GAN 2 now make their sets the way Genesis's do, the same as the diffusion versions
+  (section 11.2): all 200 Tiny ImageNet classes (`classes: tiny`, Tiny labels, `index_train.csv`), 150 per class, 1
+  variant, his part rule. GAN 1 makes part 0 with manual settings (`grid`) and part 1 with auto-exposure from its
+  `sets:` list (`synthetic/gan_es_v2/gan_es_v2_pc150_p0/`, `_p1/`); GAN 2 makes part 2
+  (`synthetic/cyclegan_vizwiz_v1/cyclegan_vizwiz_v1_pc150_p2/`).
+  `source` is `gan_es` / `gan_vizwiz`, Genesis's names.
+- **Why:** they made 55-class sets in our label space (3.9: `classes: ours`, GAN 1 with 2 variants and `settings: mix`),
+  while the diffusion sets and Genesis's are 200-class Tiny-label sets. GAN vs diffusion has to compare equal sets: the
+  same photos, sizes and labels, so only the generator differs.
+- **How:** only `generate:` (and GAN 1's `sets:`) changed; `train:` and `data:` didn't, so the trained models are
+  reused (`model_state` "done") and the pipeline goes straight to the checks and generation. A test checks that each
+  GAN set has the same source photos as its diffusion twin. An exception to "never edit a config a run used": the
+  change adds new sets in new folders and touches no existing output.
+- **The old 55-class sets:** see 3.14 (deleted). The MoE experiments are to be rebuilt (plans changed: FLUX img2img
+  isn't used for now); the rebuild will need a regular baseline, a diffusion-based and a GAN-based score, from these
+  Genesis-way sets.
+- **Remote UI:** the GANs menu is now **Generation**, one list: the two GANs first, then their diffusion twins.
+- **Where:** `configs/generate/gan_es_v2.yaml`, `cyclegan_vizwiz.yaml`, `tests/test_gan.py`, `tests/test_diffusion.py`,
+  `tools/remote-cli/src/actions.ts`.
+
+### 3.14 Each set sits inside its model's folder; the old 55-class GAN sets are gone (2026-11-30)
+- **Decision:** a GAN or diffusion set goes in a folder inside the folder of the model that made it, keeping its full
+  name: `synthetic/diff_es/diff_es_pc150_p0/`, `synthetic/gan_es_v2/gan_es_v2_pc150_p1/`, and so on (before:
+  sibling folders, `synthetic/diff_es_pc150_p0/`). Each set is still a set of its own (its own `metadata.jsonl`,
+  `index_train.csv`, realism and label checks), so it can be copied alone, and the folder name stays unique.
+- **Why:** the team asked for every image to sit with the model that made it.
+- **Old 55-class GAN sets:** deleted on the 5090 (`gan_es_v2/images/`, `cyclegan_vizwiz_v1/images/` and their
+  `metadata.jsonl`; their `model/` and `index/` stay). The configs that read them are removed: `synth_gan_es`,
+  `synth_gan_vizwiz`, `synth_i2i_gan_es`, `synth_i2i_gan_vizwiz` and experiments `r50_ft_i2i_gan_es` / `_vizwiz`
+  (group G in section 7). They had never been run; the MoE rebuild replaces them.
+- **Moving existing sets:** a set made before this (e.g. a partly made `synthetic/diff_vizwiz_pc150_p2/`) is moved
+  into its model's folder by hand (`mv`) before resuming; its `index_train.csv` is written at the end of
+  generation, so a set still being made has no old paths in it. A finished set's `index_train.csv` would need
+  regenerating (`generate`, which skips the images already there and rewrites it).
+- **Remote UI:** Download → Synthetic set and Status list the sets inside model folders (`diff_es/diff_es_pc150_p0`).
+- **Where:** `generation/gan/common.py` (`images_dir`), `tools/remote-cli/src/actions.ts` (`syntheticSetsCommand`).
+
 ---
 
 ## 4. Repo structure and configs
@@ -469,11 +507,11 @@ Text-to-image (prompt v1/v2, `synthetic/schnell_v1` and `schnell_v2`, FLUX.1-dev
 | `r50_ft_i2i_es` | ResNet-50 | synthetic + ImageNet-ES | Adding real camera photos. Needed to read the combined run. | built, not run |
 | `r50_ft_i2i_camsim_es` | ResNet-50 | synthetic + camera sim + ImageNet-ES (not degraded) | Simulated and real together. | built, not run |
 
-### G. GAN-made photos (3.9)
+### G. GAN-made photos (3.9): removed (3.14)
 | Experiment | Model | Trained on | Why it's needed | Status |
 |---|---|---|---|---|
-| `r50_ft_i2i_gan_es` | ResNet-50 | synthetic + GAN ImageNet-ES-style photos | Can generated camera photos stand in for real ones? Read against `r50_ft_i2i_es`. | built, not run |
-| `r50_ft_i2i_gan_vizwiz` | ResNet-50 | synthetic + GAN VizWiz-style photos | Does a learned VizWiz look help? Read against `r50_ft_i2i` and `r50_ft_i2i_camsim`. | built, not run |
+| `r50_ft_i2i_gan_es` | ResNet-50 | synthetic + GAN ImageNet-ES-style photos | Can generated camera photos stand in for real ones? Read against `r50_ft_i2i_es`. | removed (3.14) |
+| `r50_ft_i2i_gan_vizwiz` | ResNet-50 | synthetic + GAN VizWiz-style photos | Does a learned VizWiz look help? Read against `r50_ft_i2i` and `r50_ft_i2i_camsim`. | removed (3.14) |
 
 ### E. A fair size comparison
 | Experiment | Model | Trained on | Why it's needed | Status |
@@ -494,8 +532,6 @@ Text-to-image (prompt v1/v2, `synthetic/schnell_v1` and `schnell_v2`, FLUX.1-dev
 | Do the corruptions help? | `r50_ft_i2i` → `r50_ft_i2i_corrupt` |
 | Do real camera photos help? | `r50_ft_i2i` → `r50_ft_i2i_es` |
 | Real or simulated, which is better? | `r50_ft_i2i_camsim` vs. `r50_ft_i2i_es` |
-| Can GAN camera photos replace real ones? | `r50_ft_i2i_es` vs. `r50_ft_i2i_gan_es` |
-| Does a learned VizWiz look help? | `r50_ft_i2i` → `r50_ft_i2i_gan_vizwiz` (and vs. `r50_ft_i2i_camsim`) |
 | Is the MoE better than a plain model? | `r50_ft_<best>`, `r152_ft_<best>` → `moe_<best>` |
 | Do the quality labels matter? | `moe_<best>_nolabels` → `moe_<best>` |
 
@@ -701,7 +737,7 @@ and docs, the tests). These are the decisions taken on what they found. All are 
 
 ### 10.3 Synthetic runs as extra training data
 - **Decision:** `--extra` (both trainers) takes CSVs in the index format, as before, or a synthetic run folder
-  (FLUX or GAN, e.g. `synthetic/gan_es_v2_pc100_p0`). A run's labels are mapped to Tiny classes by WordNet id;
+  (FLUX or GAN, e.g. `synthetic/gan_es_v2/gan_es_v2_pc150_p0`). A run's labels are mapped to Tiny classes by WordNet id;
   images of classes Tiny doesn't have, rejected images, and images made from a **held-out (tune) Tiny image**
   are left out. `--extra-n` is split evenly over the sets, class-balanced. Runs with extras are named after
   their sets and get their own rows in the table.
@@ -755,7 +791,7 @@ From Genesis's design note "Diffusion versions of our GAN pipelines" (Joyce's qu
 - **How:** `generate.classes: tiny` reads the Tiny train photos from the baselines index (never its 50 held-out per
   class), labels with Tiny ids and keeps the wnid; `--settings grid / auto` (or a config's `sets:` list) makes the
   manual and auto sets from one model. Main's own GANs can make the same kind of set with the same keys.
-- **Not done:** main's GANs aren't regenerated in this format; the comparison uses his sets as they are.
+- **Since 3.13** main's GANs make sets in this format too; Genesis's own sets are still compared as they are.
 
 ### 11.3 The camera models train on the index's scenes
 - **Decision:** `data.es_split: index` takes the ImageNet-ES train / tune scenes from the baselines index (800 / 200,

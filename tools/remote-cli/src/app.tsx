@@ -335,10 +335,10 @@ function HelpScreen() {
         {"  "}c Connection → y Sync code (installs packages too) → r Sample run (check quality) → f Full run → t Status → l Filter → g Download
       </Text>
       <Text color="cyan">
-        {"  "}GAN-made images: w Datasets (Tiny ImageNet + ImageNet-ES or VizWiz) → n GANs → Run all steps → Results
+        {"  "}GAN / diffusion images: w Datasets (Tiny ImageNet + ImageNet-ES or VizWiz) → n Generation → Run all steps → Results
       </Text>
       <Text dimColor>
-        Full runs, GAN runs, experiments and the baselines plan live in tmux on the remote: quitting this UI, sleeping your laptop or losing Wi-Fi doesn't stop them.
+        Full runs, GAN/diffusion runs, experiments and the baselines plan live in tmux on the remote: quitting this UI, sleeping your laptop or losing Wi-Fi doesn't stop them.
       </Text>
       <Text> </Text>
       <Text bold>Actions</Text>

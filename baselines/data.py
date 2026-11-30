@@ -167,7 +167,7 @@ def extra_table(source):
     """One extra training set as a DataFrame with path, label (and wnid, role when known).
 
     source: a CSV in the index format (path, label, optional role / wnid), or a synthetic run folder
-    with metadata.jsonl (a FLUX, GAN or diffusion run, e.g. synthetic/diff_es_pc150_p0). Labels are taken
+    with metadata.jsonl (a FLUX, GAN or diffusion run, e.g. synthetic/diff_es/diff_es_pc150_p0). Labels are taken
     from each row's WordNet id (a VizWiz-class run's labels are mapped through it); rows Tiny has no class for, and
     rows the filter rejected, are left out. Relative sources are tried as given, then under the data root.
     """

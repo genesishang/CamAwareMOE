@@ -6,7 +6,7 @@
 # Steps (python -m generation.gan.<step> --config this file; scripts/gan_pipeline.sh runs them all):
 #   index -> check_pairs -> train -> evaluate, extra_checks, plot_settings -> generate -> realism
 # Two sets (150 Tiny images per class, all 200 classes; Genesis's parts, so the same photos as his GAN sets), both
-# made by the pipeline from the one model (sets: below): <data root>/synthetic/diff_es_pc150_p0/ (manual settings)
+# made by the pipeline from the one model (sets: below): <data root>/synthetic/diff_es/diff_es_pc150_p0/ (manual settings)
 # and diff_es_pc150_p1/ (auto-exposure), each with images/, metadata.jsonl and index_train.csv. One of them alone:
 #   scripts/gan_pipeline.sh --part 1 --settings auto configs/generate/diff_es.yaml
 

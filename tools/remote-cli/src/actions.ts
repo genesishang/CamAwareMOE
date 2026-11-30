@@ -133,7 +133,7 @@ export function ganWindowList(j: Jobs): GanWindow[] {
 
 type GpuJob = "generation" | "experiments" | "gan" | "baselines";
 const GPU_JOB_NAMES: Record<GpuJob, string> = {
-  generation: "A generation run", experiments: "An experiment batch", gan: "A GAN run", baselines: "The baselines plan",
+  generation: "A generation run", experiments: "An experiment batch", gan: "A GAN/diffusion run", baselines: "The baselines plan",
 };
 
 /** Confirm before starting GPU work while any of the other GPU jobs is running (one remote check). */
@@ -191,7 +191,7 @@ async function setupAfterSync(ctx: Ctx, changed: string[], hasVenv: boolean): Pr
   ctx.print(hasVenv ? `${deps.join(" and ")} changed: installing the new packages.` : "No Python environment on the remote yet: setting it up.", "info");
   if (hasVenv) {
     const j = await jobs(ctx);
-    const busy = [j.genActive && "a generation run", j.expActive && "an experiment batch", j.ganActive && "a GAN run",
+    const busy = [j.genActive && "a generation run", j.expActive && "an experiment batch", j.ganActive && "a GAN/diffusion run",
       j.baseActive && "the baselines plan"].filter(Boolean);
     if (busy.length) {
       ctx.print(`${busy.join(", ")} is using the environment: installing changes packages under it.`, "warn");
@@ -283,7 +283,7 @@ async function openWindows(ctx: Ctx): Promise<OpenWindow[] | null> {
     if (session === EXP_SESSION) return { session, label: "Experiments", running: j.expActive };
     if (session === BASE_SESSION) return { session, label: "Baselines (MobileNet plan)", running: j.baseActive };
     const gan = gans.get(session);
-    if (gan) return { session, label: `GAN: ${gan.name}`, running: gan.running };
+    if (gan) return { session, label: `${generatorKind(gan.name)}: ${gan.name}`, running: gan.running };
     const ds = DATASETS.find((d) => d.session === session);
     if (ds) return { session, label: `Download: ${ds.name}`, running: downloading.has(session) };
     return { session, label: `Other: ${session}`, running: null };
@@ -426,17 +426,20 @@ function measureCommand(remotePath: string, scope: CopyScope): string {
 /** One generated set in <data root>/synthetic on the remote. */
 export type SyntheticSet = { name: string; images: number; bytes: number; state: "gan-running" | "generating" | "unfiltered" | "filtered" | "ready" | "empty" };
 
-/** Lists <data root>/synthetic: per folder SET=name|images|bytes of images/|state. A GAN run counts as
- * running when a running GAN's config writes to that folder (its output_dir). */
+/** Lists <data root>/synthetic: per set SET=name|images|bytes of images/|state. A set is a top-level folder (a
+ * FLUX run) or one inside a model's folder (a GAN or diffusion part, e.g. diff_es/diff_es_pc150_p0); a model
+ * folder with no images of its own is left out. A set counts as running when a running config writes to its model
+ * folder (its output_dir). */
 export function syntheticSetsCommand(dataRoot: string): string {
   const syn = q(`${dataRoot}/synthetic`);
   return [
     `gr=$( { pgrep -af '${GAN_PIPELINE_PATTERN}'; pgrep -af '${GAN_PATTERN}'; } | grep -oE '[^ /]+\\.ya?ml' | sort -u)`,
     `gout=" $(for c in $gr; do sed -nE 's/^output_dir:[[:space:]]*([^[:space:]#]+).*/\\1/p' configs/generate/$c 2>/dev/null | xargs -r basename; done | tr '\\n' ' ')"`,
     `cd ${syn} 2>/dev/null || exit 0`,
-    `for d in */; do d=\${d%/}; [ -d "$d" ] || continue; ` +
+    `for d in */ */*_pc*_p*/; do d=\${d%/}; [ -d "$d" ] || continue; ` +
       `n=$(find "$d/images" -type f 2>/dev/null | wc -l | tr -d ' '); b=$(du -sb "$d/images" 2>/dev/null | cut -f1); ` +
-      `case "$gout" in *" $d "*) g=1;; *) g=0;; esac; ` +
+      `if [ "$n" = 0 ] && ls -d "$d"/*_pc*_p*/ >/dev/null 2>&1; then continue; fi; ` +
+      `case "$gout" in *" \${d%%/*} "*) g=1;; *) g=0;; esac; ` +
       `if [ $g = 1 ]; then s=gan-running; ` +
       `elif grep -q '"state": "running"' "$d/progress.json" 2>/dev/null; then s=generating; ` +
       `elif [ -f "$d/manifest.jsonl" ] && [ ! -f "$d/metadata.jsonl" ]; then s=unfiltered; ` +
@@ -454,7 +457,7 @@ export function parseSyntheticSets(output: string): SyntheticSet[] {
 }
 
 const SET_STATE: Record<SyntheticSet["state"], string> = {
-  "gan-running": "GAN still running", generating: "still generating", unfiltered: "not filtered yet",
+  "gan-running": "GAN/diffusion still running", generating: "still generating", unfiltered: "not filtered yet",
   filtered: "filtered", ready: "ready", empty: "no images yet",
 };
 
@@ -514,13 +517,14 @@ async function copyToMac(ctx: Ctx, remote: string, local: string, scope: CopySco
   if (await ctx.confirm("Open the folder?")) ctx.openFile(local);
 }
 
-/** Download → Synthetic set: pick any generated set (FLUX or GAN) and copy it into the local data folder. */
+/** Download → Synthetic set: pick any generated set (FLUX, GAN or diffusion) and copy it into the local data folder,
+ *  at the same place (a GAN or diffusion set inside its model's folder). */
 async function downloadSyntheticSet(ctx: Ctx, dataRoot: string): Promise<void> {
   const r = await ctx.remote(syntheticSetsCommand(dataRoot), { quiet: true, display: "list the synthetic sets" });
   if (r.code !== 0) return;
   const sets = parseSyntheticSets(r.output);
   if (!sets.length) {
-    ctx.print(`No synthetic sets on the remote yet (${dataRoot}/synthetic is empty). Make one with Full run (f) or GANs (n).`, "info");
+    ctx.print(`No synthetic sets on the remote yet (${dataRoot}/synthetic is empty). Make one with Full run (f) or Generation (n).`, "info");
     return;
   }
   const name = await ctx.choose("Which synthetic set?", sets.map((s) => ({
@@ -536,7 +540,7 @@ async function downloadSyntheticSet(ctx: Ctx, dataRoot: string): Promise<void> {
   if (!scope) return;
 
   const notes: string[] = [];
-  if (set.state === "gan-running") notes.push("Its GAN is still running: you'll get what it has made so far.");
+  if (set.state === "gan-running") notes.push("Its GAN/diffusion run is still going: you'll get what it has made so far.");
   if (set.state === "generating") notes.push("Generation is still running: you'll get the images made so far.");
   if (set.state === "unfiltered") notes.push("The filter hasn't been applied, so images/ still has every generated image, not the best 500/class.");
   const remote = `${dataRoot}/synthetic/${set.name}`;
@@ -568,7 +572,7 @@ export async function checkMachine(ctx: Ctx): Promise<void> {
     `if pgrep -f '${EXP_PATTERN}' >/dev/null; then echo "experiments: running (tmux session '${EXP_SESSION}')"; elif tmux has-session -t ${EXP_SESSION} 2>/dev/null; then echo "experiments: finished (window '${EXP_SESSION}' still open)"; else echo "experiments: not running"; fi`,
     `gr=$(pgrep -af '${GAN_PIPELINE_PATTERN}' | grep -oE '[^ /]+\\.ya?ml' | sed 's/\\.ya*ml$//' | sort -u | tr '\\n' ' '); ` +
       `gw=$(tmux ls -F '#{session_name}' 2>/dev/null | grep -E '^gan(-|$)' | tr '\\n' ' '); ` +
-      `echo "GAN runs:    running: \${gr:-none}  (windows: \${gw:-none})"`,
+      `echo "GAN/diffusion: running: \${gr:-none}  (windows: \${gw:-none})"`,
     ...DATASETS.map((d) => `pgrep -f '${scriptPattern(d.script)}' >/dev/null && echo "download:    ${d.name} running (tmux session '${d.session}')"`),
     `true`,
   ].join("\n");
@@ -651,15 +655,18 @@ async function runDownload(ctx: Ctx, ds: Dataset, sessionOpen: boolean, download
   await attach();
 }
 
-/** The GANs menu's configs (configs/generate/); a copied GAN config can be typed in instead. */
+/** The Generation menu's configs (configs/generate/): the GANs, then their diffusion versions. Every one makes
+ *  Genesis-way sets (all 200 Tiny classes, 150 per class, parts 0/1/2). A copied config can be typed in instead. */
 export const GAN_CONFIGS: Choice[] = [
-  { label: "ImageNet-ES style", value: "configs/generate/gan_es_v2.yaml", hint: "GAN 1: learns from ImageNet-ES photo pairs, images keep their camera settings; a snapshot every 4 epochs, pick the best" },
-  { label: "VizWiz style", value: "configs/generate/cyclegan_vizwiz.yaml", hint: "GAN 2: CycleGAN from unpaired Tiny ImageNet and VizWiz photos" },
-  { label: "Camera diffusion", value: "configs/generate/diff_es.yaml", hint: "diffusion version of ImageNet-ES style: makes the manual and auto sets on all 200 Tiny classes" },
-  { label: "VizWiz diffusion (LoRA)", value: "configs/generate/diff_vizwiz.yaml", hint: "diffusion version of VizWiz style: SD 1.5 LoRA, then img2img; Train and check also draws the strength sweep" },
+  { label: "GAN · GAN 1: ImageNet-ES style", value: "configs/generate/gan_es_v2.yaml", hint: "learns from ImageNet-ES photo pairs, images keep their camera settings; makes the manual and auto sets" },
+  { label: "GAN · GAN 2: VizWiz style", value: "configs/generate/cyclegan_vizwiz.yaml", hint: "CycleGAN from unpaired Tiny ImageNet and VizWiz photos; makes the VizWiz set" },
+  { label: "Diffusion · Camera (GAN 1's twin)", value: "configs/generate/diff_es.yaml", hint: "conditional diffusion on the same pairs; makes the manual and auto sets" },
+  { label: "Diffusion · VizWiz LoRA (GAN 2's twin)", value: "configs/generate/diff_vizwiz.yaml", hint: "SD 1.5 LoRA, then img2img; Train and check also draws the strength sweep" },
   { label: "Other config…", value: "other", hint: "a copied GAN or diffusion config in configs/generate/" },
 ];
-/** What GANs → Results copies from a run's model/ folder: sample grids, scores, settings (not checkpoints). */
+/** "GAN" or "Diffusion", from a config name (the diffusion configs are diff_*). */
+export const generatorKind = (name: string) => (name.startsWith("diff_") ? "Diffusion" : "GAN");
+/** What Generation → Results copies from a run's model/ folder: sample grids, scores, settings (not checkpoints). */
 export const GAN_RESULT_FILES = ["/*.png", "/*.csv", "/*.json"];
 
 const ganName = (config: string) => path.posix.basename(config).replace(/\.ya?ml$/, "");
@@ -667,7 +674,7 @@ const ganName = (config: string) => path.posix.basename(config).replace(/\.ya?ml
 async function chooseGanConfig(ctx: Ctx, question: string): Promise<string | null> {
   const choice = await ctx.choose(question, GAN_CONFIGS);
   if (choice !== "other") return choice;
-  const answer = await ctx.ask("GAN config (relative to the project folder):", "configs/generate/");
+  const answer = await ctx.ask("Config (relative to the project folder):", "configs/generate/");
   if (!answer) return null;
   if (!/^[\w./-]+\.ya?ml$/.test(answer) || answer.split("/").includes("..")) {
     ctx.print("Give a .yaml path relative to the project folder: letters, digits, . _ - / (no spaces or ..).", "error");
@@ -685,13 +692,13 @@ async function ganPaths(ctx: Ctx, config: string): Promise<{ dataRoot: string; r
     `print(json.dumps({"dataRoot": str(data_root()), "run": str(run_dir(c)), "model": str(model_dir(c))}))'`;
   const r = await ctx.remote(py, { quiet: true, display: `find ${ganName(config)}'s folders on the remote` });
   if (r.code !== 0) {
-    ctx.print("Couldn't read the GAN config on the remote. Sync code (y), then try again.", "error");
+    ctx.print("Couldn't read the config on the remote. Sync code (y), then try again.", "error");
     return null;
   }
   try {
     return JSON.parse(r.output.trim().split("\n").pop()!);
   } catch {
-    ctx.print("Couldn't read the GAN run folders from the remote.", "error");
+    ctx.print("Couldn't read the run folders from the remote.", "error");
     return null;
   }
 }
@@ -704,7 +711,7 @@ async function attachGan(ctx: Ctx, w: { session: string; name: string }): Promis
 async function pickGanWindow(ctx: Ctx, j: Jobs, question: string): Promise<GanWindow | null> {
   const windows = ganWindowList(j);
   if (!windows.length) {
-    ctx.print("No GAN run is open. Start one with Run all steps.", "info");
+    ctx.print("No GAN or diffusion run is open. Start one with Run all steps.", "info");
     return null;
   }
   if (windows.length === 1) return windows[0];
@@ -719,11 +726,11 @@ type GanStart = "run" | "check" | "retrain";
 /** Below this many cores, two GAN runs (8 image-loading workers each) compete for the CPU too. */
 export const GAN_PARALLEL_CORES = 16;
 
-/** GANs → Run all steps / Train and check / Retrain: scripts/remote_gan.sh in the config's own tmux session
+/** Generation → Run all steps / Train and check / Retrain: scripts/remote_gan.sh in the config's own tmux session
  * (gan-<name>), then attach. Another GAN can be running at the same time; the same one can't. */
 async function startGan(ctx: Ctx, j: Jobs, how: GanStart): Promise<void> {
   const retrain = how === "retrain";
-  const config = await chooseGanConfig(ctx, retrain ? "Retrain which GAN from scratch?" : how === "check" ? "Train and check which GAN?" : "Run which GAN?");
+  const config = await chooseGanConfig(ctx, retrain ? "Retrain which model from scratch?" : how === "check" ? "Train and check which model?" : "Run which model?");
   if (!config) return;
   const name = ganName(config);
   const session = ganSession(name);
@@ -747,13 +754,13 @@ async function startGan(ctx: Ctx, j: Jobs, how: GanStart): Promise<void> {
     ctx.print(`${!pre.output.includes("CONFIG") ? config : "scripts/remote_gan.sh"} isn't on the remote yet: Sync code (y) first.`, "error");
     return;
   }
-  if (!(await gpuFree(ctx, ["generation", "experiments", "baselines"], "A GAN run"))) return;
+  if (!(await gpuFree(ctx, ["generation", "experiments", "baselines"], "A GAN/diffusion run"))) return;
   const others = windows.filter((w) => w.running).map((w) => w.name);
   if (others.length) {
     ctx.print(`Also running: ${others.join(", ")}. They'll share the GPU, so each goes slower than alone.`, "info");
     const cores = Number(field(pre.output, "NPROC") ?? 0);
     if (cores > 0 && cores < GAN_PARALLEL_CORES) {
-      ctx.print(`The remote has ${cores} CPU cores; each GAN run uses 8 image-loading workers, so they'll also compete ` +
+      ctx.print(`The remote has ${cores} CPU cores; each run uses 8 image-loading workers, so they'll also compete ` +
         "for the CPU and image loading may hold them back.", "warn");
     }
   }
@@ -779,13 +786,13 @@ async function startGan(ctx: Ctx, j: Jobs, how: GanStart): Promise<void> {
     display: `tmux new-session -d -s ${session} '${launch}'`,
   });
   if (r.code !== 0) return;
-  ctx.print(`Started ${name}. You can quit this UI: it keeps going on the remote. Start another GAN from GANs (n) too.`, "ok");
+  ctx.print(`Started ${name}. You can quit this UI: it keeps going on the remote. Start another from Generation (n) too.`, "ok");
   await attachGan(ctx, { session, name });
 }
 
-/** GANs → Results: copy a run's model/ folder (sample grids, scores) here, summarise it, open the latest grid. */
+/** Generation → Results: copy a run's model/ folder (sample grids, scores) here, summarise it, open the latest grid. */
 async function ganResults(ctx: Ctx): Promise<void> {
-  const config = await chooseGanConfig(ctx, "Results of which GAN?");
+  const config = await chooseGanConfig(ctx, "Results of which model?");
   if (!config) return;
   const name = ganName(config);
   const paths = await ganPaths(ctx, config);
@@ -1075,7 +1082,7 @@ export const ACTIONS: Action[] = [
       if (mode === "rebuild") {
         const j = await jobs(ctx);
         if (j.genActive || j.expActive || j.ganActive || j.baseActive) {
-          const who = j.genActive ? "A generation run" : j.expActive ? "An experiment batch" : j.ganActive ? "A GAN run" : "The baselines plan";
+          const who = j.genActive ? "A generation run" : j.expActive ? "An experiment batch" : j.ganActive ? "A GAN/diffusion run" : "The baselines plan";
           ctx.print(`${who} is using this environment. Stop it first.`, "error");
           return;
         }
@@ -1209,7 +1216,7 @@ export const ACTIONS: Action[] = [
         return;
       }
       if (["EXP_ACTIVE", "GAN_ACTIVE", "BASE_ACTIVE"].some((f) => pre.output.includes(f))) {
-        const who = pre.output.includes("EXP_ACTIVE") ? "An experiment batch" : pre.output.includes("GAN_ACTIVE") ? "A GAN run" : "The baselines plan";
+        const who = pre.output.includes("EXP_ACTIVE") ? "An experiment batch" : pre.output.includes("GAN_ACTIVE") ? "A GAN/diffusion run" : "The baselines plan";
         ctx.print(`${who} is using the GPU. A full run now would compete for GPU memory.`, "warn");
         if (!(await ctx.confirm("Start the full run anyway?"))) return;
       }
@@ -1246,9 +1253,9 @@ export const ACTIONS: Action[] = [
   },
   {
     id: "attach", key: "a", label: "Attach", needsConnection: true,
-    summary: "Watch anything on the remote: FLUX run, GANs, experiments, baselines, downloads",
+    summary: "Watch anything on the remote: FLUX run, GAN/diffusion runs, experiments, baselines, downloads",
     help: [
-      "Lists every open window on the remote (the FLUX full run or top-up, each GAN run, the experiment",
+      "Lists every open window on the remote (the FLUX full run or top-up, each GAN/diffusion run, the experiment",
       "batch, the baselines plan, dataset downloads and any other tmux session), each marked running or",
       "finished, and shows the one you pick right here (just that one when only one is open). To come back without stopping",
       "it: press ← (or Ctrl+b, release, then d); that brings back this list. ← or Esc in the list goes back to",
@@ -1261,7 +1268,7 @@ export const ACTIONS: Action[] = [
         if (!windows) return;
         if (!windows.length) {
           ctx.print(first
-            ? "Nothing is open on the remote. Start something with Full run (f), GANs (n), Experiments (p), Baselines (b) or Datasets (w)."
+            ? "Nothing is open on the remote. Start something with Full run (f), Generation (n), Experiments (p), Baselines (b) or Datasets (w)."
             : "Nothing is open on the remote any more.", "info");
           return;
         }
@@ -1321,18 +1328,19 @@ export const ACTIONS: Action[] = [
     },
   },
   {
-    id: "gans", key: "n", label: "GANs", needsConnection: true,
-    summary: "Train a GAN and make its images (ImageNet-ES or VizWiz style)",
+    id: "gans", key: "n", label: "Generation", needsConnection: true,
+    summary: "Train a GAN or diffusion model and make its images (ImageNet-ES or VizWiz style)",
     help: [
-      "GAN-made training images from Tiny ImageNet photos: ImageNet-ES style (keeps the camera settings",
-      "it made each photo for; a snapshot every 4 epochs) or VizWiz style, and their diffusion versions. Run all steps: index,",
+      "Training images from Tiny ImageNet photos, Genesis's way (all 200 classes, 150 per class, parts 0/1/2).",
+      "GANs: GAN 1 (ImageNet-ES style, keeps the camera settings it made each photo for; a snapshot every 4",
+      "epochs) and GAN 2 (VizWiz style). Diffusion: their twins, Camera and VizWiz LoRA. Run all steps: index,",
       "train, evaluate and extra checks (each snapshot too), generate and the",
       "realism check (scripts/gan_pipeline.sh) in its own tmux session, gan-<config> (survives logout);",
       "training takes hours. Re-running resumes: a trained model isn't retrained, images on disk are kept.",
       "Train and check stops before making images (inspect Results first; with snapshots, pick an epoch).",
       "Retrain from scratch replaces the model and every image. Starting shows the run (detach: ← or Ctrl+b",
       "then d, or watch later with Attach (a)); Stop ends one (a training stopped midway starts over next time).",
-      "Different GANs can run at the same time (they share the GPU). Results copies the sample grids",
+      "Different models can run at the same time (they share the GPU). Results copies the sample grids",
       "and scores to your Mac and opens the latest grid. Needs Tiny ImageNet plus ImageNet-ES or VizWiz (w).",
     ],
     async run(ctx) {
@@ -1342,8 +1350,8 @@ export const ACTIONS: Action[] = [
       const finished = windows.filter((w) => !w.running).map((w) => w.name);
       const state = [running.length && `running: ${running.join(", ")}`, finished.length && `finished: ${finished.join(", ")}`]
         .filter(Boolean).join("; ") || "nothing running";
-      const choice = await ctx.choose(`GANs (${state}): what should it do?`, [
-        { label: "Run all steps", value: "run", hint: running.length ? "another GAN can run alongside (shares the GPU)" : "index, train, checks, generate, realism (tmux; resumable)" },
+      const choice = await ctx.choose(`Generation (${state}): what should it do?`, [
+        { label: "Run all steps", value: "run", hint: running.length ? "another model can run alongside (shares the GPU)" : "index, train, checks, generate, realism (tmux; resumable)" },
         { label: "Train and check", value: "check", hint: "the same up to the checks; no images yet" },
         { label: "Retrain from scratch", value: "retrain", hint: "replaces the model and remakes its images" },
         { label: "Stop", value: "stop", hint: running.length ? "end a run; finished steps are kept" : windows.length ? "close a finished run's window" : "nothing running" },
@@ -1353,7 +1361,7 @@ export const ACTIONS: Action[] = [
       if (choice === "run" || choice === "check" || choice === "retrain") {
         await startGan(ctx, j, choice);
       } else if (choice === "stop") {
-        const w = await pickGanWindow(ctx, j, "Stop which GAN run?");
+        const w = await pickGanWindow(ctx, j, "Stop which run?");
         if (!w) return;
         const question = w.running
           ? `Stop ${w.name}? (A trained model and images on disk are kept; a training stopped midway starts over.)`
@@ -1501,7 +1509,7 @@ export const ACTIONS: Action[] = [
     summary: "Copy reports, images or any file back to your Mac",
     help: [
       "Copies results from the remote to your Mac. Reports: counts, metadata, manifest, logs,",
-      "contact sheets (small). Synthetic set: pick any generated set on the remote (FLUX or GAN),",
+      "contact sheets (small). Synthetic set: pick any generated set on the remote (FLUX, GAN or diffusion),",
       "with its image count, size and whether it's still being made. Training set: the kept",
       "images of the configured run. Also rejected images, the pilot,",
       "or any file/folder you name. Runs go into your local data folder (data/, or",
@@ -1512,7 +1520,7 @@ export const ACTIONS: Action[] = [
     async run(ctx) {
       const what = await ctx.choose("What do you want to copy to your Mac?", [
         { label: "Reports", value: "reports", hint: "counts.csv, metadata, manifest, logs, contact sheets" },
-        { label: "Synthetic set", value: "synthetic", hint: "any generated set on the remote: FLUX runs and GAN runs" },
+        { label: "Synthetic set", value: "synthetic", hint: "any generated set on the remote: FLUX, GAN and diffusion runs" },
         { label: "Training set", value: "images", hint: "kept images (~9–10 GB for the full run)" },
         { label: "Rejected images", value: "rejected", hint: "images the filter moved out" },
         { label: "Pilot", value: "pilot", hint: "everything from the pilot run" },

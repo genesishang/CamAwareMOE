@@ -43,10 +43,11 @@ def part_suffix(cfg):
 
 
 def images_dir(cfg):
-    """Where generate writes images/ and metadata.jsonl: the run folder, or for a part a sibling folder
-    <output_dir>_pc<N>_p<k>, so each part is a set of its own. The model and index stay in the run folder."""
+    """Where generate writes images/ and metadata.jsonl: the run folder, or for a part a folder of its own inside
+    it, <output_dir>/<name>_pc<N>_p<k>/ (e.g. synthetic/diff_es/diff_es_pc150_p0/), so each set sits with the model
+    that made it and is still a set of its own (its own metadata, index_train.csv and checks; copy it alone)."""
     run = run_dir(cfg)
-    return run.with_name(run.name + part_suffix(cfg)) if part_suffix(cfg) else run
+    return run / (run.name + part_suffix(cfg)) if part_suffix(cfg) else run
 
 
 def add_part_args(p):

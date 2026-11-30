@@ -212,13 +212,15 @@ we use; GAN 1 v1 (30 epochs, no snapshots) and GAN 2 v2 (weaker identity loss) w
 | Method | pix2pix-style U-Net, settings enter every layer (FiLM) | CycleGAN |
 | Output | ImageNet-ES-style photos **with the camera they were made for** (or auto-exposure style) | VizWiz-style photos, no settings |
 | Training | 12 epochs, a snapshot every 4: pick the best epoch by its checks | 40k steps, identity loss weight 5 |
-| Writes | `<data root>/synthetic/gan_es_v2/` | `<data root>/synthetic/cyclegan_vizwiz_v1/` |
+| Sets | `synthetic/gan_es_v2/gan_es_v2_pc150_p0/` (manual settings) and `_p1/` (auto-exposure) | `synthetic/cyclegan_vizwiz_v1/cyclegan_vizwiz_v1_pc150_p2/` |
+| Model, index, checks | `<data root>/synthetic/gan_es_v2/` | `<data root>/synthetic/cyclegan_vizwiz_v1/` |
 
 Each step is `uv run python -m generation.gan.<step> --config <config>`; `scripts/gan_pipeline.sh
 <config>` runs them all in order (in tmux on the 5090; `sbatch scripts/slurm_gan.sh <config>` on Turing).
-In the remote UI (`scripts/remote`), **GANs** (`n`) starts, watches and stops runs and copies their sample
-grids and scores back (Results). Each GAN config runs in its own tmux session (`gan-<config>`), so the two
-GANs can train at the same time on the 5090; they share the GPU, so each is slower than alone:
+In the remote UI (`scripts/remote`), **Generation** (`n`; one list, the GANs first, then their diffusion versions)
+starts, watches and stops runs and copies their sample grids and scores back (Results). Each config runs in its own
+tmux session (`gan-<config>`), so several can train at the same time on the 5090; they share the GPU, so each is
+slower than alone:
 
 | Step | What it does |
 |---|---|
@@ -228,36 +230,36 @@ GANs can train at the same time on the 5090; they share the GPU, so each is slow
 | `evaluate` | gan_es: generated vs real photos of held-out scenes, per camera (brightness, noise, sharpness, L1; FID/KID with `torchmetrics[image]`). |
 | `extra_checks` | gan_es: memorising (error on train vs held-out scenes), a "do nothing" baseline (the clean original vs the real photo: the GAN must beat it), and whether generated photos come out smoother than real ones. The pipeline runs it, and `evaluate`, on `last.pt` and on every snapshot. |
 | `plot_settings` | gan_es: real vs generated brightness, noise and sharpness, one dot per camera setting and light (`model/settings_scatter.png`): dots on the diagonal = the setting comes out right. Drawn from `evaluate`'s table, for `last.pt` and every snapshot. |
-| `generate` | `images/<class>/` + `metadata.jsonl` for Tiny ImageNet images of our 55 classes, like a filtered FLUX run, so `kind: synthetic` data configs read it. gan_es images carry their camera (`mode`, `light`, `iso`, `shutter`, `aperture` breakdowns). Resumable. `--per-class N --part k` makes only part k of N images per class into `<run>_pc<N>_p<k>/` (below). |
+| `generate` | `images/<wnid>/` + `metadata.jsonl` + `index_train.csv` (the team's format) for the config's sets, like a filtered FLUX run. gan_es images carry their camera (`mode`, `light`, `iso`, `shutter`, `aperture`). Resumable. Each set is part k of N images per class, in `<run>_pc<N>_p<k>/` (below). |
 | `realism` | A small CNN tries to tell generated from real held-out photos; AUC ~0.5 = realistic. |
 
-GAN 1 saves a snapshot every 4 epochs: run it with `--train-only` (remote UI: GANs → Train and check), compare
+GAN 1 saves a snapshot every 4 epochs: run it with `--train-only` (remote UI: Generation → Train and check), compare
 the snapshots' checks, then make the images from the best with `generate --checkpoint G_epochNN.pt --force`.
 The clean originals are centre-cropped like the camera photos and passed through 64×64, so pairs line up and
 match the Tiny ImageNet images used at generation.
 
-Train on them with `configs/data/synth_gan_es.yaml` / `synth_gan_vizwiz.yaml` (alone, loss over their
-55 classes), or stacked onto img2img (`synth_i2i_gan_es`, `synth_i2i_gan_vizwiz`) as in experiments
-`r50_ft_i2i_gan_es` and `r50_ft_i2i_gan_vizwiz` (EXPERIMENT_CHOICES.md 3.9).
+Until 2026-11-30 the GANs made one 55-class set each in our label space (`classes: ours`); those sets and the MoE
+configs that read them are gone (EXPERIMENT_CHOICES.md 3.13, 3.14). The MoE experiments are to be rebuilt.
 
-**Class-balanced, disjoint sets.** `scripts/gan_pipeline.sh --per-class N --part k <config>` (or
-`generate`/`realism` with the same flags) uses N clean images per class, slice k of a fixed shuffle per class,
-and writes them to `<data root>/<output_dir>_pc<N>_p<k>/` with the run's own model (trained once). Parts 0, 1,
-2, ... never share a source image, and both GANs' part k use the same images, so methods can be compared on
-equal-sized sets made from different photos (EXPERIMENT_CHOICES.md 3.11). Quick check on CPU:
-`uv run pytest tests/test_gan.py`.
+**Class-balanced, disjoint sets, Genesis's way.** Both GANs make sets on **all 200 Tiny ImageNet classes**
+(`generate.classes: tiny`, Tiny labels), 150 photos per class picked by Genesis's part rule (`generate.per_class`,
+`generate.part`, or `--per-class N --part k`), into `<data root>/<output_dir>/<name>_pc<N>_p<k>/` (inside the model's
+folder) with the run's own model
+(trained once). GAN 1 makes parts 0 (manual settings) and 1 (auto-exposure) from its `sets:` list, GAN 2 part 2: the
+same photos as the diffusion versions' sets and Genesis's own GAN sets, so all of them compare directly
+(EXPERIMENT_CHOICES.md 3.11, 3.13). Quick check on CPU: `uv run pytest tests/test_gan.py tests/test_diffusion.py`.
 
 ### Diffusion versions of the GANs
 
 To compare GAN vs diffusion with everything else fixed (Genesis's note "Diffusion versions of our GAN pipelines";
 EXPERIMENT_CHOICES.md 11), each GAN has a diffusion twin that does the same job and runs through the same steps,
-checks and pipeline (`generation/diffusion/`; GANs menu: **Camera diffusion**, **VizWiz diffusion (LoRA)**):
+checks and pipeline (`generation/diffusion/`; Generation menu: **Diffusion · Camera**, **Diffusion · VizWiz LoRA**):
 
 | | `configs/generate/diff_es.yaml` | `configs/generate/diff_vizwiz.yaml` |
 |---|---|---|
 | Twin of | GAN 1 (`gan_es`): the same ImageNet-ES pairs, preprocessing and condition | GAN 2 (CycleGAN): the same VizWiz pool |
 | Method | Pixel-space U-Net (~74M, 128 px) from scratch: clean image concatenated to the noisy input, the 6 setting numbers added to the timestep embedding; DDIM sampling | LoRA on Stable Diffusion 1.5 learns the VizWiz look (no labels), then img2img on each upscaled Tiny photo with "a vizwiz-style photo of a {class}" |
-| Sets | `synthetic/diff_es_pc150_p0/` (manual settings) and `_p1/` (auto-exposure) | `synthetic/diff_vizwiz_pc150_p2/` |
+| Sets | `synthetic/diff_es/diff_es_pc150_p0/` (manual settings) and `_p1/` (auto-exposure) | `synthetic/diff_vizwiz/diff_vizwiz_pc150_p2/` |
 
 Both make **sets on all 200 Tiny ImageNet classes** (`generate.classes: tiny`): 150 train photos per class from the
 baselines index, picked by Genesis's part rule, so parts 0, 1 and 2 are the same photos as his GAN sets
@@ -271,7 +273,7 @@ scripts/gan_pipeline.sh --train-only configs/generate/diff_vizwiz.yaml   # LoRA 
 scripts/gan_pipeline.sh configs/generate/diff_vizwiz.yaml                # the set, realism, label check
 scripts/gan_pipeline.sh configs/generate/diff_es.yaml                    # train, GAN 1's checks, both sets
 uv run python -m generation.label_check --set <Genesis's set>/index_train.csv   # the same check for his sets
-SETS=synthetic/diff_es_pc150_p0,synthetic/diff_es_pc150_p1,synthetic/diff_vizwiz_pc150_p2
+SETS=synthetic/diff_es/diff_es_pc150_p0,synthetic/diff_es/diff_es_pc150_p1,synthetic/diff_vizwiz/diff_vizwiz_pc150_p2
 uv run python -m baselines.train --model resnet50 --mode clean --extra "$SETS" --extra-n 90000 --seed 0
 ```
 
@@ -354,7 +356,7 @@ copies the table back.
 | `export`, `preview` | Save the damaged Tiny images as `synthetic/systematic_<mode>/` sets; a picture of every flaw. |
 
 `--extra` (train and classifier) takes index-format CSVs or synthetic run folders such as a GAN part
-(`synthetic/gan_es_v2_pc100_p0`): labels are mapped to Tiny classes, and images made from held-out Tiny images
+(`synthetic/gan_es_v2/gan_es_v2_pc150_p0`): labels are mapped to Tiny classes, and images made from held-out Tiny images
 are left out. Runs go to `<data root>/runs/baselines/`. Lighter downloads, if you don't need the full sets:
 `scripts/download_imagenet_es_256.py` (256 px copies) and `scripts/download_vizwiz_cls.py` (only the
 VizWiz-Classification photos with a Tiny class), after `uv sync --extra downloads`. Quick check on CPU:

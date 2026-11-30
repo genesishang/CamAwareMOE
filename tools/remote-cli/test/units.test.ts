@@ -128,3 +128,29 @@ test("a saved text-to-image gen config falls back to the img2img default", () =>
   fs.writeFileSync(file, JSON.stringify({ user: "robel", host: "h", genConfig: "configs/generate/mine.yaml" }));
   assert.equal(loadConfig(file)?.genConfig, "configs/generate/mine.yaml");
 });
+
+test("the synthetic set list finds GAN and diffusion sets inside their model folders", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { syntheticSetsCommand, parseSyntheticSets } = await import("../src/actions.js");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "camaware-sets-"));
+  const touch = (rel: string) => {
+    fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+    fs.writeFileSync(path.join(root, rel), "x");
+  };
+  touch("synthetic/schnell_i2i_v1/images/a/1.jpg");               // a FLUX run: a set of its own
+  touch("synthetic/schnell_i2i_v1/manifest.jsonl");
+  touch("synthetic/schnell_i2i_v1/metadata.jsonl");
+  touch("synthetic/diff_es/model/last.pt");                       // a model folder: only its sets are listed
+  touch("synthetic/diff_es/diff_es_pc150_p0/images/n1/a.jpg");
+  touch("synthetic/diff_es/diff_es_pc150_p0/images/n1/b.jpg");
+  touch("synthetic/diff_es/diff_es_pc150_p1/images/n1/a.jpg");
+  touch("synthetic/gan_es_v2/model/last.pt");                     // a trained model with no set yet: listed, empty
+  const out = execFileSync("bash", ["-c", syntheticSetsCommand(root)], { cwd: root, encoding: "utf8" });
+  const sets = parseSyntheticSets(out);
+  assert.deepEqual(sets.map((s) => [s.name, s.images, s.state]).sort(), [
+    ["diff_es/diff_es_pc150_p0", 2, "ready"],
+    ["diff_es/diff_es_pc150_p1", 1, "ready"],
+    ["gan_es_v2", 0, "empty"],
+    ["schnell_i2i_v1", 1, "filtered"],
+  ]);
+});

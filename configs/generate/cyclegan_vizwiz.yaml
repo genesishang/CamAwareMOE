@@ -4,7 +4,11 @@
 # off-centre objects) can't be learned this way, since they change the layout the cycle loss protects.
 # Steps (python -m generation.gan.<step> --config this file; scripts/gan_pipeline.sh runs them all):
 #   index -> train -> generate -> realism
-# Everything the run makes lives in <data root>/<output_dir>: index/, model/, images/, metadata.jsonl.
+# The model and index live in <data root>/<output_dir>: index/, model/.
+# The set (Genesis's way, like diff_vizwiz: 150 Tiny images per class, all 200 classes, Tiny labels, +
+# index_train.csv): <data root>/synthetic/cyclegan_vizwiz_v1/cyclegan_vizwiz_v1_pc150_p2/, the same photos as diff_vizwiz's and
+# Genesis's part 2. Until 2026-11-30 it made one 55-class set instead (classes: ours) in <output_dir>/images/;
+# those images stay on disk (EXPERIMENT_CHOICES.md 3.13).
 
 mode: cyclegan
 output_dir: synthetic/cyclegan_vizwiz_v1   # relative to $CAMAWAREMOE_DATA_ROOT (default <repo>/data)
@@ -36,8 +40,11 @@ train:
   num_workers: 8
 
 generate:
-  classes: ours
+  classes: tiny                   # all 200 Tiny ImageNet classes, Tiny labels, + index_train.csv
+  per_class: 150
+  part: 2                         # Genesis's part 2 (GAN 1 uses 0 and 1)
   variants: 1
+  source: gan_vizwiz              # the index_train.csv "source" column, as Genesis's GAN 2 set
   batch_size: 128
   jpeg_quality: 95
 

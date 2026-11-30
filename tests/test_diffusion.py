@@ -46,6 +46,11 @@ def small_config(tmp_path, name, **generate):
     return str(path), cfg
 
 
+def set_dir(data_root, name):
+    """A set's folder: inside the folder of the model that made it, e.g. synthetic/diff_es/diff_es_pc2_p0."""
+    return data_root / "synthetic" / name.split("_pc")[0] / name
+
+
 def genesis_part(df, per_class, part):
     """Genesis's lines in camera-moe/gan/generate.py, verbatim."""
     df = df.sample(frac=1, random_state=0)
@@ -111,7 +116,7 @@ def test_diff_es_end_to_end(diff_root, tmp_path):
     # Part 0 with manual settings, part 1 auto-exposure: Tiny labels, the hand-off CSV, disjoint photos.
     generate.main(["--config", path, "--device", "cpu"])
     generate.main(["--config", path, "--device", "cpu", "--part", "1", "--settings", "auto"])
-    p0, p1 = diff_root / "synthetic/diff_es_pc2_p0", diff_root / "synthetic/diff_es_pc2_p1"
+    p0, p1 = set_dir(diff_root, "diff_es_pc2_p0"), set_dir(diff_root, "diff_es_pc2_p1")
     m0, m1 = read_jsonl(p0 / "metadata.jsonl"), read_jsonl(p1 / "metadata.jsonl")
     assert len(m0) == len(m1) == 6
     assert all(r["camera"]["mode"] == "param_control" and r["camera"]["iso"] in S.grid()["iso"] for r in m0)
@@ -157,7 +162,7 @@ def test_diff_vizwiz_end_to_end(diff_root, tmp_path):
     sweep.main(["--config", path, "--n", "3", "--strengths", "0.3,0.6", "--device", "cpu"])
     assert (run / "model/strength_sweep.png").exists()
     generate.main(["--config", path, "--device", "cpu"])
-    out = diff_root / "synthetic/diff_vizwiz_pc2_p2"
+    out = set_dir(diff_root, "diff_vizwiz_pc2_p2")
     rows = read_jsonl(out / "metadata.jsonl")
     assert len(rows) == 6 and all("camera" not in r for r in rows)
     pixels = np.asarray(__import__("PIL.Image", fromlist=["Image"]).open(out / rows[0]["file"]))
@@ -167,6 +172,42 @@ def test_diff_vizwiz_end_to_end(diff_root, tmp_path):
     realism.main(["--config", path, "--workers", "0", "--device", "cpu"])
     label_check.main(["--set", str(out), "--workers", "0", "--device", "cpu", "--no-download"])
     assert (out / "label_check.json").exists()
+
+
+def test_gans_make_the_same_sets_as_the_diffusion_versions(diff_root, tmp_path):
+    """GAN 1 and GAN 2 generate Genesis's way, like diff_es and diff_vizwiz: the same parts of the same Tiny photos,
+    Tiny labels, the hand-off CSV with his source names."""
+    from generation.gan import generate, index, train
+    from generation.gan.generate import sources
+
+    def gan_config(name, **gen):
+        cfg = load_gan_config(f"configs/generate/{name}.yaml")
+        cfg["train"].update(res=32, batch_size=2, num_workers=0, sample_every=1)
+        cfg["generate"].update({"per_class": 2, "batch_size": 4, **gen})
+        if "vizwiz" in cfg["data"]:
+            cfg["data"]["vizwiz"]["tune_frac"] = 0.4
+        path = tmp_path / f"{name}.yaml"
+        path.write_text(yaml.safe_dump(cfg))
+        return str(path)
+
+    made = {}
+    for name, flags in (("gan_es_v2", ["--part", "1", "--settings", "auto"]), ("cyclegan_vizwiz", [])):
+        path = gan_config(name)
+        index.main(["--config", path, "--workers", "1"])
+        train.main(["--config", path, "--max-steps", "1", "--device", "cpu"])
+        generate.main(["--config", path, "--device", "cpu", *flags])
+    for diff, gan, source in (("diff_es_pc2_p1", "gan_es_v2_pc2_p1", "gan_es"),
+                              ("diff_vizwiz_pc2_p2", "cyclegan_vizwiz_v1_pc2_p2", "gan_vizwiz")):
+        rows = read_jsonl(set_dir(diff_root, gan) / "metadata.jsonl")
+        assert len(rows) == 6 and {r["label"] for r in rows} == set(LABEL.values())
+        handoff = pd.read_csv(set_dir(diff_root, gan) / "index_train.csv")
+        assert set(handoff.source) == {source}
+        _, cfg = small_config(tmp_path, diff.split("_pc")[0], part=int(diff[-1]))
+        made[gan] = {r["source_id"] for r in rows}
+        assert made[gan] == {f"tiny:{s['stem']}" for s in sources(cfg)}       # the diffusion set's photos
+    gan1 = read_jsonl(set_dir(diff_root, "gan_es_v2_pc2_p1") / "metadata.jsonl")
+    assert {r["camera"]["mode"] for r in gan1} == {"auto_exposure"}
+    assert not made["gan_es_v2_pc2_p1"] & made["cyclegan_vizwiz_v1_pc2_p2"]  # parts never share a photo
 
 
 def test_diffusion_configs_load():
@@ -196,7 +237,7 @@ def test_pipeline_script_trains_once_and_makes_every_set(diff_root, tmp_path):
                        text=True, timeout=600)
     assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-3000:]
     for part, mode in ((0, "param_control"), (1, "auto_exposure")):
-        out = diff_root / f"synthetic/diff_es_pc2_p{part}"
+        out = set_dir(diff_root, f"diff_es_pc2_p{part}")
         assert {row["camera"]["mode"] for row in read_jsonl(out / "metadata.jsonl")} == {mode}
         assert (out / "label_check.json").exists() and (out / "realism.json").exists()
     assert r.stdout.count("== train ==") == 1 and r.stdout.count("== label_check ==") == 2

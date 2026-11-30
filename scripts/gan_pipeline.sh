@@ -12,7 +12,8 @@
 #        --force       retrains from scratch and remakes every image (replaces the model and images)
 #        --train-only  stops after training and the checks, before any image is made
 #        --per-class N --part K   makes only part K (0, 1, 2, ...) of N clean images per class, into
-#                      <output_dir>_pc<N>_p<K>/ (parts never share a source image; the model is trained once)
+#                      <output_dir>/<name>_pc<N>_p<K>/, inside the model's folder (parts never share a source
+#                      image; the model is trained once)
 #        --settings S  camera modes: the cameras to make images with (grid = manual settings, auto = auto-exposure)
 #        A config's `sets:` list (diff_es) makes several sets from the one model, one after the other, unless
 #        --per-class / --part / --settings pick a single one.

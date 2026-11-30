@@ -59,10 +59,17 @@ def gan_data(tmp_path, monkeypatch):
 
 
 def small_config(tmp_path, name, **train):
-    """The repo's GAN config shrunk for a CPU test."""
+    """The repo's GAN config shrunk for a CPU test. Generation uses classes: ours (our 55 classes, labelled with
+    ours), which this fake data supports without a baselines index; the configs' own Genesis-way sets (classes:
+    tiny, parts) are tested in tests/test_diffusion.py."""
     cfg = load_gan_config(f"configs/generate/{name}.yaml")
     cfg["train"].update(res=32, batch_size=2, num_workers=0, sample_every=1, **train)
-    cfg["generate"]["batch_size"] = 4
+    cfg.pop("sets", None)
+    for key in ("per_class", "part", "source"):
+        cfg["generate"].pop(key, None)
+    cfg["generate"].update(classes="ours", batch_size=4)
+    if cfg["mode"] == "gan_es":
+        cfg["generate"].update(settings="mix", variants=2)
     cfg["realism"].update(n=8, res=32, epochs=1)
     if "vizwiz" in cfg["data"]:
         cfg["data"]["vizwiz"]["tune_frac"] = 0.4   # enough held-out photos for the realism probe
@@ -248,7 +255,8 @@ def test_cyclegan_end_to_end(gan_data, tmp_path):
     parts = []
     for k in (0, 1):
         generate.main(["--config", path, "--device", "cpu", "--per-class", "3", "--part", str(k)])
-        folder = gan_data["root"] / f"{cfg['output_dir']}_pc3_p{k}"
+        run_folder = gan_data["root"] / cfg["output_dir"]
+        folder = run_folder / f"{run_folder.name}_pc3_p{k}"                # inside the model's folder
         part_rows = read_jsonl(folder / "metadata.jsonl")
         assert len(part_rows) == 6 and all((folder / r["file"]).exists() for r in part_rows)
         assert sorted(r["class"] for r in part_rows).count(part_rows[0]["class"]) == 3   # 3 per class
@@ -256,7 +264,7 @@ def test_cyclegan_end_to_end(gan_data, tmp_path):
     assert not parts[0] & parts[1]
     assert read_jsonl(run / "metadata.jsonl") == rows                 # the full set is untouched
     realism.main(["--config", path, "--workers", "0", "--device", "cpu", "--per-class", "3", "--part", "1"])
-    assert (gan_data["root"] / f"{cfg['output_dir']}_pc3_p1" / "realism.json").exists()
+    assert (run_folder / f"{run_folder.name}_pc3_p1" / "realism.json").exists()
     with pytest.raises(SystemExit, match="needs --per-class"):
         generate.main(["--config", path, "--device", "cpu", "--part", "1"])
 
@@ -275,16 +283,19 @@ def test_part_of_is_disjoint_balanced_and_fixed():
     assert len(part_of(rows, 3, 3)) == 3                               # only 1 left per class: what there is
 
 
-def test_gan_data_configs_load():
-    from camawaremoe.utils.config import load_data, load_experiment
+def test_gan_configs_load():
     from camawaremoe.utils.paths import REPO_ROOT
 
-    assert load_gan_config("configs/generate/gan_es_v2.yaml")["train"]["snapshot_every"] == 4
-    assert load_gan_config("configs/generate/cyclegan_vizwiz.yaml")["train"]["identity_weight"] == 5.0
+    gan1 = load_gan_config("configs/generate/gan_es_v2.yaml")
+    gan2 = load_gan_config("configs/generate/cyclegan_vizwiz.yaml")
+    assert gan1["train"]["snapshot_every"] == 4 and gan2["train"]["identity_weight"] == 5.0
+    # Genesis's way, like the diffusion versions: all 200 Tiny classes, 150 per class, his parts 0 / 1 / 2.
+    for cfg, part, source in ((gan1, 0, "gan_es"), (gan2, 2, "gan_vizwiz")):
+        g = cfg["generate"]
+        assert (g["classes"], g["per_class"], g["part"], g["variants"], g["source"]) == ("tiny", 150, part, 1, source)
+    assert gan1["sets"] == [{"part": 0, "settings": "grid"}, {"part": 1, "settings": "auto"}]
     used = {p.name for p in (REPO_ROOT / "configs/generate").glob("*.yaml")}
     assert {"gan_es.yaml", "cyclegan_vizwiz_v2.yaml"}.isdisjoint(used)   # the versions we don't use were removed
-    assert load_data("synth_gan_es")["runs"] == ["synthetic/gan_es_v2"]
-    assert load_data("synth_gan_vizwiz")["runs"] == ["synthetic/cyclegan_vizwiz_v1"]
-    for name in ("r50_ft_i2i_gan_es", "r50_ft_i2i_gan_vizwiz"):
-        exp = load_experiment(f"configs/experiments/{name}.yaml")
-        assert exp["data"]["kind"] == "mix" and len(exp["data"]["parts"]) == 2
+    # The old 55-class GAN sets and the MoE configs that read them are gone (EXPERIMENT_CHOICES.md 3.14).
+    assert not list((REPO_ROOT / "configs/data").glob("*gan*.yaml"))
+    assert not list((REPO_ROOT / "configs/experiments").glob("*gan*.yaml"))

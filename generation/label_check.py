@@ -1,6 +1,6 @@
 """Checks for any synthetic set on the Tiny ImageNet classes (GAN, diffusion, Genesis's or Sri's):
 
-    python -m generation.label_check --set synthetic/diff_es_pc150_p0
+    python -m generation.label_check --set synthetic/diff_es/diff_es_pc150_p0
     python -m generation.label_check --set /path/to/synth_es_manual/index_train.csv --n 3000
 
 1. Label fidelity: does an ImageNet-pretrained ResNet-50 still see the label? Top-1 and top-5 over its 1,000
