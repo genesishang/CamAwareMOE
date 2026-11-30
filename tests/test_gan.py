@@ -153,7 +153,7 @@ def test_load_clean_crops_like_the_photo_then_passes_through_64(tmp_path):
 
 
 def test_gan_es_end_to_end(gan_data, tmp_path):
-    from generation.gan import check_pairs, evaluate, extra_checks, generate, index, realism, train
+    from generation.gan import check_pairs, evaluate, extra_checks, generate, index, plot_settings, realism, train
 
     path, cfg = small_config(tmp_path, "gan_es", snapshot_every=1)
     index.main(["--config", path, "--workers", "1"])
@@ -173,6 +173,9 @@ def test_gan_es_end_to_end(gan_data, tmp_path):
     for step in (evaluate, extra_checks):                           # the same for a snapshot, under its own name
         step.main(["--config", path, "--checkpoint", "G_epoch01.pt", "--workers", "0", "--device", "cpu"])
     assert (run / "model/eval_per_setting_G_epoch01.csv").exists()
+    plot_settings.main(["--config", path])
+    plot_settings.main(["--config", path, "--checkpoint", "G_epoch01.pt"])
+    assert (run / "model/settings_scatter.png").exists() and (run / "model/settings_scatter_G_epoch01.png").exists()
     assert json.loads((run / "model/extra_checks_G_epoch01.json").read_text())["checkpoint"] == "G_epoch01.pt"
     with pytest.raises(SystemExit, match="No checkpoint"):
         evaluate.main(["--config", path, "--checkpoint", "G_epoch99.pt", "--device", "cpu"])
@@ -213,7 +216,7 @@ def test_gan_es_end_to_end(gan_data, tmp_path):
 
 
 def test_cyclegan_end_to_end(gan_data, tmp_path):
-    from generation.gan import generate, index, realism, train
+    from generation.gan import generate, index, plot_settings, realism, train
 
     path, cfg = small_config(tmp_path, "cyclegan_vizwiz", save_every=1)
     index.main(["--config", path, "--workers", "1"])
@@ -236,12 +239,48 @@ def test_cyclegan_end_to_end(gan_data, tmp_path):
     items = _read_back(cfg["output_dir"])
     assert len(items) == 12 and all("iso" not in it.meta for it in items)
     realism.main(["--config", path, "--workers", "0", "--device", "cpu"])
+    with pytest.raises(SystemExit, match="no camera settings"):
+        plot_settings.main(["--config", path])
+
+    # Class-balanced parts: each in a folder of its own, from the same model, never sharing a source image.
+    parts = []
+    for k in (0, 1):
+        generate.main(["--config", path, "--device", "cpu", "--per-class", "3", "--part", str(k)])
+        folder = gan_data["root"] / f"{cfg['output_dir']}_pc3_p{k}"
+        part_rows = read_jsonl(folder / "metadata.jsonl")
+        assert len(part_rows) == 6 and all((folder / r["file"]).exists() for r in part_rows)
+        assert sorted(r["class"] for r in part_rows).count(part_rows[0]["class"]) == 3   # 3 per class
+        parts.append({r["source_id"] for r in part_rows})
+    assert not parts[0] & parts[1]
+    assert read_jsonl(run / "metadata.jsonl") == rows                 # the full set is untouched
+    realism.main(["--config", path, "--workers", "0", "--device", "cpu", "--per-class", "3", "--part", "1"])
+    assert (gan_data["root"] / f"{cfg['output_dir']}_pc3_p1" / "realism.json").exists()
+    with pytest.raises(SystemExit, match="needs --per-class"):
+        generate.main(["--config", path, "--device", "cpu", "--part", "1"])
+
+
+def test_part_of_is_disjoint_balanced_and_fixed():
+    from generation.gan.generate import part_of
+
+    rows = [{"path": f"c{c}/img{k}.JPEG", "label": c} for c in range(3) for k in range(10)]
+    parts = [part_of(rows, 3, k) for k in range(3)]
+    for part in parts:
+        assert sorted(r["label"] for r in part) == [0, 0, 0, 1, 1, 1, 2, 2, 2]
+        assert part == [r for r in rows if r in part]                  # input order kept
+    paths = [{r["path"] for r in part} for part in parts]
+    assert not (paths[0] & paths[1] or paths[0] & paths[2] or paths[1] & paths[2])
+    assert part_of(list(reversed(rows)), 3, 1) == list(reversed(parts[1]))   # the order given doesn't matter
+    assert len(part_of(rows, 3, 3)) == 3                               # only 1 left per class: what there is
 
 
 def test_gan_data_configs_load():
     from camawaremoe.utils.config import load_experiment
 
     assert load_gan_config("configs/generate/gan_es_v2.yaml")["train"]["snapshot_every"] == 4
+    v1, v2 = (load_gan_config(f"configs/generate/cyclegan_vizwiz{s}.yaml") for s in ("", "_v2"))
+    assert v2["train"]["identity_weight"] == 1.0 and v2["output_dir"] != v1["output_dir"]
+    assert {k: v for k, v in v2["train"].items() if k != "identity_weight"} == \
+        {k: v for k, v in v1["train"].items() if k != "identity_weight"}
     for name in ("r50_ft_i2i_gan_es", "r50_ft_i2i_gan_vizwiz"):
         exp = load_experiment(f"configs/experiments/{name}.yaml")
         assert exp["data"]["kind"] == "mix" and len(exp["data"]["parts"]) == 2

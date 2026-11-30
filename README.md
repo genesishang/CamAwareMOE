@@ -220,17 +220,25 @@ GANs can train at the same time on the 5090; they share the GPU, so each is slow
 | `train` | Trains the generator; checkpoint, sample grids and (with `snapshot_every`) generator snapshots `G_epochNN.pt` in `<run>/model/`, and `train_done.json` when it finishes. Refuses to overwrite a checkpoint without `--force`; a training stopped midway can't resume and restarts with `--force` (the pipeline script does this, and then remakes the images). |
 | `evaluate` | gan_es: generated vs real photos of held-out scenes, per camera (brightness, noise, sharpness, L1; FID/KID with `torchmetrics[image]`). |
 | `extra_checks` | gan_es: memorising (error on train vs held-out scenes), a "do nothing" baseline (the clean original vs the real photo: the GAN must beat it), and whether generated photos come out smoother than real ones. The pipeline runs it, and `evaluate`, on `last.pt` and on every snapshot. |
-| `generate` | `images/<class>/` + `metadata.jsonl` for Tiny ImageNet images of our 55 classes, like a filtered FLUX run, so `kind: synthetic` data configs read it. gan_es images carry their camera (`mode`, `light`, `iso`, `shutter`, `aperture` breakdowns). Resumable. |
+| `plot_settings` | gan_es: real vs generated brightness, noise and sharpness, one dot per camera setting and light (`model/settings_scatter.png`): dots on the diagonal = the setting comes out right. Drawn from `evaluate`'s table, for `last.pt` and every snapshot. |
+| `generate` | `images/<class>/` + `metadata.jsonl` for Tiny ImageNet images of our 55 classes, like a filtered FLUX run, so `kind: synthetic` data configs read it. gan_es images carry their camera (`mode`, `light`, `iso`, `shutter`, `aperture` breakdowns). Resumable. `--per-class N --part k` makes only part k of N images per class into `<run>_pc<N>_p<k>/` (below). |
 | `realism` | A small CNN tries to tell generated from real held-out photos; AUC ~0.5 = realistic. |
 
 `gan_es_v2.yaml` is the same GAN trained for 12 epochs with a snapshot every 4: run it with
 `--train-only` (remote UI: GANs → Train and check), compare the snapshots' checks, then make the images from
-the best with `generate --checkpoint G_epochNN.pt --force`. The clean originals are centre-cropped like the
+the best with `generate --checkpoint G_epochNN.pt --force`. `cyclegan_vizwiz_v2.yaml` is the CycleGAN with a
+weaker identity loss (1 instead of 5), so it may change colour and lighting more. The clean originals are centre-cropped like the
 camera photos and passed through 64×64, so pairs line up and match the Tiny ImageNet images used at generation.
 
 Train on them with `configs/data/synth_gan_es.yaml` / `synth_gan_vizwiz.yaml` (alone, loss over their
 55 classes), or stacked onto img2img (`synth_i2i_gan_es`, `synth_i2i_gan_vizwiz`) as in experiments
-`r50_ft_i2i_gan_es` and `r50_ft_i2i_gan_vizwiz` (EXPERIMENT_CHOICES.md 3.9). Quick check on CPU:
+`r50_ft_i2i_gan_es` and `r50_ft_i2i_gan_vizwiz` (EXPERIMENT_CHOICES.md 3.9).
+
+**Class-balanced, disjoint sets.** `scripts/gan_pipeline.sh --per-class N --part k <config>` (or
+`generate`/`realism` with the same flags) uses N clean images per class, slice k of a fixed shuffle per class,
+and writes them to `<data root>/<output_dir>_pc<N>_p<k>/` with the run's own model (trained once). Parts 0, 1,
+2, ... never share a source image, and both GANs' part k use the same images, so methods can be compared on
+equal-sized sets made from different photos (EXPERIMENT_CHOICES.md 3.11). Quick check on CPU:
 `uv run pytest tests/test_gan.py`.
 
 ## Training and evaluating models

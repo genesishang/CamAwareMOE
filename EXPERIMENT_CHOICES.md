@@ -206,6 +206,28 @@ Text-to-image (prompt v1/v2, `synthetic/schnell_v1` and `schnell_v2`, FLUX.1-dev
 - **Where:** `generation/gan/data.py`, `generation/gan/extra_checks.py`, `generation/gan/train.py`,
   `configs/generate/gan_es_v2.yaml`, `scripts/gan_pipeline.sh`.
 
+### 3.11 Disjoint per-class parts, CycleGAN v2, settings plot (2026-11-29)
+- **Decision** (from genesis-gan's "class-balanced disjoint generation" and "per-setting scatter plot"):
+  - **Parts.** `--per-class N --part k` (or `generate.per_class` / `generate.part`) makes images from N clean
+    Tiny ImageNet images per class only: slice k of a shuffle per class that doesn't depend on the config.
+    Parts never share a source image, every class gets the same number, and part k is the same images for
+    both GANs. So synthetic sets of equal size can be compared, or stacked, without two of them being
+    variants of one photo. Each part goes to `<output_dir>_pc<N>_p<k>/`, made by the run's model (trained
+    once), and keeps the full set in `<output_dir>/` untouched. Both values are in the settings guard.
+  - **CycleGAN v2** (`cyclegan_vizwiz_v2.yaml`): identity loss weight 1 instead of 5, everything else the
+    same. A weaker identity loss lets the generator change colour and lighting even where the input already
+    looks plausible; the comparison isolates that one change.
+  - **Settings plot** (`plot_settings`): GAN 1's main validity figure, real vs generated brightness, noise
+    and sharpness per camera setting on held-out scenes. The pipeline draws it for `last.pt` and every
+    snapshot, next to `evaluate`'s table.
+- **Not taken yet:** the branch's plain classifier (`classify/train_classifier.py`, `run_cls.sh`) and WiSE-FT
+  (`classify/wise_ft.py`). They use the 200 Tiny ImageNet classes and the team index from `build_index.py`,
+  which main doesn't have; they come in with the mobilenet-baselines merge, which brings that index.
+- **Status:** built and tested on fake data (2026-11-29); not run on the real data yet. No data config reads
+  `cyclegan_vizwiz_v2` or a part yet.
+- **Where:** `generation/gan/generate.py`, `generation/gan/common.py`, `generation/gan/realism.py`,
+  `generation/gan/plot_settings.py`, `configs/generate/cyclegan_vizwiz_v2.yaml`, `scripts/gan_pipeline.sh`.
+
 ---
 
 ## 4. Repo structure and configs

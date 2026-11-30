@@ -25,6 +25,36 @@ def run_dir(cfg):
     return resolve_data_path(cfg["output_dir"])
 
 
+def part_suffix(cfg):
+    """'_pc<N>_p<k>' for a class-balanced part (generate.per_class / generate.part), else ''."""
+    g = cfg.get("generate") or {}
+    return f"_pc{int(g['per_class'])}_p{int(g.get('part') or 0)}" if g.get("per_class") else ""
+
+
+def images_dir(cfg):
+    """Where generate writes images/ and metadata.jsonl: the run folder, or for a part a sibling folder
+    <output_dir>_pc<N>_p<k>, so each part is a set of its own. The model and index stay in the run folder."""
+    run = run_dir(cfg)
+    return run.with_name(run.name + part_suffix(cfg)) if part_suffix(cfg) else run
+
+
+def add_part_args(p):
+    p.add_argument("--per-class", type=int, help="N clean images per class (overrides generate.per_class)")
+    p.add_argument("--part", type=int,
+                   help="with --per-class: which disjoint slice, 0, 1, 2, ... (overrides generate.part)")
+
+
+def apply_part_args(cfg, args):
+    """Put --per-class / --part into the config, where the rest of the code (and the guard) reads them."""
+    if args.per_class is not None:
+        cfg["generate"]["per_class"] = args.per_class
+    if args.part is not None:
+        cfg["generate"]["part"] = args.part
+    if cfg["generate"].get("part") and not cfg["generate"].get("per_class"):
+        sys.exit("--part / generate.part needs --per-class / generate.per_class (images per class in each part).")
+    return cfg
+
+
 def index_dir(cfg):
     return run_dir(cfg) / "index"
 

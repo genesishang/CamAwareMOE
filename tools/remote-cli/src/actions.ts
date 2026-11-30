@@ -598,6 +598,7 @@ export const GAN_CONFIGS: Choice[] = [
   { label: "ImageNet-ES style", value: "configs/generate/gan_es.yaml", hint: "learns from ImageNet-ES photo pairs; images keep their camera settings" },
   { label: "ImageNet-ES style v2", value: "configs/generate/gan_es_v2.yaml", hint: "12 epochs with a snapshot every 4, checked one by one" },
   { label: "VizWiz style", value: "configs/generate/cyclegan_vizwiz.yaml", hint: "CycleGAN from unpaired Tiny ImageNet and VizWiz photos" },
+  { label: "VizWiz style v2", value: "configs/generate/cyclegan_vizwiz_v2.yaml", hint: "the same with a weaker identity loss (1 vs 5): freer colour and lighting" },
   { label: "Other config…", value: "other", hint: "a copied GAN config in configs/generate/" },
 ];
 /** What GANs → Results copies from a run's model/ folder: sample grids, scores, settings (not checkpoints). */

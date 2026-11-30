@@ -9,7 +9,8 @@ Trains a small CNN on a balanced set and reports AUC (and accuracy) on held-out 
 it can't tell them apart (realistic), ~1.0 means the generated ones are easy to spot. Both sides get the
 same resizing and JPEG re-encoding, so file format alone can't give them away. It can still pick up
 content differences (ImageNet-ES scenes vs Tiny ImageNet images), so compare methods against each other
-rather than reading one number alone. The result goes to model/realism.json.
+rather than reading one number alone. The result goes to model/realism.json (a --per-class part's to its
+own folder; pass the same --per-class / --part as generate).
 """
 
 import argparse
@@ -27,7 +28,7 @@ from torch.utils.data import DataLoader, Dataset
 from camawaremoe.utils.device import pick_device
 from camawaremoe.utils.io import read_jsonl
 
-from .common import load_gan_config, model_dir, read_index, run_dir
+from .common import add_part_args, apply_part_args, images_dir, load_gan_config, model_dir, part_suffix, read_index
 
 
 class Probe(Dataset):
@@ -70,7 +71,7 @@ def real_and_fake(cfg):
         real = [r["path"] for r in read_index(cfg, "es_pairs") if r["role"] == "tune"]
     else:
         real = [r["path"] for r in read_index(cfg, "vizwiz_pool") if r["role"] == "tune"]
-    out = run_dir(cfg)
+    out = images_dir(cfg)
     fake = [str(out / r["file"]) for r in read_jsonl(out / "metadata.jsonl")]
     if not fake:
         sys.exit(f"No generated images in {out}: run python -m generation.gan.generate first.")
@@ -84,9 +85,10 @@ def main(argv=None):
     p.add_argument("--epochs", type=int, help="default: the config's realism.epochs")
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--device", help="cuda, mps or cpu (default: the best available)")
+    add_part_args(p)
     args = p.parse_args(argv)
 
-    cfg = load_gan_config(args.config)
+    cfg = apply_part_args(load_gan_config(args.config), args)
     rcfg = cfg["realism"]
     n_max = args.n or rcfg["n"]
     epochs = args.epochs or rcfg["epochs"]
@@ -127,7 +129,7 @@ def main(argv=None):
         acc = sum((s > 0.5) == bool(lab) for s, lab in zip(scores, labels, strict=True)) / len(labels)
         history.append({"epoch": ep + 1, "accuracy": acc, "auc": auc(scores, labels)})
         print(f"epoch {ep + 1}: held-out accuracy {acc:.3f}   AUC {history[-1]['auc']:.3f}")
-    out = model_dir(cfg) / "realism.json"
+    out = (images_dir(cfg) if part_suffix(cfg) else model_dir(cfg)) / "realism.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps({"n": n, "history": history}, indent=1))
     print("Use AUC (accuracy depends on a 0.5 cut-off that may be off early in training): "

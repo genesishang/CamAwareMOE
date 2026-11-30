@@ -15,6 +15,12 @@ gan_es picks each image's camera with `generate.settings` (see configs/generate/
 the image id, so a resumed or repeated run gets the same cameras. Re-running skips images already on
 disk; --force regenerates all (needed after retraining, or to switch checkpoint). --checkpoint G_epochNN.pt
 makes the images with a snapshot instead of last.pt (the best epoch, say, by evaluate and extra_checks).
+
+Class-balanced, disjoint sets: `generate.per_class: N` with `generate.part: k` (or --per-class / --part)
+uses N clean images per class, slice k of a fixed per-class shuffle, so parts 0, 1, 2, ... never share a
+source image. The shuffle doesn't depend on the config, so both GANs' part k use the same images. The two
+model is the run's own (trained once); each part's images and metadata.jsonl go to a folder of their own,
+<output_dir>_pc<N>_p<k>, so each part is a separate set for configs/data/ (runs: [...]).
 """
 
 import argparse
@@ -31,7 +37,18 @@ from camawaremoe.utils.device import pick_device
 from camawaremoe.utils.io import write_jsonl
 
 from .amp import Precision
-from .common import checkpoint, done_marker, guard_settings, load_gan_config, read_index, resolve_checkpoint, run_dir
+from .common import (
+    add_part_args,
+    apply_part_args,
+    checkpoint,
+    data_path,
+    done_marker,
+    guard_settings,
+    images_dir,
+    load_gan_config,
+    read_index,
+    resolve_checkpoint,
+)
 from .data import load_clean
 from .models import Generator, ResnetGenerator
 from .settings import COND_DIM, condition, sample_camera
@@ -52,6 +69,27 @@ def load_generator(cfg, dev, path=None):
     return G.to(dev).eval(), ck["train"]["res"]
 
 
+def part_of(rows, per_class, part):
+    """Slice `part` of size `per_class` from each class's images, in a fixed shuffle per class: parts
+    are disjoint and balanced. Order is kept as given. Classes with too few images give what they have."""
+    by_class = {}
+    for r in rows:
+        by_class.setdefault(r["label"], []).append(r)
+    keep = set()
+    short = []
+    for label, items in by_class.items():
+        order = sorted(items, key=lambda r: r["path"])
+        random.Random(f"per_class:{label}").shuffle(order)
+        chosen = order[part * per_class:(part + 1) * per_class]
+        if len(chosen) < per_class:
+            short.append((label, len(chosen)))
+        keep.update(r["path"] for r in chosen)
+    if short:
+        print(f"Warning: {len(short)} class(es) have fewer than {per_class} images left for part {part} "
+              f"(e.g. class {short[0][0]}: {short[0][1]}).")
+    return [r for r in rows if r["path"] in keep]
+
+
 def plan(cfg, limit=0):
     """Every image to make: (tiny row, id, metadata row), in a fixed order."""
     gcfg = cfg["generate"]
@@ -59,6 +97,8 @@ def plan(cfg, limit=0):
         sys.exit("generate.classes: only 'ours' is supported (other Tiny ImageNet classes have no label).")
     classes = load_classes()
     tiny = [r for r in read_index(cfg, "tiny") if r["label"] is not None]
+    if gcfg.get("per_class"):
+        tiny = part_of(tiny, int(gcfg["per_class"]), int(gcfg.get("part", 0)))
     if limit:
         tiny = tiny[:limit]
     jobs = []
@@ -84,10 +124,11 @@ def main(argv=None):
     p.add_argument("--device", help="cuda, mps or cpu (default: the best available)")
     p.add_argument("--force", action="store_true", help="regenerate every image, even ones on disk")
     p.add_argument("--checkpoint", help="a snapshot in model/ (e.g. G_epoch08.pt) instead of last.pt")
+    add_part_args(p)
     args = p.parse_args(argv)
 
-    cfg = load_gan_config(args.config)
-    out = run_dir(cfg)
+    cfg = apply_part_args(load_gan_config(args.config), args)
+    out = images_dir(cfg)
     ckpt = resolve_checkpoint(cfg, args.checkpoint)
     if ckpt == checkpoint(cfg) and ckpt.exists() and not done_marker(cfg).exists():
         sys.exit(f"{checkpoint(cfg)} is from a training that was stopped before it finished: train again "
@@ -123,7 +164,7 @@ def main(argv=None):
         print(f"{min(s + bs, len(todo))}/{len(todo)}", flush=True)
     write_jsonl(out / "metadata.jsonl", [row for _, _, row in jobs])
     print(f"Wrote {len(jobs)} rows to {out / 'metadata.jsonl'}. Train on it with a configs/data/ entry "
-          f"(kind: synthetic, runs: [{cfg['output_dir']}]).")
+          f"(kind: synthetic, runs: [{data_path(out)}]).")
 
 
 if __name__ == "__main__":

@@ -9,6 +9,8 @@ created when it starts (Full run in the remote UI, or `python -m generation.gene
 | `gan_es_v1/` | `configs/generate/gan_es.yaml` (GAN: ImageNet-ES-style photos of Tiny ImageNet images, with their camera) | `synth_gan_es`, `synth_i2i_gan_es` |
 | `gan_es_v2/` | `configs/generate/gan_es_v2.yaml` (the same GAN: 12 epochs, a snapshot every 4 to pick the best epoch) | none yet |
 | `cyclegan_vizwiz_v1/` | `configs/generate/cyclegan_vizwiz.yaml` (CycleGAN: VizWiz-style photos of Tiny ImageNet images) | `synth_gan_vizwiz`, `synth_i2i_gan_vizwiz` |
+| `cyclegan_vizwiz_v2/` | `configs/generate/cyclegan_vizwiz_v2.yaml` (the same CycleGAN with a weaker identity loss, 1 instead of 5) | none yet |
+| `<run>_pc<N>_p<k>/` | any GAN config with `--per-class N --part k`: part k of N clean images per class, made with that run's model; parts never share a source image | none yet |
 
 Inside a run folder:
 
