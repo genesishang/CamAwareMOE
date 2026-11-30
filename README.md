@@ -246,6 +246,40 @@ and writes them to `<data root>/<output_dir>_pc<N>_p<k>/` with the run's own mod
 equal-sized sets made from different photos (EXPERIMENT_CHOICES.md 3.11). Quick check on CPU:
 `uv run pytest tests/test_gan.py`.
 
+### Diffusion versions of the GANs
+
+To compare GAN vs diffusion with everything else fixed (Genesis's note "Diffusion versions of our GAN pipelines";
+EXPERIMENT_CHOICES.md 11), each GAN has a diffusion twin that does the same job and runs through the same steps,
+checks and pipeline (`generation/diffusion/`; GANs menu: **Camera diffusion**, **VizWiz diffusion (LoRA)**):
+
+| | `configs/generate/diff_es.yaml` | `configs/generate/diff_vizwiz.yaml` |
+|---|---|---|
+| Twin of | GAN 1 (`gan_es`): the same ImageNet-ES pairs, preprocessing and condition | GAN 2 (CycleGAN): the same VizWiz pool |
+| Method | Pixel-space U-Net (~74M, 128 px) from scratch: clean image concatenated to the noisy input, the 6 setting numbers added to the timestep embedding; DDIM sampling | LoRA on Stable Diffusion 1.5 learns the VizWiz look (no labels), then img2img on each upscaled Tiny photo with "a vizwiz-style photo of a {class}" |
+| Sets | `synthetic/diff_es_pc150_p0/` (manual settings) and `_p1/` (auto-exposure) | `synthetic/diff_vizwiz_pc150_p2/` |
+
+Both make **sets on all 200 Tiny ImageNet classes** (`generate.classes: tiny`): 150 train photos per class from the
+baselines index, picked by Genesis's part rule, so parts 0, 1 and 2 are the same photos as his GAN sets
+(`synth_es_manual`, `synth_es_auto`, `synth_vizwiz`). Each set has `images/`, `metadata.jsonl` and an
+`index_train.csv` in the team's format. Needs the baselines index first (`uv run python -m baselines.index`): it
+also gives both camera models (and `gan_es`, `data.es_split: index`) their 800 train / 200 tune scenes.
+
+```bash
+scripts/gan_pipeline.sh --train-only configs/generate/diff_vizwiz.yaml   # LoRA + model/strength_sweep.png
+# look at the sweep, set generate.strength (0.3 / 0.45 / 0.6), then:
+scripts/gan_pipeline.sh configs/generate/diff_vizwiz.yaml                # the set, realism, label check
+scripts/gan_pipeline.sh configs/generate/diff_es.yaml                    # train, GAN 1's checks, both sets
+uv run python -m generation.label_check --set <Genesis's set>/index_train.csv   # the same check for his sets
+SETS=synthetic/diff_es_pc150_p0,synthetic/diff_es_pc150_p1,synthetic/diff_vizwiz_pc150_p2
+uv run python -m baselines.train --model resnet50 --mode clean --extra "$SETS" --extra-n 90000 --seed 0
+```
+
+`generation.label_check` (every Tiny-class set, run by the pipeline): does an ImageNet ResNet-50's top-5 still
+contain the label, for the set and for the clean photos it was made from, plus a 50-image spot-check grid.
+Compare classifier runs with the same command, model and seeds on Genesis's GAN sets (`--extra-root OLD=NEW`
+if their CSV paths are from another machine), on no extras, and on the 90k clean-copies control. Sampling is
+slower than a GAN: expect the camera model's checks to take roughly 20 minutes per checkpoint on the 5090.
+
 ## Training and evaluating models
 
 ```bash

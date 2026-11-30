@@ -1,29 +1,40 @@
-"""Step 3: turn clean Tiny ImageNet images of our classes into training images.
+"""Step 3: turn clean Tiny ImageNet images into training images (GAN or diffusion, any mode).
 
     python -m generation.gan.generate --config configs/generate/gan_es.yaml
+    python -m generation.gan.generate --config configs/generate/diff_es.yaml --per-class 150 --part 0 --settings grid
 
 Writes the same layout as a filtered FLUX run, so a configs/data/ entry with kind: synthetic reads it:
 
-    images/<idx>_<class>/<tiny image>_v<k>.jpg
-    metadata.jsonl      one row per image: id, imagenet_idx, class, file, kept (always true: there is
-                        no filter), source_id (the Tiny ImageNet image: its variants stay in one split),
-                        generator, and camera ({mode, light, iso, shutter_s, aperture}; gan_es only,
+    images/<idx>_<class>/<tiny image>_v<k>.jpg      (classes: tiny: images/<wnid>/<tiny image>_v<k>.jpg)
+    metadata.jsonl      one row per image: id, imagenet_idx (tiny: wnid, label), class, file, kept (always
+                        true: there is no filter), source_id (the Tiny ImageNet image: its variants stay in one split),
+                        generator, and camera ({mode, light, iso, shutter_s, aperture}; camera modes only,
                         iso/shutter_s/aperture None for auto_exposure)
     generation_config.json   the config and checkpoint the images came from
 
-gan_es picks each image's camera with `generate.settings` (see configs/generate/gan_es.yaml), seeded by
-the image id, so a resumed or repeated run gets the same cameras. Re-running skips images already on
+The camera modes (gan_es, diff_es) pick each image's camera with `generate.settings` (configs/generate/gan_es.yaml),
+seeded by the image id, so a resumed or repeated run gets the same cameras. Re-running skips images already on
 disk; --force regenerates all (needed after retraining, or to switch checkpoint). --checkpoint G_epochNN.pt
 makes the images with a snapshot instead of last.pt (the best epoch, say, by evaluate and extra_checks).
 
+Which images: generate.classes: ours = the Tiny ImageNet train images of our 55 classes (GAN index), labelled
+with our classes; tiny = all 200 Tiny ImageNet classes, the train images of the baselines' index (python -m
+baselines.index; never its held-out 50 per class), labelled with Tiny ids (class order of classes.txt), with
+the wnid on every row. tiny sets also get index_train.csv in the team's format (path, wnid, label, role,
+source, has_settings, capture, light, iso, shutter, aperture), so Genesis's and Sri's loaders read them, and
+baselines.train --extra takes the folder or the CSV.
+
 Class-balanced, disjoint sets: `generate.per_class: N` with `generate.part: k` (or --per-class / --part)
 uses N clean images per class, slice k of a fixed per-class shuffle, so parts 0, 1, 2, ... never share a
-source image. The shuffle doesn't depend on the config, so both GANs' part k use the same images. The two
-model is the run's own (trained once); each part's images and metadata.jsonl go to a folder of their own,
-<output_dir>_pc<N>_p<k>, so each part is a separate set for configs/data/ (runs: [...]).
+source image. The shuffle doesn't depend on the config, so every model's part k uses the same images. For
+classes: tiny it is Genesis's rule (camera-moe/gan/generate.py: shuffle the train rows with random_state=0,
+then rows k*N..(k+1)*N-1 of each class), so part k is the same photos as his GAN sets. The model is the
+run's own (trained once); each part's images and metadata.jsonl go to a folder of their own,
+<output_dir>_pc<N>_p<k>. Camera modes: --settings grid / auto makes a manual-settings or an auto-exposure set.
 """
 
 import argparse
+import csv
 import random
 import sys
 from pathlib import Path
@@ -35,6 +46,7 @@ import torchvision.transforms.functional as TF
 from camawaremoe.classes import class_dir_name, load_classes
 from camawaremoe.utils.device import pick_device
 from camawaremoe.utils.io import write_jsonl
+from camawaremoe.utils.paths import resolve_data_path
 
 from .amp import Precision
 from .common import (
@@ -46,6 +58,7 @@ from .common import (
     guard_settings,
     images_dir,
     load_gan_config,
+    paired,
     read_index,
     resolve_checkpoint,
 )
@@ -55,10 +68,17 @@ from .settings import COND_DIM, condition, sample_camera
 
 
 def load_generator(cfg, dev, path=None):
-    """The generator from last.pt, or from another checkpoint (a snapshot)."""
+    """(generator, res) from last.pt, or from another checkpoint (a snapshot). Camera modes: G(clean, condition);
+    cyclegan: G(clean); diff_vizwiz: G(clean, prompts). Images in and out are [-1, 1] tensors."""
     path = path or checkpoint(cfg)
     if not path.exists():
         sys.exit(f"No checkpoint at {path}: run python -m generation.gan.train --config <this config> first.")
+    if cfg["mode"] == "diff_es":
+        from generation.diffusion.camera import load_sampler
+        return load_sampler(cfg, dev, path)
+    if cfg["mode"] == "diff_vizwiz":
+        from generation.diffusion.vizwiz import load_img2img
+        return load_img2img(cfg, dev, path)
     ck = torch.load(path, map_location=dev)
     if cfg["mode"] == "gan_es":
         G = Generator(meta_dim=ck.get("cond_dim", COND_DIM))
@@ -90,31 +110,100 @@ def part_of(rows, per_class, part):
     return [r for r in rows if r["path"] in keep]
 
 
-def plan(cfg, limit=0):
-    """Every image to make: (tiny row, id, metadata row), in a fixed order."""
+def tiny_part(df, per_class, part):
+    """Genesis's part rule (camera-moe/gan/generate.py), on the baselines index's Tiny train rows: shuffle with
+    random_state=0, number the rows within each class, keep rows part*N .. (part+1)*N - 1. The index lists the
+    same rows in the same order as his, so part k is the same photos as his GAN sets."""
+    df = df.sample(frac=1, random_state=0)
+    k = df.groupby("wnid").cumcount()
+    df = df[(k >= part * per_class) & (k < (part + 1) * per_class)]
+    short = per_class - df.groupby("wnid").size()
+    if (short > 0).any():
+        print(f"Warning: {(short > 0).sum()} class(es) have fewer than {per_class} images left for part {part}.")
+    return df.sort_values("path").reset_index(drop=True)
+
+
+def tiny_names(cfg):
+    """{wnid: class name} from Tiny ImageNet's words.txt (the first of its names, e.g. 'goldfish')."""
+    path = resolve_data_path(cfg["data"]["tiny_imagenet"]) / "words.txt"
+    if not path.exists():
+        sys.exit(f"{path} not found: it comes with Tiny ImageNet (scripts/download_tiny_imagenet.sh).")
+    names = {}
+    for line in path.read_text().splitlines():
+        wnid, _, words = line.partition("\t")
+        names[wnid] = words.split(",")[0].strip()
+    return names
+
+
+def sources(cfg):
+    """The clean images to turn into training images: dicts with path, stem, label, and per classes: tiny the
+    wnid and class name, or per classes: ours our class dict. Fixed order; a part when generate.per_class is set."""
     gcfg = cfg["generate"]
-    if gcfg.get("classes", "ours") != "ours":
-        sys.exit("generate.classes: only 'ours' is supported (other Tiny ImageNet classes have no label).")
+    per_class, part = int(gcfg.get("per_class") or 0), int(gcfg.get("part") or 0)
+    which = gcfg.get("classes", "ours")
+    if which == "tiny":
+        from baselines.data import read_index as read_baselines_index
+        try:
+            df = read_baselines_index("tiny_imagenet")
+        except FileNotFoundError as e:
+            sys.exit(f"{e} (generate.classes: tiny reads the Tiny ImageNet train images from it).")
+        df = df[df.role == "train"].reset_index(drop=True)  # never the held-out 50 per class
+        if per_class:
+            df = tiny_part(df, per_class, part)
+        names = tiny_names(cfg)
+        return [{"path": p, "stem": Path(p).stem, "label": int(lab), "wnid": w, "name": names.get(w, w)}
+                for p, lab, w in zip(df.path, df.label, df.wnid, strict=True)]
+    if which != "ours":
+        sys.exit(f"generate.classes: {which!r}: use ours (our 55 classes) or tiny (all 200 Tiny ImageNet classes).")
     classes = load_classes()
     tiny = [r for r in read_index(cfg, "tiny") if r["label"] is not None]
-    if gcfg.get("per_class"):
-        tiny = part_of(tiny, int(gcfg["per_class"]), int(gcfg.get("part", 0)))
+    if per_class:
+        tiny = part_of(tiny, per_class, part)
+    return [{"path": r["path"], "stem": Path(r["path"]).stem, "label": r["label"], "cls": classes[r["label"]]}
+            for r in tiny]
+
+
+def plan(cfg, limit=0):
+    """Every image to make: (source, id, metadata row), in a fixed order."""
+    gcfg = cfg["generate"]
+    tiny = sources(cfg)
     if limit:
         tiny = tiny[:limit]
     jobs = []
     for r in tiny:
-        cls = classes[r["label"]]
-        stem = Path(r["path"]).stem
+        stem = r["stem"]
         for v in range(gcfg["variants"]):
             image_id = f"{stem}_v{v}"
-            row = {"id": image_id, "imagenet_idx": cls["imagenet_idx"], "class": cls["name"],
-                   "file": f"images/{class_dir_name(cls)}/{image_id}.jpg", "kept": True, "source_id": f"tiny:{stem}",
-                   "generator": cfg["mode"]}
-            if cfg["mode"] == "gan_es":
+            if "cls" in r:
+                cls = r["cls"]
+                row = {"id": image_id, "imagenet_idx": cls["imagenet_idx"], "class": cls["name"],
+                       "file": f"images/{class_dir_name(cls)}/{image_id}.jpg"}
+            else:
+                row = {"id": image_id, "wnid": r["wnid"], "label": r["label"], "class": r["name"],
+                       "file": f"images/{r['wnid']}/{image_id}.jpg"}
+            row.update({"kept": True, "source_id": f"tiny:{stem}", "generator": cfg["mode"]})
+            if paired(cfg):
                 rng = random.Random(f"{cfg['seed']}:{image_id}")
                 row["camera"] = sample_camera(rng, gcfg["settings"], gcfg["p_auto"])
             jobs.append((r, image_id, row))
     return jobs
+
+
+def write_handoff(cfg, out, rows):
+    """index_train.csv in the team's format (Genesis's GAN sets), for classes: tiny sets."""
+    cols = ["path", "wnid", "label", "role", "source", "has_settings", "capture", "light", "iso", "shutter", "aperture"]
+    source = cfg["generate"].get("source", cfg["mode"])
+    with open(out / "index_train.csv", "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=cols)
+        w.writeheader()
+        for r in rows:
+            cam = r.get("camera")
+            manual = bool(cam) and cam["mode"] == "param_control"
+            w.writerow({"path": data_path(out / r["file"]), "wnid": r["wnid"], "label": r["label"], "role": "train",
+                        "source": source, "has_settings": manual,
+                        "capture": ("manual" if manual else "auto") if cam else "",
+                        "light": cam["light"] if cam else "", "iso": cam["iso"] if manual else "",
+                        "shutter": cam["shutter_s"] if manual else "", "aperture": cam["aperture"] if manual else ""})
 
 
 def main(argv=None):
@@ -124,7 +213,7 @@ def main(argv=None):
     p.add_argument("--device", help="cuda, mps or cpu (default: the best available)")
     p.add_argument("--force", action="store_true", help="regenerate every image, even ones on disk")
     p.add_argument("--checkpoint", help="a snapshot in model/ (e.g. G_epoch08.pt) instead of last.pt")
-    add_part_args(p)
+    add_part_args(p)  # --per-class, --part, --settings
     args = p.parse_args(argv)
 
     cfg = apply_part_args(load_gan_config(args.config), args)
@@ -152,9 +241,11 @@ def main(argv=None):
         chunk = todo[s:s + bs]
         clean = torch.stack([load_clean(r["path"], res) for r, _, _ in chunk]).to(dev)
         with torch.no_grad(), prec.autocast():
-            if cfg["mode"] == "gan_es":
+            if paired(cfg):
                 m = torch.from_numpy(np.stack([condition(row["camera"]) for _, _, row in chunk])).to(dev)
                 fake = G(clean, m)
+            elif cfg["mode"] == "diff_vizwiz":
+                fake = G(clean, [cfg["generate"]["prompt"].format(name=row["class"]) for _, _, row in chunk])
             else:
                 fake = G(clean)
         for (_, _, row), img in zip(chunk, fake.float() * 0.5 + 0.5, strict=True):
@@ -163,6 +254,8 @@ def main(argv=None):
             TF.to_pil_image(img.clamp(0, 1).cpu()).save(path, quality=quality)
         print(f"{min(s + bs, len(todo))}/{len(todo)}", flush=True)
     write_jsonl(out / "metadata.jsonl", [row for _, _, row in jobs])
+    if cfg["generate"].get("classes") == "tiny":
+        write_handoff(cfg, out, [row for _, _, row in jobs])
     print(f"Wrote {len(jobs)} rows to {out / 'metadata.jsonl'}. Train on it with a configs/data/ entry "
           f"(kind: synthetic, runs: [{data_path(out)}]).")
 

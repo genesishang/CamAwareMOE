@@ -1,0 +1,202 @@
+"""generation.diffusion (the diffusion versions of the GANs), the Tiny-class sets and generation.label_check, on
+tiny fake data and tiny random models, on the CPU: index -> train a few steps -> checks -> generate -> read back."""
+
+import csv
+import json
+
+import numpy as np
+import pandas as pd
+import pytest
+import yaml
+
+from camawaremoe.utils.io import read_jsonl
+from generation.gan.common import load_gan_config
+from test_baselines import LABEL, WNIDS, base_root, img, root  # noqa: F401 (fixtures)
+
+
+@pytest.fixture
+def diff_root(root):  # noqa: F811 (the imported fixture)
+    """The baselines' fake data root (with its index), plus what the GAN steps need: Tiny ImageNet's words.txt,
+    20 more VizWiz photos for the VizWiz pool, and VizWiz-Classification's list of test photos."""
+    (root / "tiny_imagenet/words.txt").write_text("".join(f"{w}\tthing {i}, other name\n" for i, w in enumerate(WNIDS)))
+    for i in range(20):
+        split = ("train", "val")[i % 2]
+        img(root / "vizwiz/images" / split / f"VizWiz_{split}_{100 + i:08d}.jpg", 500 + i, size=40)
+    tests = sorted(json.loads((root / "vizwiz/classification/ground_truth.json").read_text()))
+    (root / "vizwiz/classification/annotations.json").write_text(json.dumps({"images": tests}))
+    return root
+
+
+def small_config(tmp_path, name, **generate):
+    cfg = load_gan_config(f"configs/generate/{name}.yaml")
+    cfg["generate"].update({"per_class": 2, "batch_size": 4, **generate})
+    cfg["realism"].update(n=8, res=32, epochs=1)
+    if name == "diff_es":
+        cfg["model"].update(channels=[32, 64], attention=[False, True], layers_per_block=1)
+        cfg["train"].update(res=32, batch_size=2, epochs=1, snapshot_every=1, sample_every=1, num_workers=0)
+        cfg["generate"]["steps"] = 2
+    else:
+        cfg["model"]["base"] = "tiny-random"
+        cfg["train"].update(res=32, batch_size=2, steps=3, sample_every=2, save_every=2, num_workers=0,
+                            gradient_checkpointing=False)
+        cfg["generate"].update(steps=4, strength=0.5, guidance=2.0, sd_res=32, res=32)
+        cfg["data"]["vizwiz"]["tune_frac"] = 0.4
+    path = tmp_path / f"{name}.yaml"
+    path.write_text(yaml.safe_dump(cfg))
+    return str(path), cfg
+
+
+def genesis_part(df, per_class, part):
+    """Genesis's lines in camera-moe/gan/generate.py, verbatim."""
+    df = df.sample(frac=1, random_state=0)
+    k = df.groupby("wnid").cumcount()
+    df = df[(k >= part * per_class) & (k < (part + 1) * per_class)]
+    return df.sort_values("path").reset_index(drop=True)
+
+
+def test_tiny_parts_are_genesis_parts(diff_root, tmp_path):
+    from baselines.data import read_index
+    from generation.gan.generate import sources, tiny_part
+
+    train = read_index("tiny_imagenet")
+    train = train[train.role == "train"].reset_index(drop=True)
+    parts = [set(tiny_part(train, 5, k).path) for k in range(3)]
+    assert parts == [set(genesis_part(train, 5, k).path) for k in range(3)]
+    assert all(len(p) == 15 for p in parts) and not (parts[0] & parts[1] | parts[0] & parts[2] | parts[1] & parts[2])
+
+    _, cfg = small_config(tmp_path, "diff_es", per_class=5, part=1)
+    got = sources(cfg)
+    assert {s["path"] for s in got} == parts[1]
+    assert {s["name"] for s in got} == {f"thing {i}" for i in range(3)}
+    held = set(read_index("tiny_imagenet").query("role == 'tune'").path)
+    assert not {s["path"] for s in got} & held                       # never a held-out Tiny image
+
+
+def test_index_takes_es_roles_from_the_baselines_index(diff_root, tmp_path):
+    from baselines.data import read_index
+    from generation.gan import index
+
+    path, cfg = small_config(tmp_path, "diff_es")
+    index.main(["--config", path, "--workers", "1"])
+    pairs = read_jsonl(diff_root / cfg["output_dir"] / "index/es_pairs.jsonl")
+    es = read_index("imagenet_es")
+    role = {s.rsplit(".", 1)[0]: r for s, r in zip(es.scene_id, es.role, strict=True)}
+    assert len(pairs) == 45 and all(p["role"] == role[p["source_image"]] for p in pairs)
+    assert {p["role"] for p in pairs} == {"train", "tune"}
+
+
+def test_diff_es_end_to_end(diff_root, tmp_path):
+    from baselines.data import load_extra
+    from generation import label_check
+    from generation.gan import evaluate, extra_checks, generate, index, plot_settings, realism, train
+    from generation.gan import settings as S
+
+    path, cfg = small_config(tmp_path, "diff_es")
+    index.main(["--config", path, "--workers", "1"])
+    train.main(["--config", path, "--max-steps", "3", "--device", "cpu"])
+    run = diff_root / cfg["output_dir"]
+    made = {p.name for p in (run / "model").iterdir()}
+    assert {"last.pt", "G_epoch01.pt", "sample_000001.png", "train_done.json"} <= made
+    from generation.gan.common import model_state
+    assert model_state(cfg) == "done"
+    assert model_state({**cfg, "data": {**cfg["data"], "es_split": "hash"}}) == "changed"   # trained on other scenes
+
+    # GAN 1's checks run on it unchanged.
+    evaluate.main(["--config", path, "--workers", "0", "--device", "cpu"])
+    extra_checks.main(["--config", path, "--n", "4", "--workers", "0", "--device", "cpu"])
+    plot_settings.main(["--config", path])
+    assert (run / "model/eval_per_setting.csv").exists() and (run / "model/settings_scatter.png").exists()
+    assert json.loads((run / "model/extra_checks.json").read_text())["tune_over_train_l1"] > 0
+
+    # Part 0 with manual settings, part 1 auto-exposure: Tiny labels, the hand-off CSV, disjoint photos.
+    generate.main(["--config", path, "--device", "cpu"])
+    generate.main(["--config", path, "--device", "cpu", "--part", "1", "--settings", "auto"])
+    p0, p1 = diff_root / "synthetic/diff_es_pc2_p0", diff_root / "synthetic/diff_es_pc2_p1"
+    m0, m1 = read_jsonl(p0 / "metadata.jsonl"), read_jsonl(p1 / "metadata.jsonl")
+    assert len(m0) == len(m1) == 6
+    assert all(r["camera"]["mode"] == "param_control" and r["camera"]["iso"] in S.grid()["iso"] for r in m0)
+    assert all(r["camera"]["mode"] == "auto_exposure" for r in m1)
+    assert not {r["source_id"] for r in m0} & {r["source_id"] for r in m1}
+    assert {r["label"] for r in m0} == set(LABEL.values()) and all(LABEL[r["wnid"]] == r["label"] for r in m0)
+    with open(p0 / "index_train.csv") as f:
+        handoff = list(csv.DictReader(f))
+    assert list(handoff[0]) == ["path", "wnid", "label", "role", "source", "has_settings", "capture", "light", "iso",
+                                "shutter", "aperture"]
+    assert {r["capture"] for r in handoff} == {"manual"} and {r["source"] for r in handoff} == {"diff_es"}
+    assert all((diff_root / r["path"]).exists() for r in handoff)
+
+    realism.main(["--config", path, "--workers", "0", "--device", "cpu"])
+    assert json.loads((p0 / "realism.json").read_text())["history"]
+    label_check.main(["--set", str(p0), "--workers", "0", "--device", "cpu", "--no-download"])
+    checked = json.loads((p0 / "label_check.json").read_text())
+    assert checked["generated"]["n"] == 6 and "clean_sources" in checked and (p0 / "spot_check.png").exists()
+
+    # The baselines take the folder and the CSV alike.
+    [(_, from_folder)] = load_extra([str(p0)])
+    [(_, from_csv)] = load_extra([str(p0 / "index_train.csv")])
+    assert sorted(map(str, from_folder)) == sorted(map(str, from_csv)) and len(from_folder) == 6
+
+
+def test_diff_vizwiz_end_to_end(diff_root, tmp_path):
+    from generation import label_check
+    from generation.diffusion import sweep
+    from generation.gan import evaluate, generate, index, realism, train
+
+    path, cfg = small_config(tmp_path, "diff_vizwiz")
+    index.main(["--config", path, "--workers", "1"])
+    pool = read_jsonl(diff_root / cfg["output_dir"] / "index/vizwiz_pool.jsonl")
+    assert pool and not any("VizWiz_train_00000000" in r["path"] for r in pool)   # a test photo
+    train.main(["--config", path, "--device", "cpu"])
+    run = diff_root / cfg["output_dir"]
+    ck = __import__("torch").load(run / "model/last.pt")
+    assert ck["rank"] == 16 and ck["lora"] and all("lora" in k for k in ck["lora"])
+    assert (run / "model/sample_000002.png").exists()
+    with pytest.raises(SystemExit, match="camera modes"):
+        evaluate.main(["--config", path, "--device", "cpu"])
+
+    sweep.main(["--config", path, "--n", "3", "--strengths", "0.3,0.6", "--device", "cpu"])
+    assert (run / "model/strength_sweep.png").exists()
+    generate.main(["--config", path, "--device", "cpu"])
+    out = diff_root / "synthetic/diff_vizwiz_pc2_p2"
+    rows = read_jsonl(out / "metadata.jsonl")
+    assert len(rows) == 6 and all("camera" not in r for r in rows)
+    pixels = np.asarray(__import__("PIL.Image", fromlist=["Image"]).open(out / rows[0]["file"]))
+    assert pixels.shape == (32, 32, 3)
+    handoff = pd.read_csv(out / "index_train.csv")
+    assert set(handoff.source) == {"diff_vizwiz"} and not handoff.has_settings.any()
+    realism.main(["--config", path, "--workers", "0", "--device", "cpu"])
+    label_check.main(["--set", str(out), "--workers", "0", "--device", "cpu", "--no-download"])
+    assert (out / "label_check.json").exists()
+
+
+def test_diffusion_configs_load():
+    es, vz = load_gan_config("configs/generate/diff_es.yaml"), load_gan_config("configs/generate/diff_vizwiz.yaml")
+    assert (es["generate"]["part"], vz["generate"]["part"]) == (0, 2) and es["data"]["es_split"] == "index"
+    assert es["generate"]["classes"] == vz["generate"]["classes"] == "tiny"
+    gan = load_gan_config("configs/generate/gan_es.yaml")
+    for key in ("res", "include_auto", "auto_weight"):                # the same data as GAN 1
+        assert es["train"][key] == gan["train"][key]
+
+
+def test_pipeline_script_trains_once_and_makes_every_set(diff_root, tmp_path):
+    """scripts/gan_pipeline.sh on diff_es: index, train, the checks, then both of the config's sets."""
+    import os
+    import subprocess
+    import sys
+
+    from camawaremoe.utils.paths import REPO_ROOT
+
+    path, cfg = small_config(tmp_path, "diff_es")
+    cfg["train"]["snapshot_every"] = 0          # fewer steps to start: each one is a new Python process
+    with open(path, "w") as f:
+        yaml.safe_dump(cfg, f)
+    env = {**os.environ, "CAMAWAREMOE_DATA_ROOT": str(diff_root), "PY": sys.executable,
+           "LABEL_CHECK_FLAGS": "--no-download --workers 0 --device cpu"}
+    r = subprocess.run(["bash", "scripts/gan_pipeline.sh", path], cwd=REPO_ROOT, env=env, capture_output=True,
+                       text=True, timeout=600)
+    assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-3000:]
+    for part, mode in ((0, "param_control"), (1, "auto_exposure")):
+        out = diff_root / f"synthetic/diff_es_pc2_p{part}"
+        assert {row["camera"]["mode"] for row in read_jsonl(out / "metadata.jsonl")} == {mode}
+        assert (out / "label_check.json").exists() and (out / "realism.json").exists()
+    assert r.stdout.count("== train ==") == 1 and r.stdout.count("== label_check ==") == 2

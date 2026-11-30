@@ -66,6 +66,8 @@ def small_config(tmp_path, name, **train):
     cfg["realism"].update(n=8, res=32, epochs=1)
     if "vizwiz" in cfg["data"]:
         cfg["data"]["vizwiz"]["tune_frac"] = 0.4   # enough held-out photos for the realism probe
+    if "es_split" in cfg["data"]:
+        cfg["data"]["es_split"] = "hash"          # this fake data has no baselines index (tests/test_diffusion.py)
     path = tmp_path / f"{name}.yaml"
     path.write_text(yaml.safe_dump(cfg))
     return str(path), cfg

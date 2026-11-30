@@ -11,6 +11,7 @@ seed: 0
 data:
   imagenet_es: imagenet_es
   tiny_imagenet: tiny_imagenet
+  es_split: index                 # train / tune scenes of the baselines index (see gan_es.yaml)
   split_like: es_val_train
   tiny_tune_frac: 0.1
 

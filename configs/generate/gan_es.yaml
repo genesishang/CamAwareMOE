@@ -13,8 +13,10 @@ data:
   imagenet_es: imagenet_es        # scripts/download_imagenet_es.sh (es-test must be complete: its
                                   # source photos are left out of training, as in es_val_train)
   tiny_imagenet: tiny_imagenet    # scripts/download_tiny_imagenet.sh
-  # GAN tune scenes = the es-val source photos this data config holds out for validation, so the GAN
-  # and the classifier agree on which ImageNet-ES photos are held out.
+  # Train / tune scenes: index = the Tiny ImageNet baselines' index (python -m baselines.index, run it
+  # first): its 800 train / 200 tune scenes, the ones Genesis's GAN sets, the diffusion version (diff_es)
+  # and the baselines' ES-tune use. hash = the source photos split_like holds out (as es_val_train).
+  es_split: index
   split_like: es_val_train
   tiny_tune_frac: 0.1             # Tiny ImageNet train images held out of GAN training (by hash)
 

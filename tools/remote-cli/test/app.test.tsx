@@ -739,7 +739,7 @@ test("GANs → Other config takes a typed path and refuses one outside the proje
   const { ui, launched } = await openGans(t, ganRemote(""));
   ui.stdin.write("1");
   await tick(200);
-  ui.stdin.write("5"); // Other config…
+  ui.stdin.write("7"); // Other config…
   await tick(150);
   for (const ch of "../x.yaml") ui.stdin.write(ch);
   await tick();

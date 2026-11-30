@@ -1,0 +1,63 @@
+# The diffusion version of generator 1 (gan_es): clean image + camera setting -> what that camera would have
+# captured, as a conditional image-to-image diffusion model (generation/diffusion/camera.py). Everything but the
+# generator is GAN 1's: the same ImageNet-ES pairs (the index's train scenes), preprocessing, auto-exposure
+# weighting, condition, checks and output format, so the two compare directly. Genesis's design note: "Diffusion
+# versions of our GAN pipelines".
+# Steps (python -m generation.gan.<step> --config this file; scripts/gan_pipeline.sh runs them all):
+#   index -> check_pairs -> train -> evaluate, extra_checks, plot_settings -> generate -> realism
+# Two sets (150 Tiny images per class, all 200 classes; Genesis's parts, so the same photos as his GAN sets), both
+# made by the pipeline from the one model (sets: below): <data root>/synthetic/diff_es_pc150_p0/ (manual settings)
+# and diff_es_pc150_p1/ (auto-exposure), each with images/, metadata.jsonl and index_train.csv. One of them alone:
+#   scripts/gan_pipeline.sh --part 1 --settings auto configs/generate/diff_es.yaml
+
+mode: diff_es
+output_dir: synthetic/diff_es
+seed: 0
+
+data:
+  imagenet_es: imagenet_es
+  tiny_imagenet: tiny_imagenet
+  es_split: index                 # the baselines index's 800 train / 200 tune scenes (python -m baselines.index)
+  split_like: es_val_train        # only for es_split: hash
+  tiny_tune_frac: 0.1
+
+model:                            # UNet2DModel, ~74M parameters at 128 px
+  channels: [128, 256, 256, 512]  # per resolution level: 128, 64, 32, 16 px
+  layers_per_block: 2
+  attention: [false, false, true, true]   # self-attention at 32 and 16 px
+
+train:
+  res: 128                        # like GAN 1
+  batch_size: 64
+  epochs: 30
+  snapshot_every: 10              # model/G_epoch10.pt, G_epoch20.pt, G_epoch30.pt: the checks run on each
+  lr: 2.0e-4
+  warmup_steps: 1000
+  ema: 0.9995                     # the saved and sampled weights are this moving average
+  beta_schedule: squaredcos_cap_v2
+  prediction: epsilon             # or v
+  include_auto: true
+  auto_weight: 4.0                # auto-exposure pairs drawn 4x as often, as GAN 1
+  sample_every: 2000              # sample grids (rows: clean | real | generated)
+  num_workers: 8
+
+generate:
+  classes: tiny                   # all 200 Tiny ImageNet classes, Tiny labels, + index_train.csv
+  per_class: 150                  # Genesis's parts: --part 0 = manual set, --part 1 = auto set
+  part: 0
+  settings: grid                  # grid = a random es-val setting per image (manual); auto for the auto set
+  p_auto: 0.25                    # only for settings: mix
+  source: diff_es                 # the index_train.csv "source" column
+  variants: 1
+  steps: 50                       # DDIM steps per image (also used by the checks)
+  batch_size: 256
+  jpeg_quality: 95
+
+sets:                             # what scripts/gan_pipeline.sh makes after training, in order
+  - {part: 0, settings: grid}     # synth_diff_es_manual: a random es-val setting per image, recorded
+  - {part: 1, settings: auto}     # synth_diff_es_auto: auto-exposure, no settings
+
+realism:
+  n: 4000
+  res: 64
+  epochs: 5

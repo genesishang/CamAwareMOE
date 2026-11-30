@@ -167,8 +167,8 @@ def extra_table(source):
     """One extra training set as a DataFrame with path, label (and wnid, role when known).
 
     source: a CSV in the index format (path, label, optional role / wnid), or a synthetic run folder
-    with metadata.jsonl (a FLUX or GAN run, e.g. synthetic/gan_es_v2_pc100_p0). A run's labels are
-    VizWiz classes, so they're mapped to Tiny labels by WordNet id; rows Tiny has no class for, and
+    with metadata.jsonl (a FLUX, GAN or diffusion run, e.g. synthetic/diff_es_pc150_p0). Labels are taken
+    from each row's WordNet id (a VizWiz-class run's labels are mapped through it); rows Tiny has no class for, and
     rows the filter rejected, are left out. Relative sources are tried as given, then under the data root.
     """
     import pandas as pd
@@ -185,7 +185,8 @@ def extra_table(source):
         raise FileNotFoundError(f"{source}: neither a CSV nor a run folder with metadata.jsonl")
     wnid_of = {c["imagenet_idx"]: c["wordnet_id"] for c in load_classes()}
     rows = [r for r in read_jsonl(meta) if r.get("kept", True)]
-    df = pd.DataFrame([{"path": str(path / r["file"]), "wnid": wnid_of[r["imagenet_idx"]],
+    # Sets made with generate.classes: tiny carry the wnid; ours-class sets their VizWiz class's ImageNet index.
+    df = pd.DataFrame([{"path": str(path / r["file"]), "wnid": r.get("wnid") or wnid_of[r["imagenet_idx"]],
                         "source_id": r.get("source_id")} for r in rows], columns=["path", "wnid", "source_id"])
     ours = df.wnid.isin(CLASS_INDEX)
     if not ours.all():

@@ -18,7 +18,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .common import checkpoint_tag, load_gan_config, model_dir, resolve_checkpoint
+from .common import checkpoint_tag, load_gan_config, model_dir, paired, resolve_checkpoint
 
 # Categorical palette, first three slots, light mode.
 GROUPS = [("Lights on", "#257de0", "o"), ("Lights off", "#f47230", "s"), ("Auto-exposure", "#00b894", "^")]
@@ -112,8 +112,8 @@ def main(argv=None):
     args = p.parse_args(argv)
 
     cfg = load_gan_config(args.config)
-    if cfg["mode"] != "gan_es":
-        sys.exit("plot_settings is for gan_es configs: CycleGAN images have no camera settings.")
+    if not paired(cfg):
+        sys.exit("plot_settings is for the camera modes (gan_es, diff_es): the VizWiz ones make no camera settings.")
     tag = checkpoint_tag(cfg, resolve_checkpoint(cfg, args.checkpoint))
     table = model_dir(cfg) / f"eval_per_setting{tag}.csv"
     if not table.exists():

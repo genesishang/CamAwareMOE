@@ -12,6 +12,7 @@ gan_es (generator 1): clean original + condition -> camera photo, learned from I
 cyclegan (generator 2): clean Tiny ImageNet <-> VizWiz, from unpaired images. Least-squares GAN loss,
     cycle loss (clean -> VizWiz -> clean returns the original, so the object and its label survive)
     and identity loss. Sample grids: rows clean | clean->VizWiz | real VizWiz | VizWiz->clean.
+diff_es, diff_vizwiz: the diffusion versions (generation.diffusion.camera, generation.diffusion.vizwiz).
 
 An existing checkpoint is never overwritten silently: retraining needs --force (and then the run's
 images must be regenerated with generate --force). model/train_done.json marks a finished training;
@@ -33,7 +34,16 @@ from torchvision.utils import save_image
 from camawaremoe.utils.device import pick_device
 
 from .amp import Precision, step
-from .common import checkpoint, done_marker, guard_settings, load_gan_config, model_dir, read_index, snapshots
+from .common import (
+    checkpoint,
+    done_marker,
+    guard_settings,
+    load_gan_config,
+    model_dir,
+    read_index,
+    snapshots,
+    train_settings,
+)
 from .data import ImageSet, PairedCaptures
 from .models import Generator, ImageDiscriminator, PatchDiscriminator, ResnetGenerator
 from .settings import COND_DIM
@@ -232,15 +242,19 @@ def main(argv=None):
     done_marker(cfg).unlink(missing_ok=True)
     for old in snapshots(cfg):  # from an earlier training: they'd pass for this one's
         old.unlink()
-    guard_settings(out / "train_config.json", {"mode": cfg["mode"], "seed": cfg["seed"], "data": cfg["data"],
-                                               "train": cfg["train"]}, args.force, "a model")
+    guard_settings(out / "train_config.json", train_settings(cfg), args.force, "a model")
     torch.manual_seed(cfg["seed"])
     random.seed(cfg["seed"])
     dev = pick_device(args.device)
     prec = Precision(dev)
     print(f"device: {prec.describe()}")
     workers = cfg["train"]["num_workers"] if args.workers is None else args.workers
-    trainer = train_gan_es if cfg["mode"] == "gan_es" else train_cyclegan
+    if cfg["mode"] == "diff_es":
+        from generation.diffusion.camera import train as trainer
+    elif cfg["mode"] == "diff_vizwiz":
+        from generation.diffusion.vizwiz import train as trainer
+    else:
+        trainer = train_gan_es if cfg["mode"] == "gan_es" else train_cyclegan
     n = trainer(cfg, dev, prec, out, args.max_steps, workers)
     done_marker(cfg).write_text(json.dumps({"steps": n, "max_steps": args.max_steps or None}))
     print(f"done: {n} steps, checkpoint at {checkpoint(cfg)}")

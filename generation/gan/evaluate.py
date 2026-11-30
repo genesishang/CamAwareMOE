@@ -23,7 +23,7 @@ from torch.utils.data import DataLoader
 
 from camawaremoe.utils.device import pick_device
 
-from .common import checkpoint_tag, load_gan_config, model_dir, read_index, resolve_checkpoint
+from .common import checkpoint_tag, load_gan_config, model_dir, paired, read_index, resolve_checkpoint
 from .data import PairedCaptures
 from .generate import load_generator
 
@@ -56,8 +56,8 @@ def main(argv=None):
     args = p.parse_args(argv)
 
     cfg = load_gan_config(args.config)
-    if cfg["mode"] != "gan_es":
-        sys.exit("evaluate is for gan_es (paired data); use generation.gan.realism for the CycleGAN.")
+    if not paired(cfg):
+        sys.exit("evaluate is for the camera modes (gan_es, diff_es); use generation.gan.realism for the VizWiz ones.")
     dev = pick_device(args.device)
     ckpt = resolve_checkpoint(cfg, args.checkpoint)
     G, res = load_generator(cfg, dev, ckpt)

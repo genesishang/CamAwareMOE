@@ -7,14 +7,17 @@ tiny.jsonl (both modes)
     role tune (tiny_tune_frac, by hash) is held out of GAN training. Only the train split is used:
     ImageNet-ES re-shoots Tiny ImageNet *val* photos, so the two never share a photo.
 
-es_pairs.jsonl (gan_es)
+es_pairs.jsonl (camera modes: gan_es, diff_es)
     Every ImageNet-ES es-val photo (param_control and auto_exposure) with its source photo's clean
-    original (ref_path) and camera values. role is train, or tune for the source photos that
-    configs/data/<split_like>.yaml holds out for validation (same hash, so the classifier and the GAN
-    agree). Source photos es-test also has are left out entirely, as es_val_train does, so es-test
-    stays unseen. es-test itself is never read except for that list.
+    original (ref_path) and camera values. role is train or tune, by data.es_split:
+      index  the Tiny ImageNet baselines' index (python -m baselines.index): its 800 train / 200 tune
+             scenes, the ones Genesis's GAN sets and the baselines' ES-tune use (the repo's configs)
+      hash   the source photos configs/data/<split_like>.yaml holds out (same hash as es_val_train; the
+             default without es_split)
+    Source photos es-test also has are left out entirely, as es_val_train does, so es-test stays
+    unseen. es-test itself is never read except for that list.
 
-vizwiz_pool.jsonl, vizwiz_excluded.jsonl (cyclegan)
+vizwiz_pool.jsonl, vizwiz_excluded.jsonl (VizWiz modes: cyclegan, diff_vizwiz)
     VizWiz photos for the VizWiz side: every VizWiz-Classification test photo is removed by name, and
     so is any photo whose dHash matches one (as generation.sources does for img2img), so test photos
     never shape the generator. role tune (tune_frac) is held out: the realism probe's real side.
@@ -38,7 +41,7 @@ from camawaremoe.utils.io import write_jsonl
 from camawaremoe.utils.paths import resolve_data_path
 from generation.sources import _hash_one, hex_to_bits, nearest, parallel_map, test_image_names
 
-from .common import data_path, index_dir, load_gan_config
+from .common import data_path, index_dir, load_gan_config, paired
 
 IMAGE_EXT = (".jpg", ".jpeg", ".png")
 
@@ -63,10 +66,9 @@ def es_pair_rows(cfg):
         in_test = es_test_photos(root)
     except FileNotFoundError as e:
         sys.exit(str(e))
-    split_cfg = load_data(cfg["data"]["split_like"])
-    val_frac, test_frac = split_cfg.get("val_frac", 0.1), split_cfg.get("test_frac", 0.0)
+    role_of = es_roles(cfg)
     refs = {r["source_image"]: r["path"] for r in rows if r["mode"] == "reference"}
-    out, no_ref, in_es_test = [], 0, 0
+    out, no_ref, in_es_test, not_indexed = [], 0, 0, 0
     for r in rows:
         if r["mode"] == "reference":
             continue
@@ -76,14 +78,37 @@ def es_pair_rows(cfg):
         if r["source_image"] not in refs:
             no_ref += 1
             continue
-        role = "train" if split_of(f"es:{r['source_image']}", val_frac, test_frac) == "train" else "tune"
+        role = role_of(r["source_image"])
+        if role is None:
+            not_indexed += 1
+            continue
         out.append({"path": data_path(root / r["path"]), "ref_path": data_path(root / refs[r["source_image"]]),
                     "source_image": r["source_image"], "wnid": r["wnid"], "mode": r["mode"], "light": r["light"],
                     "param": r["param"], "iso": r["iso"], "shutter_s": r["shutter_s"], "aperture": r["aperture"],
                     "role": role})
     print(f"ImageNet-ES es-val: {len(out)} photos paired with their originals; left out {in_es_test} of source "
-          f"photos es-test also has, and {no_ref} without an original on disk.")
+          f"photos es-test also has, and {no_ref} without an original on disk"
+          + (f", and {not_indexed} the baselines index doesn't list." if not_indexed else "."))
     return out
+
+
+def es_roles(cfg):
+    """source photo name -> "train" / "tune" (None: not listed), by data.es_split (index or hash)."""
+    how = cfg["data"].get("es_split", "hash")
+    if how == "index":
+        from baselines.data import read_index as read_baselines_index
+        try:
+            es = read_baselines_index("imagenet_es")
+        except FileNotFoundError as e:
+            sys.exit(f"{e} (data.es_split: index takes the train / tune scenes from it).")
+        val = es[es.split == "es-val"]
+        roles = {Path(s).stem: role for s, role in zip(val.scene_id, val.role, strict=True)}
+        return roles.get
+    if how != "hash":
+        sys.exit(f"data.es_split: {how!r}: use index or hash.")
+    split_cfg = load_data(cfg["data"]["split_like"])
+    val_frac, test_frac = split_cfg.get("val_frac", 0.1), split_cfg.get("test_frac", 0.0)
+    return lambda name: "train" if split_of(f"es:{name}", val_frac, test_frac) == "train" else "tune"
 
 
 def vizwiz_rows(cfg, workers):
@@ -153,14 +178,14 @@ def main(argv=None):
     cfg = load_gan_config(args.config)
     out = index_dir(cfg)
     lists = {"tiny": tiny_rows(cfg)}
-    if cfg["mode"] == "gan_es":
+    if paired(cfg):
         lists["es_pairs"] = es_pair_rows(cfg)
     else:
         lists["vizwiz_pool"], excluded = vizwiz_rows(cfg, args.workers)
     out.mkdir(parents=True, exist_ok=True)
     for name, rows in lists.items():
         write_jsonl(out / f"{name}.jsonl", rows)
-    if cfg["mode"] == "cyclegan":
+    if not paired(cfg):
         write_jsonl(out / "vizwiz_excluded.jsonl", excluded)
     print(f"Wrote {out}:")
     for name, rows in lists.items():

@@ -710,3 +710,60 @@ and docs, the tests). These are the decisions taken on what they found. All are 
   weights, so it is never used.
 - **Status:** built and tested on fake data (2026-11-29); the index and runs haven't been rebuilt on the real
   data yet.
+
+---
+
+## 11. Diffusion versions of the GANs (2026-11-29)
+
+From Genesis's design note "Diffusion versions of our GAN pipelines" (Joyce's question: GAN vs diffusion).
+
+### 11.1 Only the generator changes
+- **Decision:** each GAN gets a diffusion twin that does the same job and goes through the same steps, checks and
+  pipeline: the same training data, input photos, labels, set sizes, checks and classifier runs.
+  - `diff_es` (twin of GAN 1): a pixel-space U-Net (~74M parameters, 128 px) trained from scratch on GAN 1's
+    ImageNet-ES pairs, preprocessing (64 px, then enlarged), 4x auto-exposure weighting and 6-number condition.
+    The clean image is concatenated to the noisy input (SR3 / Palette); the condition goes through a small MLP into
+    the timestep embedding, not text (text handles exact numbers like ISO 3200 vs 12800 poorly). EMA weights,
+    DDIM sampling (50 steps).
+  - `diff_vizwiz` (twin of GAN 2): a LoRA (rank 16) on Stable Diffusion 1.5, trained on the same VizWiz pool as
+    the CycleGAN with one caption ("a vizwiz-style photo"), then img2img on each upscaled Tiny photo with "a
+    vizwiz-style photo of a {class}", shrunk to 128 px so resolution isn't the difference.
+- **Why:** with everything else fixed, a difference in classifier accuracy can only come from the generator.
+- **Rejected:** FLUX or Stable Diffusion for the camera model (slow, built for 512-1024 px, weak at exact numeric
+  conditioning; FLUX also needs bf16, which Turing's Quadro RTX 8000 lacks); latent diffusion for it (the 8x VAE
+  smooths away the sensor noise the per-setting checks measure); VizWiz photos as img2img inputs (they mostly show
+  objects outside our classes and have no labels, so the outputs have no reliable label).
+
+### 11.2 The comparison is against Genesis's GAN sets
+- **Decision:** the diffusion sets match Genesis's existing GAN sets (`synth_es_manual`, `synth_es_auto`,
+  `synth_vizwiz`): all 200 Tiny ImageNet classes, 150 train photos per class, his part rule (shuffle the index's
+  Tiny train rows with `random_state=0`, rows k*150..(k+1)*150-1 of each class), parts 0 / 1 / 2 for manual /
+  auto / VizWiz, 128 px JPEG at quality 95, and his `index_train.csv` columns. A test checks the rule against his
+  code line by line.
+- **How:** `generate.classes: tiny` reads the Tiny train photos from the baselines index (never its 50 held-out per
+  class), labels with Tiny ids and keeps the wnid; `--settings grid / auto` (or a config's `sets:` list) makes the
+  manual and auto sets from one model. Main's own GANs can make the same kind of set with the same keys.
+- **Not done:** main's GANs aren't regenerated in this format; the comparison uses his sets as they are.
+
+### 11.3 The camera models train on the index's scenes
+- **Decision:** `data.es_split: index` takes the ImageNet-ES train / tune scenes from the baselines index (800 / 200,
+  1 tune scene per class), the scenes Genesis's GAN 1 and the baselines' ES-tune use. `diff_es`, `gan_es` and
+  `gan_es_v2` use it; `es_split: hash` (the default without the key) keeps the old `es_val_train` split.
+- **Consequence:** main's `gan_es` runs trained before this used the hash split. Their `train_config.json` no
+  longer matches the config, so the pipeline stops and says so (`model_state` "changed") until they're retrained
+  with `--force`, instead of checking or using a model trained on other scenes.
+
+### 11.4 The same checks for every set
+- **Decision:** GAN 1's checks run on `diff_es` unchanged (`load_generator` returns a sampler called like the GAN:
+  `G(clean, condition)`): per-setting brightness / noise / sharpness and FID, extra checks, the settings plot, on
+  last.pt and every snapshot. `realism` runs on every set. New for every Tiny-class set, Genesis's included:
+  `generation.label_check` (does an ImageNet ResNet-50's top-5 still contain the label, for the set and for the
+  clean photos it was made from) and a 50-image spot-check grid. `diff_vizwiz` also draws a strength sweep (0.3 /
+  0.45 / 0.6 on 20 photos) to pick `generate.strength` by eye before the full run.
+- **Status:** built and tested on fake data with tiny random models (2026-11-29). Not trained on the real data
+  yet. The strength in `diff_vizwiz.yaml` (0.45) is a placeholder until the sweep is looked at.
+- **Where:** `generation/diffusion/` (`camera.py`, `vizwiz.py`, `sweep.py`), `generation/label_check.py`,
+  `generation/gan/generate.py` (`classes: tiny`, the part rule, `index_train.csv`), `generation/gan/index.py`
+  (`es_split`), `configs/generate/diff_es.yaml`, `diff_vizwiz.yaml`, `scripts/gan_pipeline.sh` (`--settings`,
+  `sets:`, sweep, label check).
+

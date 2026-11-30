@@ -1,4 +1,9 @@
-"""Shared by the GAN steps: the config, where a run's files go, and its image lists."""
+"""Shared by the GAN steps (and their diffusion versions, generation.diffusion): the config, where a run's
+files go, and its image lists.
+
+Modes: gan_es (GAN 1, camera settings) and cyclegan (GAN 2, VizWiz look); diff_es and diff_vizwiz are the
+diffusion versions of the same two jobs. The paired modes (gan_es, diff_es) learn from ImageNet-ES pairs
+and get the per-setting checks; the other two learn a look from VizWiz photos."""
 
 import json
 import sys
@@ -8,16 +13,22 @@ from camawaremoe.utils.config import load_config
 from camawaremoe.utils.io import read_jsonl
 from camawaremoe.utils.paths import data_root, resolve_data_path
 
-MODES = ("gan_es", "cyclegan")
+MODES = ("gan_es", "cyclegan", "diff_es", "diff_vizwiz")
+PAIRED = ("gan_es", "diff_es")
 DEFAULT_CONFIG = "configs/generate/gan_es.yaml"
 
 
 def load_gan_config(path=None):
     cfg = load_config(path or DEFAULT_CONFIG)
     if cfg.get("mode") not in MODES:
-        sys.exit(f"{path or DEFAULT_CONFIG}: generation.gan needs mode {' or '.join(MODES)}, "
+        sys.exit(f"{path or DEFAULT_CONFIG}: generation.gan needs mode {', '.join(MODES)}, "
                  f"not {cfg.get('mode')!r} (FLUX configs run with generation.generate)")
     return cfg
+
+
+def paired(cfg):
+    """True for the camera-settings modes, which learn from ImageNet-ES pairs (gan_es, diff_es)."""
+    return cfg["mode"] in PAIRED
 
 
 def run_dir(cfg):
@@ -42,14 +53,22 @@ def add_part_args(p):
     p.add_argument("--per-class", type=int, help="N clean images per class (overrides generate.per_class)")
     p.add_argument("--part", type=int,
                    help="with --per-class: which disjoint slice, 0, 1, 2, ... (overrides generate.part)")
+    p.add_argument("--settings", choices=["mix", "grid", "uniform", "auto"],
+                   help="camera modes: the cameras to make images with (overrides generate.settings); "
+                        "grid = a random es-val setting per image, auto = auto-exposure only")
 
 
 def apply_part_args(cfg, args):
-    """Put --per-class / --part into the config, where the rest of the code (and the guard) reads them."""
+    """Put --per-class / --part / --settings into the config, where the rest of the code (and the guard)
+    reads them."""
     if args.per_class is not None:
         cfg["generate"]["per_class"] = args.per_class
     if args.part is not None:
         cfg["generate"]["part"] = args.part
+    if getattr(args, "settings", None) is not None:
+        if not paired(cfg):
+            sys.exit("--settings is for the camera modes (gan_es, diff_es): the others make no camera settings.")
+        cfg["generate"]["settings"] = args.settings
     if cfg["generate"].get("part") and not cfg["generate"].get("per_class"):
         sys.exit("--part / generate.part needs --per-class / generate.per_class (images per class in each part).")
     return cfg
@@ -117,6 +136,27 @@ def read_index(cfg, name):
             if key in r:
                 r[key] = str(resolve_data_path(r[key]))
     return rows
+
+
+def train_settings(cfg):
+    """What a trained model depends on: saved as model/train_config.json, compared before reusing a model."""
+    used = {"mode": cfg["mode"], "seed": cfg["seed"], "data": cfg["data"], "train": cfg["train"]}
+    if "model" in cfg:  # diffusion modes: the architecture / base weights
+        used["model"] = cfg["model"]
+    return used
+
+
+def model_state(cfg):
+    """none, stopped (a checkpoint without train_done.json), changed (trained with other settings than the
+    config's now, e.g. another es_split) or done."""
+    if not checkpoint(cfg).exists():
+        return "none"
+    if not done_marker(cfg).exists():
+        return "stopped"
+    saved = model_dir(cfg) / "train_config.json"
+    if saved.exists() and json.loads(saved.read_text()) != json.loads(json.dumps(train_settings(cfg), default=str)):
+        return "changed"
+    return "done"
 
 
 def guard_settings(path, settings, force, what):

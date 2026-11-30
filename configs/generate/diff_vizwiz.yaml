@@ -1,0 +1,61 @@
+# The diffusion version of generator 2 (cyclegan_vizwiz): a VizWiz look for Tiny ImageNet photos. A LoRA on
+# Stable Diffusion 1.5 learns what VizWiz photos look like (generation/diffusion/vizwiz.py); img2img on each
+# upscaled Tiny photo then applies it, and the Tiny label stays. Genesis's design note: "Diffusion versions of
+# our GAN pipelines".
+# Steps (python -m generation.gan.<step> --config this file; scripts/gan_pipeline.sh runs them all):
+#   index -> train -> generate -> realism
+# Before generating, pick the strength by eye (train first with gan_pipeline.sh --train-only):
+#   python -m generation.diffusion.sweep --config configs/generate/diff_vizwiz.yaml   -> model/strength_sweep.png
+# The set (150 Tiny images per class, all 200 classes, Genesis's part 2):
+#   scripts/gan_pipeline.sh configs/generate/diff_vizwiz.yaml   -> <data root>/synthetic/diff_vizwiz_pc150_p2/
+
+mode: diff_vizwiz
+output_dir: synthetic/diff_vizwiz
+seed: 0
+
+model:
+  base: stable-diffusion-v1-5/stable-diffusion-v1-5   # Hugging Face weights, downloaded on first use
+
+data:
+  tiny_imagenet: tiny_imagenet
+  tiny_tune_frac: 0.1
+  vizwiz:                         # the same pool as the CycleGAN: test photos removed by name and by dHash
+    image_dirs:
+      train: vizwiz/images/train
+      val: vizwiz/images/val
+      test: vizwiz/images/test
+    exclude_list: vizwiz/classification/annotations.json
+    exclude_hamming: 6
+    tune_frac: 0.05               # held out of training; the realism probe's real side
+
+train:
+  res: 512                        # Stable Diffusion 1.5's size
+  batch_size: 4
+  steps: 6000
+  lr: 1.0e-4
+  rank: 16                        # LoRA rank (alpha = rank)
+  caption: a vizwiz-style photo   # every training photo's caption: the trigger phrase
+  gradient_checkpointing: true    # less memory, a bit slower
+  sample_every: 1000              # sample grids (rows: Tiny photo | img2img at generate.strength)
+  save_every: 2000
+  num_workers: 8
+
+generate:
+  classes: tiny                   # all 200 Tiny ImageNet classes, Tiny labels, + index_train.csv
+  per_class: 150
+  part: 2                         # Genesis's part 2 (diff_es uses 0 and 1)
+  source: diff_vizwiz             # the index_train.csv "source" column
+  variants: 1
+  prompt: a vizwiz-style photo of a {name}   # {name}: the Tiny class name (words.txt)
+  strength: 0.45                  # pick with generation.diffusion.sweep (0.3 / 0.45 / 0.6)
+  steps: 30                       # DDIM steps for the whole schedule; img2img runs strength x steps of them
+  guidance: 5.0                   # classifier-free guidance (1 = off)
+  sd_res: 512                     # the Tiny photo is upscaled to this for Stable Diffusion
+  res: 128                        # outputs are shrunk to this, near GAN 2's size
+  batch_size: 16
+  jpeg_quality: 95
+
+realism:
+  n: 4000
+  res: 64
+  epochs: 5

@@ -26,7 +26,7 @@ from torch.utils.data import DataLoader, Subset
 from camawaremoe.utils.device import pick_device
 
 from .amp import Precision
-from .common import checkpoint_tag, load_gan_config, model_dir, read_index, resolve_checkpoint
+from .common import checkpoint_tag, load_gan_config, model_dir, paired, read_index, resolve_checkpoint
 from .data import PairedCaptures
 from .evaluate import STATS
 from .generate import load_generator
@@ -85,8 +85,8 @@ def main(argv=None):
     args = p.parse_args(argv)
 
     cfg = load_gan_config(args.config)
-    if cfg["mode"] != "gan_es":
-        sys.exit("extra_checks is for gan_es (paired data).")
+    if not paired(cfg):
+        sys.exit("extra_checks is for the camera modes (gan_es, diff_es: paired data).")
     dev = pick_device(args.device)
     prec = Precision(dev)
     ckpt = resolve_checkpoint(cfg, args.checkpoint)

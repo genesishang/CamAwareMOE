@@ -2,7 +2,8 @@
 
     python -m generation.gan.realism --config configs/generate/gan_es.yaml
 
-Real side: gan_es: ImageNet-ES photos of the tune scenes; cyclegan: the held-out (tune) VizWiz photos.
+Real side: camera modes (gan_es, diff_es): ImageNet-ES photos of the tune scenes; VizWiz modes (cyclegan,
+diff_vizwiz): the held-out (tune) VizWiz photos.
 Neither was seen in GAN training. Generated side: the run's images (after generate).
 
 Trains a small CNN on a balanced set and reports AUC (and accuracy) on held-out images: AUC ~0.5 means
@@ -28,7 +29,16 @@ from torch.utils.data import DataLoader, Dataset
 from camawaremoe.utils.device import pick_device
 from camawaremoe.utils.io import read_jsonl
 
-from .common import add_part_args, apply_part_args, images_dir, load_gan_config, model_dir, part_suffix, read_index
+from .common import (
+    add_part_args,
+    apply_part_args,
+    images_dir,
+    load_gan_config,
+    model_dir,
+    paired,
+    part_suffix,
+    read_index,
+)
 
 
 class Probe(Dataset):
@@ -67,7 +77,7 @@ def auc(scores, labels):
 
 
 def real_and_fake(cfg):
-    if cfg["mode"] == "gan_es":
+    if paired(cfg):
         real = [r["path"] for r in read_index(cfg, "es_pairs") if r["role"] == "tune"]
     else:
         real = [r["path"] for r in read_index(cfg, "vizwiz_pool") if r["role"] == "tune"]

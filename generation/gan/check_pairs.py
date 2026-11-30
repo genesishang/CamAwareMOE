@@ -19,7 +19,7 @@ from collections import defaultdict
 import torch
 from torchvision.utils import save_image
 
-from .common import load_gan_config, model_dir, read_index
+from .common import load_gan_config, model_dir, paired, read_index
 from .data import load_rgb
 
 
@@ -31,8 +31,8 @@ def main(argv=None):
     args = p.parse_args(argv)
 
     cfg = load_gan_config(args.config)
-    if cfg["mode"] != "gan_es":
-        sys.exit("check_pairs is for gan_es (paired ImageNet-ES data).")
+    if not paired(cfg):
+        sys.exit("check_pairs is for the camera modes (gan_es, diff_es: paired ImageNet-ES data).")
     rng = random.Random(0)
     man = [r for r in read_index(cfg, "es_pairs") if r["role"] == "train" and r["mode"] == "param_control"]
     if not man:

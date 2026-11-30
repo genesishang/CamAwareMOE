@@ -599,7 +599,9 @@ export const GAN_CONFIGS: Choice[] = [
   { label: "ImageNet-ES style v2", value: "configs/generate/gan_es_v2.yaml", hint: "12 epochs with a snapshot every 4, checked one by one" },
   { label: "VizWiz style", value: "configs/generate/cyclegan_vizwiz.yaml", hint: "CycleGAN from unpaired Tiny ImageNet and VizWiz photos" },
   { label: "VizWiz style v2", value: "configs/generate/cyclegan_vizwiz_v2.yaml", hint: "the same with a weaker identity loss (1 vs 5): freer colour and lighting" },
-  { label: "Other config…", value: "other", hint: "a copied GAN config in configs/generate/" },
+  { label: "Camera diffusion", value: "configs/generate/diff_es.yaml", hint: "diffusion version of ImageNet-ES style: makes the manual and auto sets on all 200 Tiny classes" },
+  { label: "VizWiz diffusion (LoRA)", value: "configs/generate/diff_vizwiz.yaml", hint: "diffusion version of VizWiz style: SD 1.5 LoRA, then img2img; Train and check also draws the strength sweep" },
+  { label: "Other config…", value: "other", hint: "a copied GAN or diffusion config in configs/generate/" },
 ];
 /** What GANs → Results copies from a run's model/ folder: sample grids, scores, settings (not checkpoints). */
 export const GAN_RESULT_FILES = ["/*.png", "/*.csv", "/*.json"];

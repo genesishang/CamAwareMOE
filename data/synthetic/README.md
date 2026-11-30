@@ -10,6 +10,9 @@ created when it starts (Full run in the remote UI, or `python -m generation.gene
 | `gan_es_v2/` | `configs/generate/gan_es_v2.yaml` (the same GAN: 12 epochs, a snapshot every 4 to pick the best epoch) | none yet |
 | `cyclegan_vizwiz_v1/` | `configs/generate/cyclegan_vizwiz.yaml` (CycleGAN: VizWiz-style photos of Tiny ImageNet images) | `synth_gan_vizwiz`, `synth_i2i_gan_vizwiz` |
 | `cyclegan_vizwiz_v2/` | `configs/generate/cyclegan_vizwiz_v2.yaml` (the same CycleGAN with a weaker identity loss, 1 instead of 5) | none yet |
+| `diff_es/` | `configs/generate/diff_es.yaml` (the diffusion version of GAN 1: the model, index and checks; its sets are parts) | the parts below |
+| `diff_vizwiz/` | `configs/generate/diff_vizwiz.yaml` (the diffusion version of GAN 2: a VizWiz LoRA on Stable Diffusion 1.5, then img2img) | the part below |
+| `diff_es_pc150_p0/`, `diff_es_pc150_p1/`, `diff_vizwiz_pc150_p2/` | the three diffusion sets on all 200 Tiny classes, Genesis's parts 0-2 (manual settings, auto-exposure, VizWiz look), with `index_train.csv` in the team format | `baselines.train`/`classifier --extra` |
 | `<run>_pc<N>_p<k>/` | any GAN config with `--per-class N --part k`: part k of N clean images per class, made with that run's model; parts never share a source image | none yet; `baselines.train`/`classifier --extra` |
 | `systematic_<mode>/` | `python -m baselines.export`: Tiny ImageNet images with the baselines' hand-coded damage (Tiny labels), `<wnid>/<image>_v<k>.jpg` + `index_train.csv` / `index_tune.csv` | `baselines.train`/`classifier --extra` only |
 
