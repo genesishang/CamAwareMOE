@@ -1,6 +1,6 @@
 """Step 1: the image lists every later GAN step reads, in <output_dir>/index/.
 
-    python -m generation.gan.index --config configs/generate/gan_es.yaml
+    python -m generation.gan.index --config configs/generate/gan_es_v2.yaml
 
 tiny.jsonl (both modes)
     Tiny ImageNet train images, the clean inputs: path, wnid, label (our class, or None), role.
@@ -171,7 +171,7 @@ def summary(name, rows):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--config", help="GAN config (default: configs/generate/gan_es.yaml)")
+    p.add_argument("--config", help="GAN config (default: configs/generate/gan_es_v2.yaml)")
     p.add_argument("--workers", type=int, default=min(16, os.cpu_count() or 1))
     args = p.parse_args(argv)
 

@@ -16,5 +16,5 @@ Used by:
 - `configs/data/es_val_train.yaml`: es-val as training data, split 90/10 by source photo. It
   leaves out every photo es-test also has, so es-test must be fully downloaded first (its
   `.complete` marker).
-- `configs/generate/gan_es.yaml`: the GAN learns the camera from es-val (photo + original pairs),
+- `configs/generate/gan_es_v2.yaml`: the GAN learns the camera from es-val (photo + original pairs),
   with the same held-out photos as `es_val_train` and the same es-test photos left out.

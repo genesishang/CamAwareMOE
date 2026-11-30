@@ -647,10 +647,8 @@ async function runDownload(ctx: Ctx, ds: Dataset, sessionOpen: boolean, download
 
 /** The GANs menu's configs (configs/generate/); a copied GAN config can be typed in instead. */
 export const GAN_CONFIGS: Choice[] = [
-  { label: "ImageNet-ES style", value: "configs/generate/gan_es.yaml", hint: "learns from ImageNet-ES photo pairs; images keep their camera settings" },
-  { label: "ImageNet-ES style v2", value: "configs/generate/gan_es_v2.yaml", hint: "12 epochs with a snapshot every 4, checked one by one" },
-  { label: "VizWiz style", value: "configs/generate/cyclegan_vizwiz.yaml", hint: "CycleGAN from unpaired Tiny ImageNet and VizWiz photos" },
-  { label: "VizWiz style v2", value: "configs/generate/cyclegan_vizwiz_v2.yaml", hint: "the same with a weaker identity loss (1 vs 5): freer colour and lighting" },
+  { label: "ImageNet-ES style", value: "configs/generate/gan_es_v2.yaml", hint: "GAN 1: learns from ImageNet-ES photo pairs, images keep their camera settings; a snapshot every 4 epochs, pick the best" },
+  { label: "VizWiz style", value: "configs/generate/cyclegan_vizwiz.yaml", hint: "GAN 2: CycleGAN from unpaired Tiny ImageNet and VizWiz photos" },
   { label: "Camera diffusion", value: "configs/generate/diff_es.yaml", hint: "diffusion version of ImageNet-ES style: makes the manual and auto sets on all 200 Tiny classes" },
   { label: "VizWiz diffusion (LoRA)", value: "configs/generate/diff_vizwiz.yaml", hint: "diffusion version of VizWiz style: SD 1.5 LoRA, then img2img; Train and check also draws the strength sweep" },
   { label: "Other config…", value: "other", hint: "a copied GAN or diffusion config in configs/generate/" },
@@ -1315,7 +1313,7 @@ export const ACTIONS: Action[] = [
     summary: "Train a GAN and make its images (ImageNet-ES or VizWiz style)",
     help: [
       "GAN-made training images from Tiny ImageNet photos: ImageNet-ES style (keeps the camera settings",
-      "it made each photo for; v2 saves a snapshot every 4 epochs) or VizWiz style. Run all steps: index,",
+      "it made each photo for; a snapshot every 4 epochs) or VizWiz style, and their diffusion versions. Run all steps: index,",
       "train, evaluate and extra checks (each snapshot too), generate and the",
       "realism check (scripts/gan_pipeline.sh) in its own tmux session, gan-<config> (survives logout);",
       "training takes hours. Re-running resumes: a trained model isn't retrained, images on disk are kept.",

@@ -102,7 +102,7 @@ def test_sample_camera():
 def test_index_gan_es(gan_data, tmp_path):
     from generation.gan import index
 
-    path, cfg = small_config(tmp_path, "gan_es")
+    path, cfg = small_config(tmp_path, "gan_es_v2")
     index.main(["--config", path, "--workers", "1"])
     out = gan_data["root"] / cfg["output_dir"] / "index"
     pairs = read_jsonl(out / "es_pairs.jsonl")
@@ -157,7 +157,7 @@ def test_load_clean_crops_like_the_photo_then_passes_through_64(tmp_path):
 def test_gan_es_end_to_end(gan_data, tmp_path):
     from generation.gan import check_pairs, evaluate, extra_checks, generate, index, plot_settings, realism, train
 
-    path, cfg = small_config(tmp_path, "gan_es", snapshot_every=1)
+    path, cfg = small_config(tmp_path, "gan_es_v2", snapshot_every=1)
     index.main(["--config", path, "--workers", "1"])
     check_pairs.main(["--config", path, "--res", "32", "--n", "2"])
     train.main(["--config", path, "--max-steps", "2", "--device", "cpu"])
@@ -276,13 +276,15 @@ def test_part_of_is_disjoint_balanced_and_fixed():
 
 
 def test_gan_data_configs_load():
-    from camawaremoe.utils.config import load_experiment
+    from camawaremoe.utils.config import load_data, load_experiment
+    from camawaremoe.utils.paths import REPO_ROOT
 
     assert load_gan_config("configs/generate/gan_es_v2.yaml")["train"]["snapshot_every"] == 4
-    v1, v2 = (load_gan_config(f"configs/generate/cyclegan_vizwiz{s}.yaml") for s in ("", "_v2"))
-    assert v2["train"]["identity_weight"] == 1.0 and v2["output_dir"] != v1["output_dir"]
-    assert {k: v for k, v in v2["train"].items() if k != "identity_weight"} == \
-        {k: v for k, v in v1["train"].items() if k != "identity_weight"}
+    assert load_gan_config("configs/generate/cyclegan_vizwiz.yaml")["train"]["identity_weight"] == 5.0
+    used = {p.name for p in (REPO_ROOT / "configs/generate").glob("*.yaml")}
+    assert {"gan_es.yaml", "cyclegan_vizwiz_v2.yaml"}.isdisjoint(used)   # the versions we don't use were removed
+    assert load_data("synth_gan_es")["runs"] == ["synthetic/gan_es_v2"]
+    assert load_data("synth_gan_vizwiz")["runs"] == ["synthetic/cyclegan_vizwiz_v1"]
     for name in ("r50_ft_i2i_gan_es", "r50_ft_i2i_gan_vizwiz"):
         exp = load_experiment(f"configs/experiments/{name}.yaml")
         assert exp["data"]["kind"] == "mix" and len(exp["data"]["parts"]) == 2

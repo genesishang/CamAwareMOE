@@ -5,7 +5,7 @@
    originals, bottom row photos.
 2. Which light folder (l1 or l5) is "lights on"? The brighter one. generation.gan.settings assumes l1.
 
-    python -m generation.gan.check_pairs --config configs/generate/gan_es.yaml
+    python -m generation.gan.check_pairs --config configs/generate/gan_es_v2.yaml
 
 The grid goes to model/check_pairs.png.
 """
@@ -25,7 +25,7 @@ from .data import load_rgb
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--config", help="GAN config (default: configs/generate/gan_es.yaml)")
+    p.add_argument("--config", help="GAN config (default: configs/generate/gan_es_v2.yaml)")
     p.add_argument("--res", type=int, default=128)
     p.add_argument("--n", type=int, default=8, help="pairs in the grid")
     args = p.parse_args(argv)

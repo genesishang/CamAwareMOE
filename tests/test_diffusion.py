@@ -173,7 +173,7 @@ def test_diffusion_configs_load():
     es, vz = load_gan_config("configs/generate/diff_es.yaml"), load_gan_config("configs/generate/diff_vizwiz.yaml")
     assert (es["generate"]["part"], vz["generate"]["part"]) == (0, 2) and es["data"]["es_split"] == "index"
     assert es["generate"]["classes"] == vz["generate"]["classes"] == "tiny"
-    gan = load_gan_config("configs/generate/gan_es.yaml")
+    gan = load_gan_config("configs/generate/gan_es_v2.yaml")
     for key in ("res", "include_auto", "auto_weight"):                # the same data as GAN 1
         assert es["train"][key] == gan["train"][key]
 

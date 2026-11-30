@@ -1,6 +1,6 @@
 """Step 2: train the generator. Writes <output_dir>/model/: last.pt, sample grids, train_config.json.
 
-    python -m generation.gan.train --config configs/generate/gan_es.yaml
+    python -m generation.gan.train --config configs/generate/gan_es_v2.yaml
     python -m generation.gan.train --config configs/generate/cyclegan_vizwiz.yaml
 
 gan_es (generator 1): clean original + condition -> camera photo, learned from ImageNet-ES es-val
@@ -224,7 +224,7 @@ def train_cyclegan(cfg, dev, prec, out, max_steps, workers):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--config", help="GAN config (default: configs/generate/gan_es.yaml)")
+    p.add_argument("--config", help="GAN config (default: configs/generate/gan_es_v2.yaml)")
     p.add_argument("--max-steps", type=int, default=0, help="stop after this many steps (quick checks)")
     p.add_argument("--workers", type=int, help="data loader workers (default: the config's num_workers)")
     p.add_argument("--device", help="cuda, mps or cpu (default: the best available)")

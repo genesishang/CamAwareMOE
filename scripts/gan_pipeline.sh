@@ -8,7 +8,7 @@
 # trained model isn't retrained and generate skips images already on disk, so re-running after a failure picks
 # up at the step that failed. A training stopped midway starts again from scratch (no resume).
 # Usage: scripts/gan_pipeline.sh [--force] [--train-only] [--per-class N --part K] [--settings S] [CONFIG]
-#                                                         (default configs/generate/gan_es.yaml)
+#                                                         (default configs/generate/gan_es_v2.yaml)
 #        --force       retrains from scratch and remakes every image (replaces the model and images)
 #        --train-only  stops after training and the checks, before any image is made
 #        --per-class N --part K   makes only part K (0, 1, 2, ...) of N clean images per class, into
@@ -36,7 +36,7 @@ while [ $# -gt 0 ] && [ "${1#--}" != "$1" ]; do
   esac
   shift
 done
-CONFIG="${1:-configs/generate/gan_es.yaml}"
+CONFIG="${1:-configs/generate/gan_es_v2.yaml}"
 PY="${PY:-uv run python}"
 MODE=$($PY -c "import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))['mode'])" "$CONFIG")
 PAIRED=""

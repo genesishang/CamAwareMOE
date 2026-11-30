@@ -236,6 +236,18 @@ Text-to-image (prompt v1/v2, `synthetic/schnell_v1` and `schnell_v2`, FLUX.1-dev
 - **Where:** `generation/gan/generate.py`, `generation/gan/common.py`, `generation/gan/realism.py`,
   `generation/gan/plot_settings.py`, `configs/generate/cyclegan_vizwiz_v2.yaml`, `scripts/gan_pipeline.sh`.
 
+### 3.12 One version of each GAN: GAN 1 v2, GAN 2 v1 (2026-11-30)
+- **Decision:** the team uses `gan_es_v2.yaml` for GAN 1 (12 epochs, a snapshot every 4, the best epoch picked by its
+  checks) and `cyclegan_vizwiz.yaml` (v1, identity loss weight 5) for GAN 2. The other two configs, `gan_es.yaml`
+  (GAN 1 v1: 30 epochs, no snapshots) and `cyclegan_vizwiz_v2.yaml` (identity loss weight 1), were removed, since
+  they won't be used.
+- **Consequences:** `synth_gan_es` (and so `synth_i2i_gan_es`, `r50_ft_i2i_gan_es`) now read `synthetic/gan_es_v2`;
+  GAN 1 is the default config of the `generation.gan` steps, `gan_pipeline.sh` and `slurm_gan.sh`; the remote UI's
+  GANs list has just these two (plus the diffusion versions). Run folders already made from the removed configs
+  (`synthetic/gan_es_v1/`, `cyclegan_vizwiz_v2/`) are left alone; nothing reads them any more. An exception to the
+  rule of keeping every config a run used (configs/README.md): git history still has them.
+- **Where:** `configs/generate/`, `configs/data/synth_gan_es.yaml`, `generation/gan/common.py`, remote UI.
+
 ---
 
 ## 4. Repo structure and configs

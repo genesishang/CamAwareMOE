@@ -1,6 +1,6 @@
 """Step 3: turn clean Tiny ImageNet images into training images (GAN or diffusion, any mode).
 
-    python -m generation.gan.generate --config configs/generate/gan_es.yaml
+    python -m generation.gan.generate --config configs/generate/gan_es_v2.yaml
     python -m generation.gan.generate --config configs/generate/diff_es.yaml --per-class 150 --part 0 --settings grid
 
 Writes the same layout as a filtered FLUX run, so a configs/data/ entry with kind: synthetic reads it:
@@ -12,7 +12,7 @@ Writes the same layout as a filtered FLUX run, so a configs/data/ entry with kin
                         iso/shutter_s/aperture None for auto_exposure)
     generation_config.json   the config and checkpoint the images came from
 
-The camera modes (gan_es, diff_es) pick each image's camera with `generate.settings` (configs/generate/gan_es.yaml),
+The camera modes (gan_es, diff_es) pick each image's camera with `generate.settings` (configs/generate/gan_es_v2.yaml),
 seeded by the image id, so a resumed or repeated run gets the same cameras. Re-running skips images already on
 disk; --force regenerates all (needed after retraining, or to switch checkpoint). --checkpoint G_epochNN.pt
 makes the images with a snapshot instead of last.pt (the best epoch, say, by evaluate and extra_checks).
@@ -208,7 +208,7 @@ def write_handoff(cfg, out, rows):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--config", help="GAN config (default: configs/generate/gan_es.yaml)")
+    p.add_argument("--config", help="GAN config (default: configs/generate/gan_es_v2.yaml)")
     p.add_argument("--limit", type=int, default=0, help="only the first N clean images (quick checks)")
     p.add_argument("--device", help="cuda, mps or cpu (default: the best available)")
     p.add_argument("--force", action="store_true", help="regenerate every image, even ones on disk")

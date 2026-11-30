@@ -76,7 +76,7 @@ def per_setting_summary(path):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--config", help="GAN config (default: configs/generate/gan_es.yaml)")
+    p.add_argument("--config", help="GAN config (default: configs/generate/gan_es_v2.yaml)")
     p.add_argument("--checkpoint", help="a snapshot in model/ (e.g. G_epoch08.pt) instead of last.pt")
     p.add_argument("--n", type=int, default=3000, help="pairs per role (at most)")
     p.add_argument("--batch", type=int, default=128)

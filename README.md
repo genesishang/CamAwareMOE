@@ -203,14 +203,16 @@ prompts.
 
 ## GAN-made data
 
-Two GANs turn clean Tiny ImageNet photos into real-camera-looking ones (`generation/gan/`):
+Two GANs turn clean Tiny ImageNet photos into real-camera-looking ones (`generation/gan/`). These are the versions
+we use; GAN 1 v1 (30 epochs, no snapshots) and GAN 2 v2 (weaker identity loss) were removed (EXPERIMENT_CHOICES.md 3.12):
 
-| | `configs/generate/gan_es.yaml` | `configs/generate/cyclegan_vizwiz.yaml` |
+| | `configs/generate/gan_es_v2.yaml` | `configs/generate/cyclegan_vizwiz.yaml` |
 |---|---|---|
 | Learns from | **Paired** ImageNet-ES es-val photos and their originals, with known camera settings | **Unpaired** Tiny ImageNet and VizWiz photos |
 | Method | pix2pix-style U-Net, settings enter every layer (FiLM) | CycleGAN |
 | Output | ImageNet-ES-style photos **with the camera they were made for** (or auto-exposure style) | VizWiz-style photos, no settings |
-| Writes | `<data root>/synthetic/gan_es_v1/` | `<data root>/synthetic/cyclegan_vizwiz_v1/` |
+| Training | 12 epochs, a snapshot every 4: pick the best epoch by its checks | 40k steps, identity loss weight 5 |
+| Writes | `<data root>/synthetic/gan_es_v2/` | `<data root>/synthetic/cyclegan_vizwiz_v1/` |
 
 Each step is `uv run python -m generation.gan.<step> --config <config>`; `scripts/gan_pipeline.sh
 <config>` runs them all in order (in tmux on the 5090; `sbatch scripts/slurm_gan.sh <config>` on Turing).
@@ -220,7 +222,7 @@ GANs can train at the same time on the 5090; they share the GPU, so each is slow
 
 | Step | What it does |
 |---|---|
-| `index` | Image lists in `<run>/index/`. Test photos are kept out the same way as everywhere else: es-val photos es-test also has are dropped, and the GAN holds out the same es-val photos as `es_val_train`; VizWiz-Classification photos are removed by name and by dHash, as `generation.sources` does. |
+| `index` | Image lists in `<run>/index/`. Test photos are kept out the same way as everywhere else: es-val photos es-test also has are dropped, and GAN 1 holds out the baselines index's tune scenes (`data.es_split: index`); VizWiz-Classification photos are removed by name and by dHash, as `generation.sources` does. |
 | `check_pairs` | gan_es: a grid to check that photos line up with their originals, and which light folder is "on". |
 | `train` | Trains the generator; checkpoint, sample grids and (with `snapshot_every`) generator snapshots `G_epochNN.pt` in `<run>/model/`, and `train_done.json` when it finishes. Refuses to overwrite a checkpoint without `--force`; a training stopped midway can't resume and restarts with `--force` (the pipeline script does this, and then remakes the images). |
 | `evaluate` | gan_es: generated vs real photos of held-out scenes, per camera (brightness, noise, sharpness, L1; FID/KID with `torchmetrics[image]`). |
@@ -229,11 +231,10 @@ GANs can train at the same time on the 5090; they share the GPU, so each is slow
 | `generate` | `images/<class>/` + `metadata.jsonl` for Tiny ImageNet images of our 55 classes, like a filtered FLUX run, so `kind: synthetic` data configs read it. gan_es images carry their camera (`mode`, `light`, `iso`, `shutter`, `aperture` breakdowns). Resumable. `--per-class N --part k` makes only part k of N images per class into `<run>_pc<N>_p<k>/` (below). |
 | `realism` | A small CNN tries to tell generated from real held-out photos; AUC ~0.5 = realistic. |
 
-`gan_es_v2.yaml` is the same GAN trained for 12 epochs with a snapshot every 4: run it with
-`--train-only` (remote UI: GANs → Train and check), compare the snapshots' checks, then make the images from
-the best with `generate --checkpoint G_epochNN.pt --force`. `cyclegan_vizwiz_v2.yaml` is the CycleGAN with a
-weaker identity loss (1 instead of 5), so it may change colour and lighting more. The clean originals are centre-cropped like the
-camera photos and passed through 64×64, so pairs line up and match the Tiny ImageNet images used at generation.
+GAN 1 saves a snapshot every 4 epochs: run it with `--train-only` (remote UI: GANs → Train and check), compare
+the snapshots' checks, then make the images from the best with `generate --checkpoint G_epochNN.pt --force`.
+The clean originals are centre-cropped like the camera photos and passed through 64×64, so pairs line up and
+match the Tiny ImageNet images used at generation.
 
 Train on them with `configs/data/synth_gan_es.yaml` / `synth_gan_vizwiz.yaml` (alone, loss over their
 55 classes), or stacked onto img2img (`synth_i2i_gan_es`, `synth_i2i_gan_vizwiz`) as in experiments

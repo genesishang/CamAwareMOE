@@ -106,7 +106,7 @@ def plot(rows, out, title):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--config", help="GAN config (default: configs/generate/gan_es.yaml)")
+    p.add_argument("--config", help="GAN config (default: configs/generate/gan_es_v2.yaml)")
     p.add_argument("--checkpoint", help="plot a snapshot's table (e.g. G_epoch08.pt) instead of last.pt's")
     p.add_argument("--out", help="image path (default: model/settings_scatter{tag}.png)")
     args = p.parse_args(argv)

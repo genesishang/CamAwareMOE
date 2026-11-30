@@ -83,7 +83,7 @@ built with it would change (`manifest` refuses to overwrite a different one).
 
 **3. Only for a different diffusion model or mode** (not FLUX img2img): that needs
 code in `generation/generate.py`. Talk to the team first; it's the one part that isn't config.
-GAN runs are the exception: `configs/generate/gan_es.yaml` and `cyclegan_vizwiz.yaml` run with
+GAN runs are the exception: `configs/generate/gan_es_v2.yaml` and `cyclegan_vizwiz.yaml` run with
 `generation.gan` (`scripts/gan_pipeline.sh <config>`, see the README), and a new GAN setting is again a
 copied config with a new `output_dir`.
 

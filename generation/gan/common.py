@@ -15,7 +15,7 @@ from camawaremoe.utils.paths import data_root, resolve_data_path
 
 MODES = ("gan_es", "cyclegan", "diff_es", "diff_vizwiz")
 PAIRED = ("gan_es", "diff_es")
-DEFAULT_CONFIG = "configs/generate/gan_es.yaml"
+DEFAULT_CONFIG = "configs/generate/gan_es_v2.yaml"
 
 
 def load_gan_config(path=None):

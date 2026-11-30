@@ -6,10 +6,8 @@ created when it starts (Full run in the remote UI, or `python -m generation.gene
 | Folder | Made by | Read by (configs/data/) |
 |---|---|---|
 | `schnell_i2i_v1/` | `configs/generate/schnell_i2i.yaml` (FLUX img2img from real VizWiz photos) | `synth_i2i_v1`, `synth_i2i_es` |
-| `gan_es_v1/` | `configs/generate/gan_es.yaml` (GAN: ImageNet-ES-style photos of Tiny ImageNet images, with their camera) | `synth_gan_es`, `synth_i2i_gan_es` |
-| `gan_es_v2/` | `configs/generate/gan_es_v2.yaml` (the same GAN: 12 epochs, a snapshot every 4 to pick the best epoch) | none yet |
+| `gan_es_v2/` | `configs/generate/gan_es_v2.yaml` (GAN 1: ImageNet-ES-style photos of Tiny ImageNet images, with their camera; 12 epochs, a snapshot every 4 to pick the best epoch) | `synth_gan_es`, `synth_i2i_gan_es` |
 | `cyclegan_vizwiz_v1/` | `configs/generate/cyclegan_vizwiz.yaml` (CycleGAN: VizWiz-style photos of Tiny ImageNet images) | `synth_gan_vizwiz`, `synth_i2i_gan_vizwiz` |
-| `cyclegan_vizwiz_v2/` | `configs/generate/cyclegan_vizwiz_v2.yaml` (the same CycleGAN with a weaker identity loss, 1 instead of 5) | none yet |
 | `diff_es/` | `configs/generate/diff_es.yaml` (the diffusion version of GAN 1: the model, index and checks; its sets are parts) | the parts below |
 | `diff_vizwiz/` | `configs/generate/diff_vizwiz.yaml` (the diffusion version of GAN 2: a VizWiz LoRA on Stable Diffusion 1.5, then img2img) | the part below |
 | `diff_es_pc150_p0/`, `diff_es_pc150_p1/`, `diff_vizwiz_pc150_p2/` | the three diffusion sets on all 200 Tiny classes, Genesis's parts 0-2 (manual settings, auto-exposure, VizWiz look), with `index_train.csv` in the team format | `baselines.train`/`classifier --extra` |

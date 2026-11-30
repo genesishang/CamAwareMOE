@@ -2,7 +2,7 @@
 
 Two generators, one config each in configs/generate/:
 
-    gan_es.yaml           ImageNet-ES style, with known camera settings (pix2pix-style, paired data)
+    gan_es_v2.yaml        ImageNet-ES style, with known camera settings (pix2pix-style, paired data)
     cyclegan_vizwiz.yaml  VizWiz style, no settings (CycleGAN, unpaired data)
 
 Steps, each `python -m generation.gan.<step> --config <config>` (scripts/gan_pipeline.sh runs them all):
