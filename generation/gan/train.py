@@ -242,7 +242,10 @@ def main(argv=None):
     done_marker(cfg).unlink(missing_ok=True)
     for old in snapshots(cfg):  # from an earlier training: they'd pass for this one's
         old.unlink()
-    guard_settings(out / "train_config.json", train_settings(cfg), args.force, "a model")
+    # Without a checkpoint there's no model to protect (e.g. a training that failed at once): new settings may replace
+    # the saved ones.
+    guard_settings(out / "train_config.json", train_settings(cfg), args.force or not checkpoint(cfg).exists(),
+                   "a model")
     torch.manual_seed(cfg["seed"])
     random.seed(cfg["seed"])
     dev = pick_device(args.device)

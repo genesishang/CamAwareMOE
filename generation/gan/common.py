@@ -140,7 +140,9 @@ def read_index(cfg, name):
 
 def train_settings(cfg):
     """What a trained model depends on: saved as model/train_config.json, compared before reusing a model."""
-    used = {"mode": cfg["mode"], "seed": cfg["seed"], "data": cfg["data"], "train": cfg["train"]}
+    # micro_batch only splits a batch to save memory (the same updates), so changing it keeps the model.
+    used = {"mode": cfg["mode"], "seed": cfg["seed"], "data": cfg["data"],
+            "train": {k: v for k, v in cfg["train"].items() if k != "micro_batch"}}
     if "model" in cfg:  # diffusion modes: the architecture / base weights
         used["model"] = cfg["model"]
     return used

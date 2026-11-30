@@ -200,3 +200,32 @@ def test_pipeline_script_trains_once_and_makes_every_set(diff_root, tmp_path):
         assert {row["camera"]["mode"] for row in read_jsonl(out / "metadata.jsonl")} == {mode}
         assert (out / "label_check.json").exists() and (out / "realism.json").exists()
     assert r.stdout.count("== train ==") == 1 and r.stdout.count("== label_check ==") == 2
+
+
+def test_micro_batches_give_the_gradients_of_the_whole_batch():
+    from generation.diffusion.camera import CondUNet, accumulate, noise_schedule
+    from generation.gan.amp import Precision
+
+    torch = __import__("torch")
+    net = CondUNet(16, [32, 64], 1, [False, True])
+    sched, prec = noise_schedule({}), Precision(torch.device("cpu"))
+    scaler = prec.scaler()
+    clean, real, m = torch.randn(8, 3, 16, 16), torch.randn(8, 3, 16, 16), torch.randn(8, 6)
+    grads = []
+    for micro in (8, 2):
+        net.zero_grad()
+        torch.manual_seed(0)
+        loss = accumulate(net, sched, prec, scaler, clean, real, m, micro)
+        grads.append((loss, [p.grad.clone() for p in net.parameters() if p.grad is not None]))
+    (l8, g8), (l2, g2) = grads
+    assert abs(l8 - l2) < 1e-5 and len(g8) == len(g2)
+    assert all(torch.allclose(a, b, atol=1e-5) for a, b in zip(g8, g2, strict=True))
+
+
+def test_micro_batch_isnt_part_of_the_model_settings():
+    from generation.gan.common import train_settings
+
+    cfg = load_gan_config("configs/generate/diff_es.yaml")
+    assert cfg["train"]["micro_batch"] == 16 and cfg["train"]["batch_size"] == 64
+    other = {**cfg, "train": {**cfg["train"], "micro_batch": 4}}
+    assert train_settings(cfg) == train_settings(other)

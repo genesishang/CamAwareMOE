@@ -28,7 +28,10 @@ model:                            # UNet2DModel, ~74M parameters at 128 px
 
 train:
   res: 128                        # like GAN 1
-  batch_size: 64
+  batch_size: 64                  # images per update, as GAN 1
+  micro_batch: 16                 # ...run in pieces of 16 (the same update; 64 at once needs >32 GB). Lower if
+                                  # it still runs out of memory; it doesn't change the model, so isn't guarded
+  gradient_checkpointing: false   # true: much less memory, ~30% slower
   epochs: 30
   snapshot_every: 10              # model/G_epoch10.pt, G_epoch20.pt, G_epoch30.pt: the checks run on each
   lr: 2.0e-4

@@ -12,6 +12,11 @@ Palette); the condition goes through a small MLP and is added to the timestep em
 numbers steer every block (text would handle ISO 3200 vs 12800 poorly). DDPM loss (train.prediction:
 epsilon or v), an EMA copy of the weights (train.ema) is what gets saved and sampled.
 
+Memory: a training image keeps about 0.9 GB of activations for the backward pass, so a batch of 64 doesn't fit
+a 32 GB card. train.micro_batch runs each batch in pieces of that size and adds up their gradients: the same
+update as the whole batch at once, with a fraction of the memory. train.gradient_checkpointing saves more
+(activations are recomputed in the backward pass, ~30% slower).
+
 Writes model/last.pt (EMA weights, after every epoch), model/G_epochNN.pt snapshots every
 train.snapshot_every epochs (the same names as GAN 1's, so evaluate / extra_checks / plot_settings /
 generate --checkpoint take them), and sample grids (rows: clean | real | generated) every train.sample_every
@@ -29,7 +34,7 @@ import torch.nn.functional as F
 from torch.utils.data import DataLoader, WeightedRandomSampler
 from torchvision.utils import save_image
 
-from generation.gan.amp import Precision, step
+from generation.gan.amp import Precision
 from generation.gan.common import checkpoint, model_dir, read_index
 from generation.gan.data import PairedCaptures
 from generation.gan.settings import COND_DIM
@@ -105,6 +110,25 @@ def load_sampler(cfg, dev, path=None):
     return G, ck["arch"]["res"]
 
 
+def accumulate(net, sched, prec, scaler, clean, real, m, micro):
+    """Backward pass over one batch in pieces of `micro` images: each piece's mean loss is weighted by its share of
+    the batch, so the summed gradients equal one pass over the whole batch. Noise and timesteps are drawn for the
+    whole batch first, as one pass would. Returns the batch's loss."""
+    noise = torch.randn_like(real)
+    ts = torch.randint(0, sched.config.num_train_timesteps, (len(real),), device=real.device)
+    noisy = sched.add_noise(real, noise, ts)
+    target = noise if sched.config.prediction_type == "epsilon" else sched.get_velocity(real, noise, ts)
+    total = 0.0
+    for s in range(0, len(real), micro):
+        part = slice(s, s + micro)
+        with prec.autocast():
+            pred = net(noisy[part], ts[part], clean[part], m[part])
+        loss = F.mse_loss(pred.float(), target[part]) * (len(pred) / len(real))
+        scaler.scale(loss).backward()
+        total += loss.item()
+    return total
+
+
 def train(cfg, dev, prec, out, max_steps, workers):
     t = cfg["train"]
     pairs = read_index(cfg, "es_pairs")
@@ -132,7 +156,11 @@ def train(cfg, dev, prec, out, max_steps, workers):
 
     net = build(cfg).to(dev)
     ema = copy.deepcopy(net).eval().requires_grad_(False)
-    print(f"U-Net: {sum(p.numel() for p in net.parameters()) / 1e6:.1f}M parameters ({prec.describe()})")
+    if t.get("gradient_checkpointing"):
+        net.unet.enable_gradient_checkpointing()
+    micro = t.get("micro_batch") or t["batch_size"]
+    print(f"U-Net: {sum(p.numel() for p in net.parameters()) / 1e6:.1f}M parameters ({prec.describe()}); "
+          f"batches of {t['batch_size']} in pieces of {micro}")
     sched = noise_schedule(t)
     opt = torch.optim.AdamW(net.parameters(), lr=t["lr"], weight_decay=0.0)
     warm = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: min(1.0, (s + 1) / max(1, t.get("warmup_steps", 0))))
@@ -146,20 +174,25 @@ def train(cfg, dev, prec, out, max_steps, workers):
         fake = G(fc, fm)
         save_image(torch.cat([fc, fr, fake]) * 0.5 + 0.5, out / f"sample_{n:06d}.png", nrow=len(fc))
 
+    try:
+        return _loop(cfg, t, dev, prec, out, max_steps, dl, net, ema, sched, opt, warm, scaler, micro, samples, save)
+    except torch.cuda.OutOfMemoryError:
+        sys.exit(f"Out of GPU memory training with pieces of {micro} images. Check nvidia-smi that no other job is "
+                 f"using the GPU, then lower train.micro_batch (e.g. to {max(1, micro // 2)}) and run again, or set "
+                 "train.gradient_checkpointing: true (before a training has finished: it's one of the model's "
+                 "settings).")
+
+
+def _loop(cfg, t, dev, prec, out, max_steps, dl, net, ema, sched, opt, warm, scaler, micro, samples, save):
     n_step, t0, done = 0, time.time(), False
     for epoch in range(t["epochs"]):
         net.train()
         for clean, real, m in dl:
             clean, real, m = clean.to(dev), real.to(dev), m.to(dev)
-            noise = torch.randn_like(real)
-            ts = torch.randint(0, sched.config.num_train_timesteps, (len(real),), device=dev)
-            noisy = sched.add_noise(real, noise, ts)
-            target = noise if sched.config.prediction_type == "epsilon" else sched.get_velocity(real, noise, ts)
-            with prec.autocast():
-                pred = net(noisy, ts, clean, m)
-            loss = F.mse_loss(pred.float(), target)
             opt.zero_grad(set_to_none=True)
-            step(scaler, loss, opt)
+            loss = accumulate(net, sched, prec, scaler, clean, real, m, micro)
+            scaler.step(opt)
+            scaler.update()
             warm.step()
             with torch.no_grad():  # EMA decay ramps up to train.ema, so early steps aren't stuck near the init
                 decay = min(t["ema"], (1 + n_step) / (10 + n_step))
@@ -169,7 +202,7 @@ def train(cfg, dev, prec, out, max_steps, workers):
                     be.copy_(bn)
             n_step += 1
             if n_step % 50 == 0 or n_step == 1:
-                print(f"epoch {epoch + 1} step {n_step}  loss {loss.item():.4f}  ({time.time() - t0:.0f}s)", flush=True)
+                print(f"epoch {epoch + 1} step {n_step}  loss {loss:.4f}  ({time.time() - t0:.0f}s)", flush=True)
             if n_step % t["sample_every"] == 0:
                 samples(n_step)
             if max_steps and n_step >= max_steps:
