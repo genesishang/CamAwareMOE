@@ -300,6 +300,20 @@ Text-to-image (prompt v1/v2, `synthetic/schnell_v1` and `schnell_v2`, FLUX.1-dev
 - **Where:** `scripts/gan_pipeline.sh` (`check`), `generation/gan/train.py`, `generation/gan/common.py`,
   `tools/remote-cli/src/actions.ts` (`startAll`, `launchGan`).
 
+### 3.16 The GAN sets are Genesis's images, not ours (2026-11-30)
+- **Decision:** the GAN 1 and GAN 2 sets are Genesis's own images: `synth_es_manual` → `gan_es_v2_pc150_p0`,
+  `synth_es_auto` → `gan_es_v2_pc150_p1`, `synth_vizwiz` → `cyclegan_vizwiz_v1_pc150_p2`, put in place by
+  `python -m generation.gan.import_sets`. Our GANs' models and checks stay; their sets aren't generated.
+- **Checks before replacing:** each of his sets must be exactly the photos our part rule picks (the same rule as his,
+  3.13), with the same labels, the expected `source`, and (GAN 1) only manual or only auto cameras; otherwise
+  nothing is replaced. 200 classes × 150, 128 px JPEGs, 1 variant.
+- **Layout:** ours (`images/<wnid>/<stem>_v0.jpg`, `metadata.jsonl` with his camera settings as our camera rows),
+  his `index_train.csv` rows and values kept (e.g. `capture: vizwiz_style`) with paths rewritten for the data
+  root, and `imported.json` (where from, his CSV's sha256). A set of ours already there is kept as `<set>_ours/`.
+- **Pipeline:** `generate` won't write into a set with `imported.json`, even with `--force` (it would otherwise
+  rewrite `metadata.jsonl` / `index_train.csv` with our sampled cameras); realism and label_check run on his images.
+- **Where:** `generation/gan/import_sets.py`, `generation/gan/generate.py`, `generation/gan/common.py` (`IMPORTED`).
+
 ---
 
 ## 4. Repo structure and configs

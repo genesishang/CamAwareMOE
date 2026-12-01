@@ -556,20 +556,40 @@ test("Experiments → Check data runs the data check and starts nothing", async 
   assert.equal(launched().length, 0);
 });
 
-test("Experiments → Run all starts the batch when the data is ready", async (t) => {
+test("Experiments → Run all → All experiments starts the batch when the data is ready", async (t) => {
   const { ui, launched } = await openExperiments(t, expRemote("", 0));
   ui.stdin.write("2");
+  await tick(200);
+  assert.match(ui.lastFrame()!, /Run all: which experiments\?/);
+  ui.stdin.write("1"); // All experiments
   await tick(250);
   ui.stdin.write("y");
   await tick(250);
   const [launch] = launched();
   assert.ok(launch && launch.remote.includes("-s exp") && launch.remote.includes("remote_experiments.sh"));
-  assert.ok(!launch.remote.includes("--skip-missing"));
+  assert.ok(!launch.remote.includes("--skip-missing") && !launch.remote.includes("--one-seed"));
+});
+
+test("Experiments → Run all → Baselines only checks and runs just the one-seed experiments", async (t) => {
+  // The full check reports missing data; the one-seed check doesn't, so the baselines still start.
+  const { ui, calls, launched } = await openExperiments(t, expRemote("", 3, (c) =>
+    c.remote.includes("run_all --check --one-seed") ? { code: 0, output: "  ready  r50_asis\n" } : undefined));
+  ui.stdin.write("2");
+  await tick(200);
+  ui.stdin.write("2"); // Baselines only
+  await tick(250);
+  assert.ok(calls.some((c) => c.remote.includes("run_all --check --one-seed")));
+  assert.match(ui.lastFrame()!, /Start the one-seed baselines in tmux session 'exp'/);
+  ui.stdin.write("y");
+  await tick(250);
+  assert.ok(launched()[0]?.remote.includes("remote_experiments.sh --one-seed"));
 });
 
 test("Experiments → Run all stops when data is missing", async (t) => {
   const { ui, launched } = await openExperiments(t, expRemote("", 3));
   ui.stdin.write("2");
+  await tick(200);
+  ui.stdin.write("1");
   await tick(250);
   assert.match(ui.lastFrame()!, /missing data/);
   assert.equal(launched().length, 0);
@@ -620,6 +640,8 @@ test("Experiments sees a finished batch whose window is still open", async (t) =
   const { ui, calls, launched } = await openExperiments(t, expRemote("EXP_SESSION\n", 0));
   assert.match(ui.lastFrame()!, /batch: finished, window open/);
   ui.stdin.write("2"); // Run all: the finished window is closed, then a new batch starts
+  await tick(200);
+  ui.stdin.write("1"); // All experiments
   await tick(250);
   ui.stdin.write("y");
   await tick(250);
@@ -630,6 +652,8 @@ test("Experiments sees a finished batch whose window is still open", async (t) =
 test("Experiments warns before training while a generation run is using the GPU", async (t) => {
   const { ui, launched } = await openExperiments(t, expRemote("GEN_SESSION\nGEN_ACTIVE\n", 0));
   ui.stdin.write("2");
+  await tick(200);
+  ui.stdin.write("1");
   await tick(200);
   assert.match(ui.lastFrame()!, /generation run is using the GPU/);
   ui.stdin.write("n");
@@ -963,6 +987,8 @@ test("Experiments and Full run warn while a GAN/diffusion run is using the GPU",
   const exp = await openExperiments(t, expRemote("GAN_SESSION\nGAN_ACTIVE\n", 0));
   exp.ui.stdin.write("2");
   await tick(200);
+  exp.ui.stdin.write("1"); // All experiments
+  await tick(200);
   assert.match(exp.ui.lastFrame()!, /GAN\/diffusion run is using the GPU/);
 
   const { runner } = fakeRunner(true, () => ({ code: 0, output: "GAN_ACTIVE\n" }));
@@ -1168,14 +1194,16 @@ async function openBaselines(t: TestContext, respond: (c: Call) => Result) {
   const { runner, calls } = fakeRunner(true, respond);
   const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
   await tick();
-  ui.stdin.write("b");
+  ui.stdin.write("p"); // Experiments
+  await tick(200);
+  ui.stdin.write("6"); // Tiny ImageNet baselines
   await tick(200);
   return { ui, calls, launched: () => calls.filter((c) => c.remote.includes("tmux new-session")) };
 }
 
 test("Baselines → Build index runs baselines.index on the ImageNet-ES copy there is", async (t) => {
   const { ui, calls } = await openBaselines(t, baseRemote({ esFull: false, es256: true, index: false }));
-  assert.match(ui.lastFrame()!, /Baselines \(plan: not running\)/);
+  assert.match(ui.lastFrame()!, /Tiny ImageNet baselines \(plan: not running\)/);
   ui.stdin.write("1");
   await tick(250);
   const run = calls.find((c) => c.remote.includes("-m baselines.index"));

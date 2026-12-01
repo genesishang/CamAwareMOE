@@ -251,6 +251,18 @@ folder) with the run's own model
 same photos as the diffusion versions' sets and Genesis's own GAN sets, so all of them compare directly
 (EXPERIMENT_CHOICES.md 3.11, 3.13). Quick check on CPU: `uv run pytest tests/test_gan.py tests/test_diffusion.py`.
 
+**The GAN sets we use are Genesis's** (EXPERIMENT_CHOICES.md 3.16). His three folders (`synth_es_manual`,
+`synth_es_auto`, `synth_vizwiz`) go in place of our parts 0, 1 and 2, in our layout, after a check that they are
+the same photos and labels as our part rule picks; a set of ours already there is kept as `<set>_ours/`:
+
+```bash
+rsync -av -e 'ssh -p 8092' --exclude .DS_Store gan_images/ USER@HOST:diffusion/data/genesis_gan/   # from the Mac
+uv run python -m generation.gan.import_sets --from genesis_gan                                    # on the 5090
+```
+
+`generate` then leaves those sets alone (`imported.json`), even with `--force`, so the pipeline (and Start all four)
+runs realism and the label check on his images. To go back to ours, delete the set and rename its `_ours` copy.
+
 ### Diffusion versions of the GANs
 
 To compare GAN vs diffusion with everything else fixed (Genesis's note "Diffusion versions of our GAN pipelines";
@@ -344,7 +356,7 @@ sbatch scripts/slurm_cls.sh --extra synthetic/gan_es_v2,synthetic/cyclegan_vizwi
 uv run python -m baselines.wise_ft --ckpt <run>/best.pt       # blend with the pretrained weights
 ```
 
-In the remote UI: **Baselines** (`b`) builds the index, runs the plan in tmux (`scripts/remote_baselines.sh`) and
+In the remote UI: **Experiments** (`p`) → **Tiny ImageNet baselines** builds the index, runs the plan in tmux (`scripts/remote_baselines.sh`) and
 copies the table back.
 
 | Module | What it does |

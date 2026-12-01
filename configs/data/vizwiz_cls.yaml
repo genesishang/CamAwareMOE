@@ -3,4 +3,4 @@
 kind: vizwiz_cls
 images: vizwiz/images
 ground_truth: vizwiz/classification/ground_truth.json
-breakdowns: [flaws]             # accuracy per quality flag (BLR, DRK, BRT, FRM, OBS, ROT, OTH, NON)
+breakdowns: [flaws]             # accuracy per quality flag (BLR, DRK, BRT, FRM, OBS, ROT, OTH, NON; unknown = no flags)

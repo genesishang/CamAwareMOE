@@ -281,3 +281,86 @@ def test_micro_batch_isnt_part_of_the_model_settings():
     assert cfg["train"]["micro_batch"] == 16 and cfg["train"]["batch_size"] == 64
     other = {**cfg, "train": {**cfg["train"], "micro_batch": 4}}
     assert train_settings(cfg) == train_settings(other)
+
+
+def _genesis_set(folder, rows, source, manual=None):
+    """One of Genesis's GAN set folders: <wnid>/<stem>[_v0].jpg + index_train.csv in his columns."""
+    camera = manual is not None
+    base = ["path", "wnid", "label", "role", "source"]
+    cols = base + (["has_settings", "capture", "light", "iso", "shutter", "aperture"] if camera
+                   else ["capture", "has_settings"])
+    out = []
+    for i, r in enumerate(rows.itertuples()):
+        stem = r.path.rsplit("/", 1)[1].rsplit(".", 1)[0]
+        name = f"{stem}_v0.jpg" if camera else f"{stem}.jpg"
+        img(folder / r.wnid / name, 900 + i)
+        row = {"path": f"data/{folder.name}/{r.wnid}/{name}", "wnid": r.wnid, "label": r.label, "role": "train",
+               "source": source, "has_settings": bool(manual), "capture": "vizwiz_style"}
+        if camera:
+            row.update(capture="manual" if manual else "auto", light="l5" if i % 2 else "l1",
+                       iso=800 if manual else "", shutter=0.05 if manual else "", aperture=13.0 if manual else "")
+        out.append(row)
+    with open(folder / "index_train.csv", "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=cols)
+        w.writeheader()
+        w.writerows(out)
+
+
+def test_import_genesis_sets_replaces_ours(diff_root, tmp_path):
+    from baselines.data import read_index
+    from generation.gan import generate
+    from generation.gan.import_sets import import_set
+
+    train = read_index("tiny_imagenet")
+    train = train[train.role == "train"].reset_index(drop=True)
+    train["path"] = [p.replace(str(diff_root) + "/", "") for p in train.path]
+    his = tmp_path / "his"
+    _genesis_set(his / "synth_es_manual", genesis_part(train, 3, 0), "gan_es", manual=True)
+    _genesis_set(his / "synth_es_auto", genesis_part(train, 3, 1), "gan_es", manual=False)
+    _genesis_set(his / "synth_vizwiz", genesis_part(train, 3, 2), "gan_vizwiz")
+    gan1, gan2 = "configs/generate/gan_es_v2.yaml", "configs/generate/cyclegan_vizwiz.yaml"
+
+    # A set of ours is already there: kept as <set>_ours.
+    p0 = set_dir(diff_root, "gan_es_v2_pc3_p0")
+    img(p0 / "images/x/ours_v0.jpg", 1)
+    (p0 / "metadata.jsonl").write_text("{}\n")
+
+    # The wrong photos (part 1's as part 0) or the wrong cameras: refused, nothing replaced.
+    with pytest.raises(SystemExit, match="not the same photos"):
+        import_set(his / "synth_es_auto", gan1, 0, "auto", per_class=3)
+    with pytest.raises(SystemExit, match="capture"):
+        import_set(his / "synth_es_auto", gan1, 0, "grid", per_class=3)
+    with pytest.raises(SystemExit, match="source"):
+        import_set(his / "synth_vizwiz", gan1, 2, "grid", per_class=3)
+    assert (p0 / "images/x/ours_v0.jpg").exists() and not (p0 / "imported.json").exists()
+
+    for name, cfg, part, settings in (("synth_es_manual", gan1, 0, "grid"), ("synth_es_auto", gan1, 1, "auto"),
+                                      ("synth_vizwiz", gan2, 2, None)):
+        dest = import_set(his / name, cfg, part, settings, per_class=3)
+        expect = genesis_part(train, 3, part)
+        rows = read_jsonl(dest / "metadata.jsonl")
+        assert len(rows) == 9 and all((dest / r["file"]).exists() for r in rows)
+        assert {r["source_id"] for r in rows} == {"tiny:" + p.rsplit("/", 1)[1][:-5] for p in expect.path}
+        assert all(r["file"] == f"images/{r['wnid']}/{r['id']}.jpg" and r["id"].endswith("_v0") for r in rows)
+        index = pd.read_csv(dest / "index_train.csv")
+        assert len(index) == 9 and all((diff_root / p).exists() for p in index.path)    # paths for this data root
+        assert set(index.source) == {"gan_vizwiz" if name == "synth_vizwiz" else "gan_es"}
+        assert json.loads((dest / "imported.json").read_text())["folder"] == name
+
+    manual = read_jsonl(set_dir(diff_root, "gan_es_v2_pc3_p0") / "metadata.jsonl")
+    assert {(r["camera"]["mode"], r["camera"]["iso"], r["camera"]["shutter_s"]) for r in manual} == {
+        ("param_control", 800, 0.05)}
+    auto = read_jsonl(set_dir(diff_root, "gan_es_v2_pc3_p1") / "metadata.jsonl")
+    assert {r["camera"]["mode"] for r in auto} == {"auto_exposure"} and {r["camera"]["iso"] for r in auto} == {None}
+    viz = pd.read_csv(set_dir(diff_root, "cyclegan_vizwiz_v1_pc3_p2") / "index_train.csv")
+    assert set(viz.capture) == {"vizwiz_style"}                             # his values kept
+    assert (set_dir(diff_root, "gan_es_v2_pc3_p0_ours") / "images/x/ours_v0.jpg").exists()
+
+    # generate leaves an imported set alone, even with --force (no model needed: it stops before loading one).
+    before = (p0 / "metadata.jsonl").read_text()
+    generate.main(["--config", gan1, "--per-class", "3", "--part", "0", "--settings", "grid", "--force"])
+    assert (p0 / "metadata.jsonl").read_text() == before
+    # Already imported: skipped; --force imports again (ours stay kept).
+    import_set(his / "synth_es_manual", gan1, 0, "grid", per_class=3)
+    import_set(his / "synth_es_manual", gan1, 0, "grid", per_class=3, force=True)
+    assert (set_dir(diff_root, "gan_es_v2_pc3_p0_ours") / "metadata.jsonl").read_text() == "{}\n"

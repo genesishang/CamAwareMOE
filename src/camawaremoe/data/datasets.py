@@ -139,7 +139,9 @@ def vizwiz_cls_items(cfg, split):
     for name, entry in sorted(json.loads(truth.read_text()).items()):
         split_dir = name.split("_")[1]  # VizWiz_val_00005256.jpg -> val
         labels = [our_label(i) for i in entry["labels"]]
-        flaws = [k for k, flagged in entry["flaws"].items() if flagged]
+        # Some photos have no quality flags ("flaws": null): "unknown", as baselines/index.py does, not "no flaws".
+        flags = entry.get("flaws")
+        flaws = ["unknown"] if flags is None else [k for k, flagged in flags.items() if flagged]
         items.append(Item(images / split_dir / name, labels, {"flaws": flaws}))
     missing = [it.path.name for it in items if not it.path.exists()]
     if missing:

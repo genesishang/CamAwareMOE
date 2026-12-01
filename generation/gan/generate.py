@@ -51,6 +51,7 @@ from camawaremoe.utils.paths import resolve_data_path
 
 from .amp import Precision
 from .common import (
+    IMPORTED,
     add_part_args,
     apply_part_args,
     checkpoint,
@@ -219,6 +220,10 @@ def main(argv=None):
 
     cfg = apply_part_args(load_gan_config(args.config), args)
     out = images_dir(cfg)
+    if (out / IMPORTED).exists():
+        print(f"{out} holds Genesis's images ({IMPORTED}, from python -m generation.gan.import_sets): nothing to "
+              "generate, even with --force. To make ours there, delete it (or rename it back from its _ours copy).")
+        return
     ckpt = resolve_checkpoint(cfg, args.checkpoint)
     if ckpt == checkpoint(cfg) and ckpt.exists() and not done_marker(cfg).exists():
         sys.exit(f"{checkpoint(cfg)} is from a training that was stopped before it finished: train again "

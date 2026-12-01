@@ -252,6 +252,44 @@ async function attachWindow(ctx: Ctx, session: string, label: string, after = "D
   if (after) ctx.print(after, "info");
 }
 
+/** Experiments → Tiny ImageNet baselines (was the top-level Baselines menu): build the index, run the plan, stop,
+ * results. */
+async function baselinesMenu(ctx: Ctx, j: Jobs): Promise<void> {
+  const state = j.baseActive ? "running" : j.baseSession ? "finished, window open" : "not running";
+  const choice = await ctx.choose(`Tiny ImageNet baselines (plan: ${state}): what should it do?`, [
+    { label: "Build index", value: "index", hint: "the splits every baseline reads; once, after the downloads" },
+    { label: "Run the plan", value: "plan", hint: j.baseActive ? "already running" : "train and test every baseline, then the table (tmux; resumable)" },
+    { label: "Stop", value: "stop", hint: j.baseActive ? "end the plan; finished runs are kept" : j.baseSession ? "close the finished plan's window" : "nothing running" },
+    { label: "Results", value: "results", hint: "rebuild the table, copy it to your Mac, show it" },
+  ]);
+  if (choice === null) return;
+  if (choice === "index") {
+    if (j.baseActive) {
+      ctx.print("The plan is running: rebuilding its index now would change the files under it. Stop it first.", "warn");
+      return;
+    }
+    await buildBaselinesIndex(ctx);
+  } else if (choice === "plan") {
+    await startBaselines(ctx, j);
+  } else if (choice === "stop") {
+    if (!j.baseSession) {
+      ctx.print("The baselines plan isn't running.", "info");
+      return;
+    }
+    const question = j.baseActive
+      ? "Stop the baselines plan? (Finished runs are kept; Run the plan resumes. The step in progress starts over.)"
+      : "The plan has finished. Close its window? (Attach (a) first to read its outcome.)";
+    if (!(await ctx.confirm(question))) return;
+    const r = await ctx.remote(
+      `tmux send-keys -t ${BASE_SESSION} C-c; sleep ${j.baseActive ? 5 : 1}; tmux kill-session -t ${BASE_SESSION} 2>/dev/null; true`,
+      { cd: false, display: `stop tmux session '${BASE_SESSION}'` },
+    );
+    if (r.code === 0) ctx.print(j.baseActive ? "Stopped." : "Closed.", "ok");
+  } else {
+    await baselineResults(ctx);
+  }
+}
+
 async function attachExperiments(ctx: Ctx): Promise<void> {
   await attachWindow(ctx, EXP_SESSION, "the experiments");
 }
@@ -1336,7 +1374,7 @@ export const ACTIONS: Action[] = [
         if (!windows) return;
         if (!windows.length) {
           ctx.print(first
-            ? "Nothing is open on the remote. Start something with Full run (f), Generation (n), Experiments (p), Baselines (b) or Datasets (w)."
+            ? "Nothing is open on the remote. Start something with Full run (f), Generation (n), Experiments (p) or Datasets (w)."
             : "Nothing is open on the remote any more.", "info");
           return;
         }
@@ -1458,10 +1496,13 @@ export const ACTIONS: Action[] = [
       `Run all: checks the data, then trains and scores every experiment in a tmux session named '${EXP_SESSION}'`,
       "(survives logout), then writes results/summary.csv. Expect a day or more for the full set.",
       "Re-running resumes: finished runs are skipped, a stopped one continues from its last epoch.",
+      "Run all asks: All experiments, or Baselines only (the one-seed as-is r50 / r152 / mobilenet; minutes).",
       "Run what's ready: the same, skipping experiments whose data is missing.",
       "Attach (a) shows the batch, or a finished batch's outcome (detach: ←, or Ctrl+b then d). Stop ends it",
       "(progress is kept) or closes a finished batch's window. Report only rebuilds the report from",
       "the runs so far and copies results/summary.csv to your Mac. The numbers never change meaning.",
+      "Tiny ImageNet baselines (was the Baselines menu): the MobileNet plan (baselines/): Build index (the splits the",
+      `Tiny-class sets need too), Run the plan (tmux session '${BASE_SESSION}'; resumable), Stop, Results (table to your Mac).`,
     ],
     async run(ctx) {
       const j = await jobs(ctx);
@@ -1472,6 +1513,7 @@ export const ACTIONS: Action[] = [
         { label: "Run what's ready", value: "ready", hint: j.expActive ? "a batch is already running" : "the same, skipping experiments missing data" },
         { label: "Stop", value: "stop", hint: j.expActive ? "end the batch; finished runs are kept" : j.expSession ? "close the finished batch's window" : "nothing running" },
         { label: "Report only", value: "report", hint: "rebuild results/summary.csv and copy it to your Mac" },
+        { label: "Tiny ImageNet baselines", value: "tiny", hint: `MobileNet baselines plan: build index, run, stop, results (plan: ${j.baseActive ? "running" : j.baseSession ? "finished" : "not running"})` },
       ]);
       if (choice === null) return;
       if (choice === "check") {
@@ -1492,13 +1534,24 @@ export const ACTIONS: Action[] = [
         if (r.code === 0) ctx.print(j.expActive ? "Stopped." : "Closed.", "ok");
       } else if (choice === "report") {
         await fetchReport(ctx);
+      } else if (choice === "tiny") {
+        await baselinesMenu(ctx, j);
       } else {
         if (j.expActive) {
           ctx.print("A batch is already running. Watch it with Attach (a), or Stop (4) it first.", "warn");
           return;
         }
+        let which = "";
+        if (choice === "all") {
+          const pick = await ctx.choose("Run all: which experiments?", [
+            { label: "All experiments", value: "all", hint: "every experiment, every seed (a day or more)" },
+            { label: "Baselines only (as-is, 1 seed)", value: "one", hint: "r50_asis, r152_asis, mobilenet_asis: no training, minutes" },
+          ]);
+          if (pick === null) return;
+          if (pick === "one") which = " --one-seed";
+        }
         if (!(await gpuFree(ctx, ["generation", "gan", "baselines"], "Experiments"))) return;
-        const check = await ctx.remote(`${RUN_ALL} --check`, { tty: true, display: "check the data" });
+        const check = await ctx.remote(`${RUN_ALL} --check${which}`, { tty: true, display: "check the data" });
         if (check.code === 130) return; // cancelled with Esc
         if (check.code === MISSING_DATA && choice === "all") {
           ctx.print("Some experiments are missing data (above). Get it via Datasets / Filter, or choose Run what's ready.", "warn");
@@ -1508,72 +1561,21 @@ export const ACTIONS: Action[] = [
           ctx.print(`The data check failed (exit ${check.code}, above). Sync code (y), then try again.`, "error");
           return;
         }
-        if (!(await ctx.confirm(`Start the experiments in tmux session '${EXP_SESSION}'? (can take a day or more)`))) return;
+        const what = which ? "the one-seed baselines" : "the experiments";
+        if (!(await ctx.confirm(`Start ${what} in tmux session '${EXP_SESSION}'?${which ? "" : " (can take a day or more)"}`))) return;
         if (j.expSession) {
           // The last batch's window, kept open so its outcome could be read.
           const k = await ctx.remote(`tmux kill-session -t ${EXP_SESSION}`, { cd: false, quiet: true });
           if (k.code !== 0) return;
           ctx.print("Closed the finished batch's window.", "info");
         }
-        const launch = `bash scripts/remote_experiments.sh${choice === "ready" ? " --skip-missing" : ""}`;
+        const launch = `bash scripts/remote_experiments.sh${choice === "ready" ? " --skip-missing" : which}`;
         const r = await ctx.remote(`tmux new-session -d -s ${EXP_SESSION} -c "$PWD" ${q(launch)}`, {
           display: `tmux new-session -d -s ${EXP_SESSION} '${launch}'`,
         });
         if (r.code !== 0) return;
         ctx.print("Started. You can quit this UI: the experiments keep going on the remote.", "ok");
         await attachExperiments(ctx);
-      }
-    },
-  },
-  {
-    id: "baselines", key: "b", label: "Baselines", needsConnection: true,
-    summary: "MobileNet baselines on the Tiny ImageNet classes: build the index, run the plan, get the table",
-    help: [
-      "The Tiny ImageNet baselines (baselines/, README \"Baselines\"): plain MobileNetV3 on Tiny ImageNet with",
-      "hand-coded damage plus real ImageNet-ES photos, tested on ES-test and VizWiz (55 shared classes).",
-      "Build index: the fixed splits (python -m baselines.index), once, after ImageNet-ES, Tiny ImageNet and",
-      "VizWiz are downloaded (Datasets, w); picks the full or 256 px ImageNet-ES copy.",
-      `Run the plan: scripts/baselines_plan.sh in tmux session '${BASE_SESSION}' (survives logout): pretrained only,`,
-      "then clean / mixed / flaws / camera x 3 seeds, trained and tested, then ES-test manual, then the table.",
-      "Everything, train + test only, or the manual tests only; 1-3 models at a time (it suggests a number from the",
-      "CPU cores; the results are the same). Re-running skips finished steps.",
-      "Stop ends it (finished runs are kept). Results rebuilds the table on the remote, copies it to your local",
-      "data folder (runs/baselines/), shows it and lists failed steps. Uses the GPU: it warns about other GPU jobs.",
-    ],
-    async run(ctx) {
-      const j = await jobs(ctx);
-      const state = j.baseActive ? "running" : j.baseSession ? "finished, window open" : "not running";
-      const choice = await ctx.choose(`Baselines (plan: ${state}): what should it do?`, [
-        { label: "Build index", value: "index", hint: "the splits every baseline reads; once, after the downloads" },
-        { label: "Run the plan", value: "plan", hint: j.baseActive ? "already running" : "train and test every baseline, then the table (tmux; resumable)" },
-        { label: "Stop", value: "stop", hint: j.baseActive ? "end the plan; finished runs are kept" : j.baseSession ? "close the finished plan's window" : "nothing running" },
-        { label: "Results", value: "results", hint: "rebuild the table, copy it to your Mac, show it" },
-      ]);
-      if (choice === null) return;
-      if (choice === "index") {
-        if (j.baseActive) {
-          ctx.print("The plan is running: rebuilding its index now would change the files under it. Stop it first.", "warn");
-          return;
-        }
-        await buildBaselinesIndex(ctx);
-      } else if (choice === "plan") {
-        await startBaselines(ctx, j);
-      } else if (choice === "stop") {
-        if (!j.baseSession) {
-          ctx.print("The baselines plan isn't running.", "info");
-          return;
-        }
-        const question = j.baseActive
-          ? "Stop the baselines plan? (Finished runs are kept; Run the plan resumes. The step in progress starts over.)"
-          : "The plan has finished. Close its window? (Attach (a) first to read its outcome.)";
-        if (!(await ctx.confirm(question))) return;
-        const r = await ctx.remote(
-          `tmux send-keys -t ${BASE_SESSION} C-c; sleep ${j.baseActive ? 5 : 1}; tmux kill-session -t ${BASE_SESSION} 2>/dev/null; true`,
-          { cd: false, display: `stop tmux session '${BASE_SESSION}'` },
-        );
-        if (r.code === 0) ctx.print(j.baseActive ? "Stopped." : "Closed.", "ok");
-      } else {
-        await baselineResults(ctx);
       }
     },
   },

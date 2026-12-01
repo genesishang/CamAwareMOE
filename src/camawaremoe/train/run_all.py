@@ -6,6 +6,7 @@ another, then write the report.
     python -m camawaremoe.train.run_all --dry-run       # show the plan, run nothing
     python -m camawaremoe.train.run_all --experiments r50_asis r50_ft_i2i
     python -m camawaremoe.train.run_all --skip-missing  # run only experiments whose data is all there
+    python -m camawaremoe.train.run_all --one-seed      # only the one-seed baselines (as-is: r50, r152, mobilenet)
     python -m camawaremoe.train.run_all --experiments r50_ft_i2i --force   # delete its runs, redo them
     python -m camawaremoe.train.run_all --limit-batches 2   # quick check: runs go to runs_quick/
 
@@ -145,6 +146,8 @@ def main(argv=None):
     p.add_argument("--check", action="store_true", help="only check that the data is there")
     p.add_argument("--dry-run", action="store_true", help="check the data and show the plan; run nothing")
     p.add_argument("--skip-missing", action="store_true", help="run only the experiments whose data is all there")
+    p.add_argument("--one-seed", action="store_true",
+                   help="only the experiments with a single seed (the as-is baselines); the data check covers only them")
     p.add_argument("--device", help="cuda, mps or cpu (default: the best available)")
     p.add_argument("--runs", help="runs folder (default: <data root>/runs; runs_quick with --limit-batches)")
     p.add_argument("--out", help="report CSV (default: results/summary.csv; <runs>/summary.csv with --limit-batches)")
@@ -167,6 +170,12 @@ def batch(args, runs_root, out, log):
     if args.limit_batches is not None:
         log(f"Quick check ({args.limit_batches} batches per epoch): runs in {runs_root}, report to {out}")
     cfgs = load_all(args.experiments)
+    if args.one_seed:
+        cfgs = {n: c for n, c in cfgs.items() if len(c["seeds"]) == 1}
+        if not cfgs:
+            log("No one-seed experiments to run (--one-seed).")
+            return 0
+        log(f"One-seed experiments only: {', '.join(cfgs)}")
     if args.force and not (args.check or args.dry_run):
         for name, cfg in cfgs.items():
             for seed in cfg["seeds"]:

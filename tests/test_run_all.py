@@ -127,3 +127,15 @@ def test_unknown_experiment_names_are_refused():
 def test_order_names_real_experiments():
     available = {p.stem for p in run_all.EXPERIMENTS_DIR.glob("*.yaml")}
     assert set(run_all.ORDER) <= available   # a typo would silently move an experiment to the end
+
+
+def test_one_seed_runs_only_the_baselines_and_ignores_others_missing_data(fake_data, monkeypatch, capsys):
+    use(monkeypatch, experiment("asis", 0), experiment("ft", 1, MISSING, seeds=(0, 1, 2)))
+    assert run_all.main(["--check"]) == run_all.MISSING_DATA           # ft's data is missing...
+    assert run_all.main(["--one-seed", "--dry-run"]) == 0              # ...but the baselines don't need it
+    assert "1 experiment(s), 1 run(s), in this order: asis" in capsys.readouterr().out
+
+
+def test_one_seed_experiments_are_the_as_is_ones():
+    one = [n for n, c in run_all.load_all().items() if len(c["seeds"]) == 1]
+    assert one == ["r50_asis", "r152_asis", "mobilenet_asis"]

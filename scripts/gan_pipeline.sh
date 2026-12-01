@@ -9,7 +9,8 @@
 # eval_per_setting{_G_epochNN}.csv, extra_checks{...}.json, settings_scatter{...}.png; also check_pairs.png and
 # strength_sweep.png), and generate skips images already on disk, so re-running picks up where it stopped.
 # Training (a new model) deletes the old check results, so they're always redone for it. A training stopped
-# midway starts again from scratch (no resume).
+# midway starts again from scratch (no resume). A set holding Genesis's images (imported.json, from
+# python -m generation.gan.import_sets) is never generated into, even with --force: realism and label_check run on his.
 # Usage: scripts/gan_pipeline.sh [--force] [--train-only] [--per-class N --part K] [--settings S] [CONFIG]
 #                                                         (default configs/generate/gan_es_v2.yaml)
 #        --force       retrains from scratch and remakes every image (replaces the model and images)

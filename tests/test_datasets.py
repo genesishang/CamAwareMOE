@@ -65,6 +65,20 @@ def test_vizwiz_cls_keeps_every_label_and_flag(fake_data):
         items(VIZWIZ, "train")
 
 
+def test_vizwiz_cls_photo_without_flags_is_unknown(fake_data):
+    from camawaremoe.eval.evaluate import groups
+
+    gt_path = fake_data["root"] / "vizwiz/classification/ground_truth.json"
+    gt = json.loads(gt_path.read_text())
+    name = sorted(gt)[0]
+    gt[name]["flaws"] = None                           # some real photos have no quality flags
+    gt_path.write_text(json.dumps(gt))
+    vizwiz = items(VIZWIZ, "test")
+    assert len(vizwiz) == 6                            # still scored
+    assert vizwiz[0].meta["flaws"] == ["unknown"]      # its own breakdown group, not "no flaws"
+    assert list(groups(vizwiz[0].meta, ["flaws"])) == ["flaws=unknown"]
+
+
 def test_vizwiz_cls_refuses_when_images_are_missing(fake_data):
     next((fake_data["root"] / "vizwiz/images/test").glob("*.jpg")).unlink()
     with pytest.raises(FileNotFoundError, match="1 VizWiz-Classification images missing"):

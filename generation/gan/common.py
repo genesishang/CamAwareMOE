@@ -92,6 +92,9 @@ def snapshots(cfg):
     return sorted(model_dir(cfg).glob("G_epoch*.pt"))
 
 
+# In a set folder: the set holds Genesis's images (generation.gan.import_sets), so generate leaves it alone.
+IMPORTED = "imported.json"
+
 # What the checks write in model/ about one trained model (per checkpoint: '' or '_G_epochNN' in the name). Training
 # deletes them: scripts/gan_pipeline.sh skips a check whose file exists, so an old model's result mustn't pass for a
 # new one's. check_pairs.png isn't among them: it checks the data, not the model.

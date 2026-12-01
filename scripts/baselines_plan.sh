@@ -2,7 +2,7 @@
 # The MobileNet baseline plan (results/mobilenet_baselines/), in priority order. Each step logs to
 # <data root>/runs/baselines/logs/<name>.log; if a step fails the next one still runs; the table is
 # rebuilt at the end. Needs the index: uv run python -m baselines.index (once). The remote UI's
-# Baselines → Run the plan starts it in tmux (scripts/remote_baselines.sh).
+# Experiments → Tiny ImageNet baselines → Run the plan starts it in tmux (scripts/remote_baselines.sh).
 #
 #     nohup scripts/baselines_plan.sh > baselines_plan.log 2>&1 &
 #     JOBS=3 scripts/baselines_plan.sh            # 3 models at a time (see below)
