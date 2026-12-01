@@ -1232,7 +1232,7 @@ test("Baselines → Run the plan starts the chosen part in tmux session 'baselin
   ui.stdin.write("2"); // Run the plan
   await tick(250);
   assert.match(ui.lastFrame()!, /Run which part of the plan\?/);
-  ui.stdin.write("2"); // Train + test only
+  ui.stdin.write("3"); // Train + test only
   await tick(250);
   assert.match(ui.lastFrame()!, /How many models at once\?/);
   ui.stdin.write("1"); // 1 at a time (recommended: core count unknown)
@@ -1243,6 +1243,33 @@ test("Baselines → Run the plan starts the chosen part in tmux session 'baselin
   await tick(250);
   const [launch] = launched();
   assert.ok(launch && launch.remote.includes("-s baselines ") && launch.remote.includes("STEPS=train JOBS=1 bash scripts/remote_baselines.sh"));
+});
+
+test("Baselines → Run the plan: Everything + optional rows adds OPTIONAL=1", async (t) => {
+  const { ui, launched } = await openBaselines(t, baseRemote());
+  ui.stdin.write("2"); // Run the plan
+  await tick(250);
+  ui.stdin.write("2"); // Everything + optional rows
+  await tick(250);
+  ui.stdin.write("1");
+  await tick(250);
+  ui.stdin.write("y");
+  await tick(250);
+  assert.ok(launched()[0]?.remote.includes("env STEPS=train,manual OPTIONAL=1 JOBS=1 bash scripts/remote_baselines.sh"));
+});
+
+test("Experiments → MoE benchmarks says they're coming soon and runs nothing", async (t) => {
+  const { runner, calls } = fakeRunner(true, baseRemote());
+  const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
+  await tick();
+  ui.stdin.write("p"); // Experiments
+  await tick(200);
+  assert.match(ui.lastFrame()!, /MoE benchmarks/);
+  const before = calls.length;
+  ui.stdin.write("7"); // MoE benchmarks
+  await tick(200);
+  assert.match(ui.lastFrame()!, /coming soon/);
+  assert.ok(calls.slice(before).every((c) => !c.remote.includes("tmux new-session")));
 });
 
 test("Baselines → Run the plan suggests 3 at a time on a big machine, and 1 while a GAN runs", async (t) => {

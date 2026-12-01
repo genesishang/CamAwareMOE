@@ -319,7 +319,7 @@ async function openWindows(ctx: Ctx): Promise<OpenWindow[] | null> {
   return sessions.map((session): OpenWindow => {
     if (session === SESSION) return { session, label: "FLUX generation (full run / top-up)", running: j.genActive };
     if (session === EXP_SESSION) return { session, label: "Experiments", running: j.expActive };
-    if (session === BASE_SESSION) return { session, label: "Baselines (MobileNet plan)", running: j.baseActive };
+    if (session === BASE_SESSION) return { session, label: "Baselines (experiment table)", running: j.baseActive };
     const gan = gans.get(session);
     if (gan) return { session, label: `${generatorKind(gan.name)}: ${gan.name}`, running: gan.running };
     const ds = DATASETS.find((d) => d.session === session);
@@ -1002,11 +1002,18 @@ export function suggestedBaselineJobs(cores: number, gpuBusy: boolean): number {
   return cores >= 24 ? 3 : cores >= 12 ? 2 : 1;
 }
 
+/** What Run the plan runs: env settings for scripts/baselines_plan.sh (the experiment table, EXPERIMENT_CHOICES.md 12). */
 export const BASELINE_PARTS: Choice[] = [
-  { label: "Everything", value: "train,manual", hint: "pretrained, 4 modes x 3 seeds (train + test), then ES-test manual, the table" },
-  { label: "Train + test only", value: "train", hint: "skips the ES-test manual tests (54,000 photos per model)" },
-  { label: "ES-test manual only", value: "manual", hint: "for the models already trained" },
+  { label: "Everything", value: "STEPS=train,manual", hint: "rows 1-7, 11, 12 (x 3 seeds): train + test, then ES-test manual, the table" },
+  { label: "Everything + optional rows", value: "STEPS=train,manual OPTIONAL=1", hint: "also rows 10 (one synthetic part each) and 13 (AugMix, ResNet-152 / MobileNet)" },
+  { label: "Train + test only", value: "STEPS=train", hint: "skips the ES-test manual tests (54,000 photos per model)" },
+  { label: "ES-test manual only", value: "STEPS=manual", hint: "for the models already trained" },
 ];
+
+/** Experiments → MoE benchmarks, until the MoE is built. */
+export const MOE_COMING_SOON = "MoE benchmarks: coming soon. The MoE trains next to the baselines on the same data: " +
+  "2d (real only), 3d (+ GAN set), 4d (+ diffusion set), then 8 (fixed equal gates) and 9 (no quality labels) on the " +
+  "best of those. Nothing to run yet: the MoE model isn't built.";
 
 /** Baselines → Run the plan: scripts/remote_baselines.sh (the plan, resumable) in tmux 'baselines', then attach. */
 async function startBaselines(ctx: Ctx, j: Jobs): Promise<void> {
@@ -1043,7 +1050,7 @@ async function startBaselines(ctx: Ctx, j: Jobs): Promise<void> {
     if (k.code !== 0) return;
     ctx.print("Closed the finished plan's window.", "info");
   }
-  const launch = `env STEPS=${steps} JOBS=${parallel} bash scripts/remote_baselines.sh`;
+  const launch = `env ${steps} JOBS=${parallel} bash scripts/remote_baselines.sh`;
   const r = await ctx.remote(`tmux new-session -d -s ${BASE_SESSION} -c "$PWD" ${q(launch)}`, {
     display: `tmux new-session -d -s ${BASE_SESSION} '${launch}'`,
   });
@@ -1501,8 +1508,10 @@ export const ACTIONS: Action[] = [
       "Attach (a) shows the batch, or a finished batch's outcome (detach: ←, or Ctrl+b then d). Stop ends it",
       "(progress is kept) or closes a finished batch's window. Report only rebuilds the report from",
       "the runs so far and copies results/summary.csv to your Mac. The numbers never change meaning.",
-      "Tiny ImageNet baselines (was the Baselines menu): the MobileNet plan (baselines/): Build index (the splits the",
-      `Tiny-class sets need too), Run the plan (tmux session '${BASE_SESSION}'; resumable), Stop, Results (table to your Mac).`,
+      "Tiny ImageNet baselines: the experiment table's rows 1-7 and 10-13 (baselines/; EXPERIMENT_CHOICES.md 12): Build",
+      `index (the splits the Tiny-class sets need too), Run the plan (tmux session '${BASE_SESSION}'; resumable; a row`,
+      "whose GAN / diffusion sets aren't made yet waits), Stop, Results (table to your Mac).",
+      "MoE benchmarks: the table's MoE rows (2d, 3d, 4d, 8, 9). Coming soon: the MoE isn't built yet.",
     ],
     async run(ctx) {
       const j = await jobs(ctx);
@@ -1513,7 +1522,8 @@ export const ACTIONS: Action[] = [
         { label: "Run what's ready", value: "ready", hint: j.expActive ? "a batch is already running" : "the same, skipping experiments missing data" },
         { label: "Stop", value: "stop", hint: j.expActive ? "end the batch; finished runs are kept" : j.expSession ? "close the finished batch's window" : "nothing running" },
         { label: "Report only", value: "report", hint: "rebuild results/summary.csv and copy it to your Mac" },
-        { label: "Tiny ImageNet baselines", value: "tiny", hint: `MobileNet baselines plan: build index, run, stop, results (plan: ${j.baseActive ? "running" : j.baseSession ? "finished" : "not running"})` },
+        { label: "Tiny ImageNet baselines", value: "tiny", hint: `experiment table rows 1-7, 10-13: build index, run, stop, results (plan: ${j.baseActive ? "running" : j.baseSession ? "finished" : "not running"})` },
+        { label: "MoE benchmarks", value: "moe", hint: "coming soon: rows 2d, 3d, 4d, 8, 9" },
       ]);
       if (choice === null) return;
       if (choice === "check") {
@@ -1536,6 +1546,8 @@ export const ACTIONS: Action[] = [
         await fetchReport(ctx);
       } else if (choice === "tiny") {
         await baselinesMenu(ctx, j);
+      } else if (choice === "moe") {
+        ctx.print(MOE_COMING_SOON, "info");
       } else {
         if (j.expActive) {
           ctx.print("A batch is already running. Watch it with Attach (a), or Stop (4) it first.", "warn");

@@ -1,7 +1,8 @@
-"""Test a trained model (or the untouched pretrained MobileNet) on the test sets.
+"""Test a trained model (or an untouched pretrained one) on the test sets.
 
-    # pretrained MobileNetV3, no training at all (the "pretrained only" row)
-    python -m baselines.test --pretrained-only
+    # pretrained, no training at all (experiment table row 1: 1a ResNet-50, 1b ResNet-152, 1c MobileNetV3)
+    python -m baselines.test --pretrained-only                     # MobileNetV3 -> pretrained_only/
+    python -m baselines.test --pretrained-only --model resnet50    # -> pretrained_only_resnet50/
 
     # a model from baselines.train (best.pt = best epoch on ES-tune)
     python -m baselines.test --checkpoint <data root>/runs/baselines/mobilenet_v3_tiny+es_clean_s0/best.pt
@@ -17,7 +18,7 @@ Tests (rows from the index, python -m baselines.index):
 Pick with --tests es_test_auto,vizwiz (the default). --limit N tests only N
 random photos per test (for quick checks).
 
-Writes, next to the checkpoint (or in <data root>/runs/baselines/pretrained_only/):
+Writes, next to the checkpoint (or in <data root>/runs/baselines/pretrained_only[_<model>]/):
     test_summary.json      accuracy per test, per light / setting / quality flag
     test_predictions.csv   one row per photo: path, label, prediction, correct, then details
 
@@ -50,13 +51,27 @@ TESTS = {"es_test_auto": ("test", "auto"), "es_test_manual": ("test", "manual"),
 FLAGS = ["BLR", "DRK", "BRT", "FRM", "OBS", "ROT", "OTH", "none", "unknown"]
 
 
-class PretrainedTo200(torch.nn.Module):
-    """ImageNet-1K MobileNet, keeping only the scores of the 200 Tiny classes."""
+# --pretrained-only --model: torchvision's constructor and ImageNet-1K weights (the ones baselines.train starts from).
+PRETRAINED = {
+    "mobilenet_v3": (tv_models.mobilenet_v3_large, tv_models.MobileNet_V3_Large_Weights),
+    "resnet50": (tv_models.resnet50, tv_models.ResNet50_Weights),
+    "resnet152": (tv_models.resnet152, tv_models.ResNet152_Weights),
+}
 
-    def __init__(self, pretrained=True):
+
+def pretrained_dir(model):
+    """Where a pretrained-only model's results go: pretrained_only/ for MobileNet (as before), else
+    pretrained_only_<model>/."""
+    return runs_dir() / ("pretrained_only" if model == "mobilenet_v3" else f"pretrained_only_{model}")
+
+
+class PretrainedTo200(torch.nn.Module):
+    """An ImageNet-1K model, keeping only the scores of the 200 Tiny classes."""
+
+    def __init__(self, pretrained=True, model="mobilenet_v3"):
         super().__init__()
-        weights = tv_models.MobileNet_V3_Large_Weights.DEFAULT if pretrained else None
-        self.net = tv_models.mobilenet_v3_large(weights=weights)
+        make, weights = PRETRAINED[model]
+        self.net = make(weights=weights.DEFAULT if pretrained else None)
         self.register_buffer("keep", torch.tensor(TINY_IN_1K))
 
     def forward(self, x):
@@ -135,6 +150,8 @@ def main(argv=None):
     g = p.add_mutually_exclusive_group(required=True)
     g.add_argument("--checkpoint", help="best.pt or model.pt from baselines.train")
     g.add_argument("--pretrained-only", action="store_true")
+    p.add_argument("--model", default="mobilenet_v3", choices=sorted(PRETRAINED),
+                   help="with --pretrained-only: which model (a checkpoint knows its own)")
     p.add_argument("--tests", default="es_test_auto,vizwiz",
                    help="comma-separated: es_test_auto, vizwiz, es_test_manual, es_tune")
     p.add_argument("--limit", type=int, default=None, help="quick checks: N random photos per test")
@@ -154,7 +171,7 @@ def main(argv=None):
 
     device = pick_device(args.device)
     if args.pretrained_only:
-        model, out = PretrainedTo200(pretrained=not args.no_download), runs_dir() / "pretrained_only"
+        model, out = PretrainedTo200(not args.no_download, args.model), pretrained_dir(args.model)
     else:
         ckpt = torch.load(args.checkpoint, map_location="cpu")
         model = build_model(ckpt["model"], pretrained=False)

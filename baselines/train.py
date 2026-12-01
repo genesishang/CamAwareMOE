@@ -10,12 +10,15 @@ Runs on a Mac (Apple GPU, "mps"), an NVIDIA GPU or the CPU. Needs the index (pyt
     python -m baselines.train --mode mixed --seed 1
     # Tiny only, no real ES photos
     python -m baselines.train --mode clean --train-data tiny
+    # a row of the experiment table (EXPERIMENT_CHOICES.md 12): run folder exp3a_resnet50_s0
+    python -m baselines.train --experiment 3a --model resnet50 --mode mixed --seed 0 --extra <the 3 GAN sets>
     # plus 20,000 pre-generated images, half from each set (CSVs or synthetic run folders)
     python -m baselines.train --mode clean --extra a.csv,synthetic/gan_es_v2/gan_es_v2_pc150_p0 --extra-n 20000
 
 Data (the fixed splits in <data root>/baselines/index/):
     training    Tiny role=train (damaged by --mode), plus with --train-data tiny+es
-                real ES photos (es-val, role=train, manual settings; never damaged).
+                real ES photos (es-val, role=train; manual settings and auto exposure, or
+                only manual with --es-captures manual; never damaged).
                 --es-share sets the share of every batch that comes from ES.
                 One epoch = as many images as Tiny's training set.
     extra       --extra CSVs (index format: path, label, optional role / wnid)
@@ -30,7 +33,9 @@ Data (the fixed splits in <data root>/baselines/index/):
                 At the end, the full ES-tune set is checked with best.pt.
 The test sets (ES-test, VizWiz) are only used by python -m baselines.test.
 
-Each run writes <data root>/runs/baselines/<run-name>/ (run name = <model>_<train-data>_<mode>_s<seed>):
+Each run writes <data root>/runs/baselines/<run-name>/ (run name = <model>_<train-data>_<mode>_s<seed>, where
+<train-data> is tiny+es-all with the auto ES photos, tiny+es with manual only (the runs from before 2026-11-30);
+with --experiment, exp<experiment>_<model>_s<seed>):
     model.pt       weights after the last epoch
     best.pt        weights from the epoch with the best ES-tune auto accuracy
     history.json   loss, held-out and ES-tune accuracy after every epoch
@@ -50,6 +55,7 @@ from camawaremoe.utils.device import pick_device
 
 from .common import runs_dir, set_seed
 from .data import (
+    MODES,
     ESIndexed,
     MixedBatchSampler,
     TinyAugmented,
@@ -76,9 +82,12 @@ def es_accuracy(model, loader, device):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--mode", default="clean", choices=["clean", "flaws", "camera", "mixed", "geometric"],
-                   help="which damage to add to the Tiny training images")
+    p.add_argument("--mode", default="clean", choices=MODES, help="which damage to add to the Tiny training images")
     p.add_argument("--train-data", default="tiny+es", choices=["tiny", "tiny+es"])
+    p.add_argument("--es-captures", default="all", choices=["all", "manual"],
+                   help="ES training photos: manual settings and auto exposure (all), or manual only (the old runs)")
+    p.add_argument("--experiment", default=None,
+                   help="the experiment table's row (e.g. 3a): kept in config.json; run exp<row>_<model>_s<seed>")
     p.add_argument("--es-share", type=float, default=0.5, help="share of each batch from real ES photos")
     p.add_argument("--index", help="index folder (default: <data root>/baselines/index)")
     p.add_argument("--model", default="mobilenet_v3", choices=["mobilenet_v3", "resnet50", "resnet152"])
@@ -118,8 +127,10 @@ def main(argv=None):
     extra_csvs = [c for c in (args.extra or "").split(",") if c]
     set_seed(args.seed)
     device = pick_device(args.device)
-    run = args.run_name or f"{args.model}_{args.train_data}_{args.mode}_s{args.seed}"
-    if extra_csvs and not args.run_name:  # never write over the runs without extras
+    data_tag = args.train_data + ("-all" if args.train_data == "tiny+es" and args.es_captures == "all" else "")
+    run = args.run_name or (f"exp{args.experiment}_{args.model}_s{args.seed}" if args.experiment
+                            else f"{args.model}_{data_tag}_{args.mode}_s{args.seed}")
+    if extra_csvs and not args.run_name and not args.experiment:  # never write over the runs without extras
         names = "+".join(Path(c.rstrip("/")).stem for c in extra_csvs)  # different sets never share a folder
         run += f"_extra{args.extra_n or 'all'}_{names}" + ("_geo" if args.extra_mode == "geometric" else "")
     out = runs_dir(args.out_root) / run
@@ -155,7 +166,7 @@ def main(argv=None):
     # ---- ImageNet-ES ----
     es_train = None
     if args.train_data == "tiny+es":
-        rows = es_rows("train", "manual", args.index)
+        rows = es_rows("train", None if args.es_captures == "all" else "manual", args.index)
         if args.es_limit:
             rows = rows.sample(n=min(args.es_limit, len(rows)), random_state=0)
         es_train = ESIndexed(rows, train_tf)

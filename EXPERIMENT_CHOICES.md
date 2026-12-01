@@ -843,3 +843,61 @@ From Genesis's design note "Diffusion versions of our GAN pipelines" (Joyce's qu
   (`es_split`), `configs/generate/diff_es.yaml`, `diff_vizwiz.yaml`, `scripts/gan_pipeline.sh` (`--settings`,
   `sets:`, sweep, label check).
 
+
+## 12. The experiment table (2026-11-30)
+
+The plan from here on. Every trained row has 3 seeds (0, 1, 2); row 1 has none to vary. "Real" is Tiny ImageNet
+train (90k, 450 per class, with our damage) + the ImageNet-ES training scenes (800 scenes, manual settings and
+auto exposure, never damaged), 50% of each batch from each. "Our damage" is `--mode mixed`. The GAN set is
+Genesis's three 30k parts (3.16), the diffusion set our three (11); each part is 150 per class of the same Tiny
+photos as its twin. `scripts/baselines_plan.sh` runs every row but the MoE ones; run folders are
+`exp<row>_<model>_s<seed>`.
+
+| # | Model | Trained on | Images | Question |
+|---|---|---|---|---|
+| 1a / 1b / 1c | ResNet-50 / ResNet-152 / MobileNetV3, as-is | nothing: ImageNet weights | 0 | Where does each start? Does size alone help? |
+| 2a / 2b / 2c / 2d | ResNet-50 / ResNet-152 / MobileNetV3 / MoE | real | ~190k | What does real data alone give? MoE score 1: 2d vs 2a (same trunk), 2b (same size), 2c |
+| 3a / 3b / 3c / 3d | the same four | real + GAN set (90k) | ~280k | Do GAN images help, across sizes? MoE score 2 |
+| 4a / 4b / 4c / 4d | the same four | real + diffusion set (90k) | ~280k | Do diffusion images help? 3 vs 4: GAN vs diffusion. MoE score 3 |
+| 5 | ResNet-50 | real + the same 90k photos with our hand-coded damage (no generator) | ~280k | Is it the generator, or 90k more images? |
+| 6a / 6b / 6c | ResNet-50 / ResNet-152 / MobileNetV3 | real + GAN set with framing / rotation / occlusion on the fly (`--extra-mode geometric`) | ~280k | Do GAN and geometric damage complement each other? (may be double-degraded) |
+| 7a / 7b / 7c | the same three | real + diffusion set, the same | ~280k | The same for diffusion |
+| 8 | MoE, fixed equal gates | data of the best of 2d / 3d / 4d | ~190k or ~280k | Does the router matter? |
+| 9 | MoE without quality labels | the same, flaw and camera labels removed | ~190k or ~280k | Do the camera metadata matter? |
+| 10a-f* | ResNet-50 | real + one 30k part (a-c GAN manual / auto / VizWiz look; d-f diffusion) | ~220k | Which synthetic part helps? |
+| 11 | ResNet-50 | Tiny with AugMix instead of our damage + ES | ~190k | Does a standard robustness method do as well? vs 2a, 3a, 4a, 6a, 7a |
+| 12 | ResNet-50 | Tiny with our damage, then AugMix + ES | ~190k | Complementary, or overlapping? |
+| 13b / 13c* | ResNet-152 / MobileNetV3 | as row 11 | ~190k | Does it hold for other sizes? |
+
+\* Optional (`OPTIONAL=1`).
+
+### 12.1 The MoE trains next to the baselines on the same data
+- **Decision:** the MoE runs are 2d, 3d and 4d, in the baselines' rows, not rows of their own: each MoE score
+  compares with the a / b / c models trained on exactly the same data. Rows 8 and 9 use the best of the three.
+- **Status:** coming soon. The MoE isn't built; the remote UI has **Experiments → MoE benchmarks** as a
+  placeholder, and the plan leaves those rows out.
+
+### 12.2 The ES training photos are manual and auto
+- **Decision:** `baselines.train` now trains on the ES training scenes' auto-exposure photos too (`--es-captures
+  all`, the default; ~8,000 more, ~110k in all). `--es-captures manual` is the old behaviour.
+- **Why:** the headline ES test is auto exposure, and the table says manual + auto.
+- **Run names:** a run's folder name is how the plan knows it's done (its `summary.json`), and the old name
+  (`<model>_tiny+es_<mode>_s<seed>`) doesn't say which ES photos were used. Without a change, a run with auto photos
+  would land in the old manual-only folder: the plan would skip it as finished, and the table would mix the two.
+  So runs with auto photos are `<model>_tiny+es-all_<mode>_s<seed>` (table rows: `exp<row>_...`), `config.json`
+  records `es_captures`, and the table's training data says "tiny+es (manual)" or "(manual + auto)". The
+  MobileNet runs in `results/mobilenet_baselines/` are manual only and stay as they are.
+
+### 12.3 AugMix
+- **Decision:** `--mode augmix` (row 11: AugMix in place of our damage) and `augmix+mixed` (row 12: our damage,
+  then AugMix). torchvision's `AugMix` at its defaults (severity 3, 3 chains, alpha 1), on every image.
+- **Not included:** the paper's Jensen-Shannon consistency loss: every row keeps the same loss, so only the
+  augmentation differs.
+
+### 12.4 Row 1 for every model, row 5's control
+- `baselines.test --pretrained-only --model resnet50|resnet152|mobilenet_v3` (folders `pretrained_only_resnet50/`,
+  `pretrained_only_resnet152/`; MobileNet stays in `pretrained_only/`).
+- Row 5's 90k hand-damaged copies are `baselines.export --modes mixed --roles train`
+  (`synthetic/systematic_mixed/`), the same damage as training, made once by the plan before the runs.
+- **Where:** `baselines/train.py`, `data.py` (`MODES`, `AUGMIX`), `test.py`, `collect.py`,
+  `scripts/baselines_plan.sh`, `tools/remote-cli/src/actions.ts`, `tests/test_baselines.py`.

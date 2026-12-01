@@ -1,27 +1,46 @@
 #!/usr/bin/env bash
-# The MobileNet baseline plan (results/mobilenet_baselines/), in priority order. Each step logs to
-# <data root>/runs/baselines/logs/<name>.log; if a step fails the next one still runs; the table is
-# rebuilt at the end. Needs the index: uv run python -m baselines.index (once). The remote UI's
+# The experiment table (EXPERIMENT_CHOICES.md 12), everything but the MoE rows (2d, 3d, 4d, 8, 9: the MoE isn't built
+# yet). Each step logs to <data root>/runs/baselines/logs/<name>.log; if a step fails the next one still runs; the
+# table is rebuilt at the end. Needs the index: uv run python -m baselines.index (once). The remote UI's
 # Experiments → Tiny ImageNet baselines → Run the plan starts it in tmux (scripts/remote_baselines.sh).
 #
 #     nohup scripts/baselines_plan.sh > baselines_plan.log 2>&1 &
 #     JOBS=3 scripts/baselines_plan.sh            # 3 models at a time (see below)
-#     ONLY=flaws scripts/baselines_plan.sh        # only the steps whose name contains "flaws"
-#     ONLY=_s0 scripts/baselines_plan.sh          # one seed per mode
+#     OPTIONAL=1 scripts/baselines_plan.sh        # also the optional rows 10 and 13
+#     ONLY=3a scripts/baselines_plan.sh           # only the steps whose name contains "3a"
+#     ONLY=_s0 scripts/baselines_plan.sh          # one seed per row
 #     STEPS=train scripts/baselines_plan.sh       # skip the ES-test manual tests (54,000 photos each)
 #     STEPS=manual scripts/baselines_plan.sh      # only the ES-test manual tests
 #
-# 1. pretrained only: ES-test auto (10,000) + VizWiz (2,397) + ES-tune (and ES-test manual)
-# 2. the 12 models, in this order: clean and mixed for seeds 0, 1, 2, then flaws and camera for seeds 0, 1, 2.
-#    Each model: train, test (ES-test auto + VizWiz), then ES-test manual (test_summary_manual.json).
-# 3. the table (python -m baselines.collect)
+# 1. Row 1, pretrained only (1a ResNet-50, 1b ResNet-152, 1c MobileNetV3): ES-test auto (10,000) + VizWiz (2,397) +
+#    ES-tune (and ES-test manual).
+# 2. Row 5's hand-damaged copies of the 90k Tiny training photos (baselines.export --modes mixed: the same damage
+#    as training), once.
+# 3. Every trained row, seed 0 for all of them, then seed 1, then seed 2 (partial results stay balanced). Each run:
+#    train, test (ES-test auto + VizWiz), then ES-test manual (test_summary_manual.json).
+#    All train on Tiny ImageNet train (90k, damaged by the mode) + the ES training scenes (manual and auto photos,
+#    never damaged); "our damage" is --mode mixed. Run folders: exp<row>_<model>_s<seed>.
+#      2a-c   real only                                                 ResNet-50 / ResNet-152 / MobileNetV3
+#      3a-c   + the GAN set (Genesis's 3 parts x 30k)
+#      4a-c   + the diffusion set (3 parts x 30k)
+#      5      + the same 90k photos with our hand-coded damage           ResNet-50
+#      6a-c   + the GAN set, framing / rotation / obscured added on the fly (--extra-mode geometric)
+#      7a-c   + the diffusion set, the same
+#      11     AugMix in place of our damage                              ResNet-50
+#      12     our damage, then AugMix
+#    OPTIONAL=1 adds:
+#      10a-f  + one 30k part (a-c: GAN manual / auto / VizWiz look; d-f: the same from diffusion)   ResNet-50
+#      13b-c  AugMix in place of our damage                              ResNet-152 / MobileNetV3
+#    A row whose sets aren't finished yet (no index_train.csv in the set's folder) waits: it's listed at the end and
+#    not counted as a failure; run the plan again once they're made.
+# 4. The table (python -m baselines.collect).
 # JOBS=N runs N models at a time (default 1): they're independent (own seed, own folder), so the results are the
-# same as one at a time. A MobileNet run needs ~6-10 GB of GPU memory, so 2-3 fit a 32 GB card; the limit is the
-# CPU, which decodes and damages the images. WORKERS (image-loading processes per step) defaults to the cores / JOBS,
-# between 2 and 8.
-# Training: baselines.train defaults (index splits, tiny+es, 50% ES per batch, 5 epochs, best.pt by
-# ES-tune auto, calibrated camera model). Tests use best.pt. Finished steps are skipped on a re-run
-# (a run with summary.json, a test with its test_summary file); FORCE=1 redoes them.
+# same as one at a time. A MobileNet run needs ~6-10 GB of GPU memory (ResNet-152 more), so 2-3 fit a 32 GB card; the
+# limit is the CPU, which decodes and damages the images. WORKERS (image-loading processes per step) defaults to the
+# cores / JOBS, between 2 and 8.
+# Training: baselines.train defaults (index splits, tiny+es, 50% ES per batch, 5 epochs, best.pt by ES-tune auto,
+# calibrated camera model). Tests use best.pt. Finished steps are skipped on a re-run (a run with summary.json, a
+# test with its test_summary file); FORCE=1 redoes them.
 # On a Mac the steps run under caffeinate, so it doesn't sleep. BASELINES_PY replaces "uv run --quiet python".
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
@@ -29,7 +48,10 @@ export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 export PYTHONUNBUFFERED=1
 # shellcheck disable=SC2206
 PY=(${BASELINES_PY:-uv run --quiet python})
-RUNS=$("${PY[@]}" -c 'from baselines.common import runs_dir; print(runs_dir())') || exit 1
+{ read -r RUNS; read -r DATA; } < <("${PY[@]}" -c 'from baselines.common import runs_dir
+from camawaremoe.utils.paths import data_root
+print(runs_dir()); print(data_root())') || exit 1
+[ -n "${RUNS:-}" ] && [ -n "${DATA:-}" ] || { echo "Couldn't find the runs and data folders"; exit 1; }
 LOGS="$RUNS/logs"
 mkdir -p "$LOGS"
 STEPS="${STEPS:-train,manual}"
@@ -42,17 +64,66 @@ WORKERS="${WORKERS:-$(( CORES / JOBS ))}"
 TESTS="es_test_auto,vizwiz"
 AWAKE=()
 command -v caffeinate > /dev/null && AWAKE=(caffeinate -i -s)
-# Failed steps, one per line: a file, because parallel models run in subshells.
+# Failed and waiting steps, one per line: files, because parallel models run in subshells.
 FAILED="$LOGS/.failed.$$"
+WAITING="$LOGS/.waiting.$$"
 : > "$FAILED"
-trap 'rm -f "$FAILED"' EXIT
+: > "$WAITING"
+trap 'rm -f "$FAILED" "$WAITING"' EXIT
+
+# The extra training sets (relative to the data root). Each is ready once its index_train.csv is written (generate
+# and import_sets write it last; export writes the CSV itself).
+GAN_P0=synthetic/gan_es_v2/gan_es_v2_pc150_p0                   # GAN 1, manual settings (Genesis's)
+GAN_P1=synthetic/gan_es_v2/gan_es_v2_pc150_p1                   # GAN 1, auto exposure (Genesis's)
+GAN_P2=synthetic/cyclegan_vizwiz_v1/cyclegan_vizwiz_v1_pc150_p2  # GAN 2, VizWiz look (Genesis's)
+DIFF_P0=synthetic/diff_es/diff_es_pc150_p0
+DIFF_P1=synthetic/diff_es/diff_es_pc150_p1
+DIFF_P2=synthetic/diff_vizwiz/diff_vizwiz_pc150_p2
+GAN="$GAN_P0,$GAN_P1,$GAN_P2"
+DIFF="$DIFF_P0,$DIFF_P1,$DIFF_P2"
+HAND=synthetic/systematic_mixed/index_train.csv
+
+# row  model  mode  extra sets (- for none)  extra damage
+EXPERIMENTS=(
+    "2a resnet50     mixed -     none"
+    "2b resnet152    mixed -     none"
+    "2c mobilenet_v3 mixed -     none"
+    "3a resnet50     mixed $GAN  none"
+    "3b resnet152    mixed $GAN  none"
+    "3c mobilenet_v3 mixed $GAN  none"
+    "4a resnet50     mixed $DIFF none"
+    "4b resnet152    mixed $DIFF none"
+    "4c mobilenet_v3 mixed $DIFF none"
+    "5  resnet50     mixed $HAND none"
+    "6a resnet50     mixed $GAN  geometric"
+    "6b resnet152    mixed $GAN  geometric"
+    "6c mobilenet_v3 mixed $GAN  geometric"
+    "7a resnet50     mixed $DIFF geometric"
+    "7b resnet152    mixed $DIFF geometric"
+    "7c mobilenet_v3 mixed $DIFF geometric"
+    "11 resnet50     augmix       - none"
+    "12 resnet50     augmix+mixed - none"
+)
+if [ -n "${OPTIONAL:-}" ]; then
+    EXPERIMENTS+=(
+        "10a resnet50     mixed $GAN_P0  none"
+        "10b resnet50     mixed $GAN_P1  none"
+        "10c resnet50     mixed $GAN_P2  none"
+        "10d resnet50     mixed $DIFF_P0 none"
+        "10e resnet50     mixed $DIFF_P1 none"
+        "10f resnet50     mixed $DIFF_P2 none"
+        "13b resnet152    augmix - none"
+        "13c mobilenet_v3 augmix - none"
+    )
+fi
 
 stamp() { date '+%Y-%m-%d %H:%M:%S'; }
 wants() { case ",$STEPS," in *",$1,"*) return 0 ;; esac; return 1; }
+selected() { case "$1" in *"${ONLY:-}"*) return 0 ;; esac; return 1; }
 
 step() {  # name done-file command...
     local name="$1" done="$2"; shift 2
-    case "$name" in *"${ONLY:-}"*) ;; *) return 0 ;; esac
+    selected "$name" || return 0
     if [ -z "${FORCE:-}" ] && [ -f "$done" ]; then
         echo "[$(stamp)] SKIP  $name (done: $done)"
         return 0
@@ -70,44 +141,84 @@ step() {  # name done-file command...
     fi
 }
 
-model() {  # mode seed: everything for one model, in order (a failed training skips its tests)
-    local run="$RUNS/mobilenet_v3_tiny+es_$1_s$2"
+missing_sets() {  # comma-separated sets: those not finished yet
+    local set out=()
+    IFS=, read -r -a sets <<< "$1"
+    for set in "${sets[@]}"; do
+        case "$set" in
+            *.csv) [ -f "$DATA/$set" ] || out+=("$set") ;;
+            *) [ -f "$DATA/$set/index_train.csv" ] || out+=("$set") ;;
+        esac
+    done
+    echo "${out[*]+"${out[*]}"}"
+}
+
+model() {  # row model mode extra extra-mode seed: everything for one run, in order (a failed training skips its tests)
+    local row="$1" arch="$2" mode="$3" extra="$4" extra_mode="$5" seed="$6"
+    local run="$RUNS/exp${row}_${arch}_s${seed}" tag="${row}_s${seed}"
+    local args=(--experiment "$row" --model "$arch" --mode "$mode" --seed "$seed" --workers "$WORKERS")
+    if [ "$extra" != "-" ]; then
+        args+=(--extra "$extra" --extra-mode "$extra_mode")
+        if wants train && [ ! -f "$run/summary.json" ] && selected "train_$tag"; then
+            local gaps
+            gaps=$(missing_sets "$extra")
+            if [ -n "$gaps" ]; then
+                echo "[$(stamp)] WAIT  train_$tag: not made yet: $gaps"
+                echo "train_$tag" >> "$WAITING"
+                return 0
+            fi
+        fi
+    fi
     if wants train; then
-        step "train_$1_s$2" "$run/summary.json" \
-            "${PY[@]}" -m baselines.train --mode "$1" --seed "$2" --workers "$WORKERS" || return 0
-        step "test_$1_s$2" "$run/test_summary.json" \
+        step "train_$tag" "$run/summary.json" "${PY[@]}" -m baselines.train "${args[@]}" || return 0
+        step "test_$tag" "$run/test_summary.json" \
             "${PY[@]}" -m baselines.test --checkpoint "$run/best.pt" --tests "$TESTS" --workers "$WORKERS"
     fi
     if wants manual && [ -f "$run/best.pt" ]; then
-        step "manual_$1_s$2" "$run/test_summary_manual.json" \
+        step "manual_$tag" "$run/test_summary_manual.json" \
             "${PY[@]}" -m baselines.test --checkpoint "$run/best.pt" --tests es_test_manual --tag manual --workers "$WORKERS"
     fi
 }
 
-echo "[$(stamp)] plan: STEPS=$STEPS, $JOBS model(s) at a time, $WORKERS image-loading workers each ($CORES cores)"
-if wants train; then
-    step test_pretrained "$RUNS/pretrained_only/test_summary.json" \
-        "${PY[@]}" -m baselines.test --pretrained-only --tests "$TESTS,es_tune" --workers "$WORKERS"
-fi
-if wants manual; then
-    step manual_pretrained "$RUNS/pretrained_only/test_summary_manual.json" \
-        "${PY[@]}" -m baselines.test --pretrained-only --tests es_test_manual --tag manual --workers "$WORKERS"
+echo "[$(stamp)] plan: STEPS=$STEPS, ${#EXPERIMENTS[@]} rows x 3 seeds, $JOBS model(s) at a time," \
+     "$WORKERS image-loading workers each ($CORES cores)"
+for pre in "1a resnet50 pretrained_only_resnet50" "1b resnet152 pretrained_only_resnet152" \
+           "1c mobilenet_v3 pretrained_only"; do
+    read -r row arch folder <<< "$pre"
+    if wants train; then
+        step "test_$row" "$RUNS/$folder/test_summary.json" \
+            "${PY[@]}" -m baselines.test --pretrained-only --model "$arch" --tests "$TESTS,es_tune" --workers "$WORKERS"
+    fi
+    if wants manual; then
+        step "manual_$row" "$RUNS/$folder/test_summary_manual.json" \
+            "${PY[@]}" -m baselines.test --pretrained-only --model "$arch" --tests es_test_manual --tag manual \
+            --workers "$WORKERS"
+    fi
+done
+# Row 5's hand-damaged copies (CPU only), whenever a row 5 training is picked (ONLY=_s0 too).
+if wants train && { selected train_5_s0 || selected train_5_s1 || selected train_5_s2; }; then
+    ONLY="" step export_hand "$DATA/$HAND" "${PY[@]}" -m baselines.export --modes mixed --roles train
 fi
 
-# Seed by seed, so partial results stay balanced; JOBS of them at a time.
-for job in clean:0 mixed:0 clean:1 mixed:1 clean:2 mixed:2 flaws:0 camera:0 flaws:1 camera:1 flaws:2 camera:2; do
-    if [ "$JOBS" -eq 1 ]; then
-        model "${job%:*}" "${job#*:}"
-    else
-        while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do sleep 2; done
-        model "${job%:*}" "${job#*:}" &
-    fi
+for seed in 0 1 2; do
+    for e in "${EXPERIMENTS[@]}"; do
+        # shellcheck disable=SC2086
+        set -- $e
+        if [ "$JOBS" -eq 1 ]; then
+            model "$@" "$seed"
+        else
+            while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do sleep 2; done
+            model "$@" "$seed" &
+        fi
+    done
 done
 wait
 
 "${PY[@]}" -m baselines.collect > "$LOGS/collect.log" 2>&1 || echo collect >> "$FAILED"
 
 failed=$(tr '\n' ' ' < "$FAILED")
+waiting=$(tr '\n' ' ' < "$WAITING")
+[ -n "$waiting" ] && echo "[$(stamp)] Waiting for their sets (run the plan again once they're made): $waiting"
 if [ -z "$failed" ]; then
     echo "[$(stamp)] ALL DONE, no failures. Table: $RUNS/baseline_results.md"
 else

@@ -347,24 +347,31 @@ Results so far: `results/mobilenet_baselines/README_results.md`.
 
 ```bash
 uv run python -m baselines.index                       # the fixed splits, once (needs ImageNet-ES and Tiny ImageNet)
-scripts/baselines_plan.sh                              # the whole MobileNet plan: train, test, table (resumable)
+scripts/baselines_plan.sh                              # the experiment table, all but the MoE rows (resumable)
 JOBS=3 scripts/baselines_plan.sh                       # 3 models at a time (same results; the CPU is the limit)
-uv run python -m baselines.train --mode mixed --seed 0 # one run: MobileNetV3 on Tiny + real ES photos
+OPTIONAL=1 ONLY=3a scripts/baselines_plan.sh           # the optional rows 10 and 13 too; only row 3a's steps
+uv run python -m baselines.train --mode mixed --seed 0 # one run: MobileNetV3 on Tiny + real ES photos (manual + auto)
 uv run python -m baselines.test --checkpoint <run>/best.pt    # ES-test auto + VizWiz (55 classes)
 uv run python -m baselines.collect                     # one table over every run
 sbatch scripts/slurm_cls.sh --extra synthetic/gan_es_v2,synthetic/cyclegan_vizwiz_v1 --extra-n 90000
 uv run python -m baselines.wise_ft --ckpt <run>/best.pt       # blend with the pretrained weights
 ```
 
+The plan runs the experiment table (EXPERIMENT_CHOICES.md 12): rows 1 (pretrained ResNet-50 / ResNet-152 /
+MobileNetV3), 2-7 (real data, + GAN set, + diffusion set, the hand-damage control, + geometric damage on the
+synthetic sets), 11-12 (AugMix), and with `OPTIONAL=1` rows 10 and 13, each trained row with 3 seeds, in run
+folders `exp<row>_<model>_s<seed>`. A row whose GAN or diffusion sets aren't finished waits (listed at the end, not
+a failure). The MoE rows (2d, 3d, 4d, 8, 9) come once the MoE is built.
+
 In the remote UI: **Experiments** (`p`) → **Tiny ImageNet baselines** builds the index, runs the plan in tmux (`scripts/remote_baselines.sh`) and
-copies the table back.
+copies the table back. **Experiments** → **MoE benchmarks** is a placeholder for the MoE rows (coming soon).
 
 | Module | What it does |
 |---|---|
 | `index` | `<data root>/baselines/index/`: Tiny ImageNet 450 train / 50 tune per class; ImageNet-ES es-val 4 train / 1 tune scene per class, es-test test; `vizwiz_test.csv`. The team's splits, minus es-val photos of scenes es-test also has. `--es-root imagenet_es_256` for the 256 px copies. |
-| `train` | MobileNetV3 on Tiny ImageNet with hand-coded damage (`--mode clean/flaws/camera/mixed/geometric`) plus real ES photos in every batch; best epoch by ES-tune auto. |
-| `test` | ES-test auto (10,000), VizWiz (2,397, guesses limited to the 55 shared classes, right if any label), ES-test manual and ES-tune on request; per light, setting and quality flag. |
-| `collect` | `baseline_results.md/.csv`: mean ± std over seeds, one row per data, mode and extra set. |
+| `train` | MobileNetV3, ResNet-50 or ResNet-152 (`--model`) on Tiny ImageNet with hand-coded damage (`--mode clean/flaws/camera/mixed/geometric`, or AugMix: `augmix`, `augmix+mixed`) plus real ES photos in every batch (manual and auto; `--es-captures manual` for manual only); best epoch by ES-tune auto. `--experiment 3a` names the run after its table row. |
+| `test` | `--pretrained-only --model resnet50` for an untouched model (row 1). ES-test auto (10,000), VizWiz (2,397, guesses limited to the 55 shared classes, right if any label), ES-test manual and ES-tune on request; per light, setting and quality flag. |
+| `collect` | `baseline_results.md/.csv`: mean ± std over seeds, one row per experiment-table row (then per model, data, mode and extra set for runs outside the table). |
 | `classifier`, `wise_ft` | ResNet-50 / MobileNet on real data plus synthetic sets, tested on ES-test, clean Tiny and VizWiz; WiSE-FT blends it with the ImageNet weights at several alphas. |
 | `calibrate` | Fits the camera simulation to real ES photos (`configs/baselines/camera_model.json`); needs `uv sync --extra calibrate`. |
 | `export`, `preview` | Save the damaged Tiny images as `synthetic/systematic_<mode>/` sets; a picture of every flaw. |

@@ -13,8 +13,11 @@ and writes (to --out, default the same folder):
     baseline_runs.csv      one line per run (seed)
     baseline_results.csv   one line per model (seeds averaged)
     baseline_results.md    the table
-Runs with extra training sets get rows of their own. Runs that are not finished yet get blank
-cells. Folders named smoke_* (and folders that aren't runs) are skipped.
+One row per experiment-table row (EXPERIMENT_CHOICES.md 12; config.json's experiment, pretrained_only* folders are
+row 1), first in table order; then the runs made without --experiment, one row per model, training data, mode and
+extra sets. "tiny+es (manual)" runs used only the manual-settings ES photos (before 2026-11-30), "tiny+es (manual +
+auto)" both. Runs that are not finished yet get blank cells. Folders named smoke_* (and folders that aren't runs)
+are skipped.
 """
 import argparse
 import csv
@@ -32,7 +35,11 @@ METRICS = [  # (column, key in the per-run record)
     ("VizWiz % (55 classes)", "vizwiz"),
     ("ES-test manual % (54,000)", "es_test_manual"),
 ]
-MODE_ORDER = ["clean", "mixed", "flaws", "camera"]
+MODE_ORDER = ["clean", "mixed", "flaws", "camera", "geometric", "augmix", "augmix+mixed"]
+# pretrained_only* folders (baselines.test --pretrained-only): the model, and its experiment-table row.
+PRETRAINED = {"pretrained_only_resnet50": ("resnet50", "1a"), "pretrained_only_resnet152": ("resnet152", "1b"),
+              "pretrained_only": ("mobilenet_v3", "1c")}
+KEY = ["Experiment", "Model", "Training data", "Mode", "Extra", "Seeds"]
 
 
 def read_json(path):
@@ -51,17 +58,34 @@ def extra_label(config):
     return f"{names} ({sum(used.values()):,})" + (" geometric" if config.get("extra_mode") == "geometric" else "")
 
 
+def data_label(config):
+    """The training data, saying which ES photos: runs from before --es-captures had manual only."""
+    data = config["train_data"]
+    if data != "tiny+es":
+        return data
+    return "tiny+es (manual + auto)" if config.get("es_captures", "manual") == "all" else "tiny+es (manual)"
+
+
+def experiment_order(exp):
+    """'3a' -> (3, 'a'); runs without an experiment go last."""
+    digits = "".join(c for c in exp if c.isdigit())
+    return (int(digits), exp[len(digits):]) if exp and exp[0].isdigit() and digits else (10 ** 6, exp)
+
+
 def run_record(folder, results):
     """Everything we know about one run folder, or None if it is not a run."""
     config = read_json(folder / "config.json")
     tests = read_json(folder / "test_summary.json") or {}
     tests.update(read_json(folder / "test_summary_manual.json") or {})
-    if folder.name == "pretrained_only":
-        rec = {"train_data": "none (pretrained only)", "mode": "-", "extra": "", "seed": None}
+    if folder.name in PRETRAINED:
+        model, exp = PRETRAINED[folder.name]
+        rec = {"experiment": exp, "model": model, "train_data": "none (pretrained only)", "mode": "-", "extra": "",
+               "seed": None}
     elif config is None or "train_data" not in config:
         return None
     else:
-        rec = {"train_data": config["train_data"], "mode": config.get("mode", "?"), "extra": extra_label(config),
+        rec = {"experiment": config.get("experiment") or "", "model": config.get("model", "mobilenet_v3"),
+               "train_data": data_label(config), "mode": config.get("mode", "?"), "extra": extra_label(config),
                "seed": config.get("seed", 0)}
     rec["run"] = str(folder.relative_to(results))
 
@@ -102,19 +126,19 @@ def collect(results):
 
     groups = {}
     for r in runs:
-        groups.setdefault((r["train_data"], r["mode"], r["extra"]), []).append(r)
+        groups.setdefault((r["experiment"], r["model"], r["train_data"], r["mode"], r["extra"]), []).append(r)
 
     def order(key):
-        data, mode, extra = key
-        d = 0 if data.startswith("none") else 1 if data == "tiny+es" else 2
-        return d, extra, MODE_ORDER.index(mode) if mode in MODE_ORDER else 9
+        exp, model, data, mode, extra = key
+        d = 0 if data.startswith("none") else 1 if data.startswith("tiny+es") else 2
+        return experiment_order(exp), d, model, data, extra, MODE_ORDER.index(mode) if mode in MODE_ORDER else 99
 
     table = []
     for key in sorted(groups, key=order):
         rs = groups[key]
         seeds = sorted(r["seed"] for r in rs if r["seed"] is not None)
-        row = {"Training data": key[0], "Mode": key[1], "Extra": key[2] or "-",
-               "Seeds": ",".join(map(str, seeds)) if seeds else "-"}
+        row = {"Experiment": key[0] or "-", "Model": key[1], "Training data": key[2], "Mode": key[3],
+               "Extra": key[4] or "-", "Seeds": ",".join(map(str, seeds)) if seeds else "-"}
         for col, k in METRICS:
             row[col] = mean_std([r.get(k) for r in rs])
         table.append(row)
@@ -123,12 +147,13 @@ def collect(results):
 
 def write(runs, table, out):
     out.mkdir(parents=True, exist_ok=True)
-    cols = ["Training data", "Mode", "Extra", "Seeds"] + [c for c, _ in METRICS]
+    cols = KEY + [c for c, _ in METRICS]
     with open(out / "baseline_results.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=cols)
         w.writeheader()
         w.writerows(table)
-    run_cols = ["run", "train_data", "mode", "extra", "seed", "epochs_done"] + [k for _, k in METRICS]
+    run_cols = ["run", "experiment", "model", "train_data", "mode", "extra", "seed", "epochs_done"]
+    run_cols += [k for _, k in METRICS]
     with open(out / "baseline_runs.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=run_cols, extrasaction="ignore")
         w.writeheader()
@@ -139,9 +164,9 @@ def write(runs, table, out):
         for k in ["es_test_auto", "vizwiz", "es_test_manual"]:
             if r.get(f"n_{k}"):
                 sizes[k] = r[f"n_{k}"]
-    lines = ["# MobileNetV3 baselines", "",
+    lines = ["# Baselines", "",
              "| " + " | ".join(cols) + " |",
-             "|" + "|".join(["---"] * 4 + ["---:"] * (len(cols) - 4)) + "|"]
+             "|" + "|".join(["---"] * len(KEY) + ["---:"] * (len(cols) - len(KEY))) + "|"]
     for row in table:
         lines.append("| " + " | ".join(row[c] for c in cols) + " |")
     lines += [
@@ -154,6 +179,7 @@ def write(runs, table, out):
         "54 camera settings each, never trained on). "
         "ES-tune: 200 validation scenes (2,000 auto photos), used to pick the best epoch. "
         "Tiny held-out: 10,000 images (50 per class), clean and with fixed damage.",
+        "Experiment: the row of the experiment table (EXPERIMENT_CHOICES.md 12); - = a run made outside it. "
         "Values are mean ± standard deviation over seeds when there are several. "
         "Tiny held-out and ES-tune use the best epoch (best ES-tune auto). "
         "Blank cells: not finished yet.",

@@ -175,9 +175,12 @@ def test_train_test_and_collect(root):
               "--no-pretrained", "--es-limit", "12"]
     train.main(["--mode", "mixed", "--seed", "0", *common])
     train.main(["--mode", "clean", "--seed", "0", "--extra", "synthetic/fake_gan", "--extra-n", "6", *common])
+    train.main(["--mode", "augmix+mixed", "--seed", "1", "--experiment", "12", "--es-captures", "manual", *common])
     runs = root / "runs/baselines"
-    plain, extra = runs / "mobilenet_v3_tiny+es_mixed_s0", runs / "mobilenet_v3_tiny+es_clean_s0_extra6_fake_gan"
-    for run in (plain, extra):
+    plain = runs / "mobilenet_v3_tiny+es-all_mixed_s0"
+    extra = runs / "mobilenet_v3_tiny+es-all_clean_s0_extra6_fake_gan"
+    row12 = runs / "exp12_mobilenet_v3_s1"
+    for run in (plain, extra, row12):
         assert {"model.pt", "best.pt", "history.json", "summary.json", "config.json"} <= {p.name for p in run.iterdir()}
     assert json.loads((extra / "config.json").read_text())["extra_used"] == {"synthetic/fake_gan": 6}
 
@@ -196,10 +199,18 @@ def test_train_test_and_collect(root):
     manual = json.loads((plain / "test_summary_manual.json").read_text())
     assert manual["es_test_manual"]["n_images"] == 6 and set(manual["es_tune"]["by_capture"]) == {"auto", "manual"}
 
+    test.main(["--pretrained-only", "--model", "resnet50", "--no-download", "--tests", "vizwiz", "--img-size", "32",
+               "--workers", "0", "--device", "cpu"])
+    assert (runs / "pretrained_only_resnet50/test_summary.json").exists()
+
     collect.main([])
     table = pd.read_csv(runs / "baseline_results.csv")
-    assert table[["Mode", "Extra"]].values.tolist() == [["mixed", "-"], ["clean", "fake_gan (6)"]]
-    assert table["ES-test manual % (54,000)"].notna().tolist() == [True, False]
+    assert table[["Experiment", "Model", "Training data", "Mode", "Extra"]].values.tolist() == [
+        ["1a", "resnet50", "none (pretrained only)", "-", "-"],
+        ["12", "mobilenet_v3", "tiny+es (manual)", "augmix+mixed", "-"],
+        ["-", "mobilenet_v3", "tiny+es (manual + auto)", "mixed", "-"],
+        ["-", "mobilenet_v3", "tiny+es (manual + auto)", "clean", "fake_gan (6)"]]
+    assert table["ES-test manual % (54,000)"].notna().tolist() == [False, False, True, False]
 
 
 def test_classifier_and_wise_ft(root):
@@ -233,12 +244,13 @@ def test_calibration_statistics():
     assert same["loss"] == 0 and same["brightness_abs"] == 0
 
 
-FAKE_STEP = '''
+FAKE_STEP = """
 import os, pathlib, sys, time
-runs = pathlib.Path(os.environ["FAKE_RUNS"])
+runs, data = pathlib.Path(os.environ["FAKE_RUNS"]), pathlib.Path(os.environ["FAKE_DATA"])
 args = sys.argv[1:]
 if args[0] == "-c":
     print(runs)
+    print(data)
     sys.exit(0)
 opt = lambda k: args[args.index(k) + 1] if k in args else None  # noqa: E731
 mod = args[1]
@@ -248,27 +260,39 @@ me = tokens / str(os.getpid())
 me.touch()
 with open(runs / "counts", "a") as f:
     f.write(f"{len(list(tokens.iterdir()))}\\n")
-time.sleep(0.5)
+time.sleep(0.2)
 me.unlink()
 if mod == "baselines.train":
-    if (opt("--mode"), opt("--seed")) == ("flaws", "1"):
+    if (opt("--experiment"), opt("--seed")) == ("2b", "1"):
         sys.exit(3)
-    run = runs / f"mobilenet_v3_tiny+es_{opt('--mode')}_s{opt('--seed')}"
+    run = runs / f"exp{opt('--experiment')}_{opt('--model')}_s{opt('--seed')}"
     run.mkdir(parents=True, exist_ok=True)
+    (run / "args.txt").write_text(" ".join(args))
     (run / "summary.json").write_text("{}")
     (run / "best.pt").write_text("x")
     with open(runs / "workers", "a") as f:
         f.write(opt("--workers") + "\\n")
 elif mod == "baselines.test":
-    out = pathlib.Path(opt("--checkpoint")).parent if opt("--checkpoint") else runs / "pretrained_only"
+    folder = "pretrained_only" + ("" if opt("--model") == "mobilenet_v3" else "_" + str(opt("--model")))
+    out = pathlib.Path(opt("--checkpoint")).parent if opt("--checkpoint") else runs / folder
     out.mkdir(parents=True, exist_ok=True)
     (out / f"test_summary{'_' + opt('--tag') if opt('--tag') else ''}.json").write_text("{}")
+elif mod == "baselines.export":
+    out = data / f"synthetic/systematic_{opt('--modes')}"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "index_train.csv").write_text("path,label\\n")
 elif mod == "baselines.collect":
     (runs / "baseline_results.md").write_text("table")
-'''
+"""
+
+GAN_SETS = ["gan_es_v2/gan_es_v2_pc150_p0", "gan_es_v2/gan_es_v2_pc150_p1",
+            "cyclegan_vizwiz_v1/cyclegan_vizwiz_v1_pc150_p2"]
+DIFF_SETS = ["diff_es/diff_es_pc150_p0", "diff_es/diff_es_pc150_p1", "diff_vizwiz/diff_vizwiz_pc150_p2"]
+MAIN_ROWS = ["2a", "2b", "2c", "3a", "3b", "3c", "4a", "4b", "4c", "5", "6a", "6b", "6c", "7a", "7b", "7c", "11", "12"]
 
 
-def run_plan(tmp_path, **env):
+def run_plan(tmp_path, sets=(), **env):
+    """The plan with every step faked; sets: the synthetic sets (under synthetic/) that are finished."""
     import os
     import subprocess
     import sys
@@ -277,33 +301,95 @@ def run_plan(tmp_path, **env):
 
     fake = tmp_path / "fake_step.py"
     fake.write_text(FAKE_STEP)
-    runs = tmp_path / "runs"
-    full = {**os.environ, "FAKE_RUNS": str(runs), "BASELINES_PY": f"{sys.executable} {fake}", **env}
+    runs, data = tmp_path / "runs", tmp_path / "data"
+    for s in sets:
+        (data / "synthetic" / s).mkdir(parents=True, exist_ok=True)
+        (data / "synthetic" / s / "index_train.csv").write_text("path,label\n")
+    full = {**os.environ, "FAKE_RUNS": str(runs), "FAKE_DATA": str(data),
+            "BASELINES_PY": f"{sys.executable} {fake}", **env}
     r = subprocess.run(["bash", "scripts/baselines_plan.sh"], cwd=REPO_ROOT, env=full, capture_output=True, text=True,
                        timeout=300)
     return r, runs
 
 
+def started(stdout):
+    return [line.split()[3].rstrip(":") for line in stdout.splitlines() if " START " in line]
+
+
 def test_plan_runs_models_in_parallel_and_still_catches_failures(tmp_path):
     r, runs = run_plan(tmp_path, JOBS="3", STEPS="train", WORKERS="5")
     assert r.returncode == 1, r.stdout + r.stderr
-    assert "3 model(s) at a time, 5 image-loading workers each" in r.stdout
-    assert r.stdout.strip().splitlines()[-1].endswith("failed: train_flaws_s1")
-    assert "START test_flaws_s1" not in r.stdout                       # a failed training skips its tests
-    trained = sorted(p.name for p in runs.iterdir() if p.name.startswith("mobilenet"))
-    assert len(trained) == 11 and all((runs / t / "test_summary.json").exists() for t in trained)
+    assert "18 rows x 3 seeds, 3 model(s) at a time, 5 image-loading workers each" in r.stdout
+    assert r.stdout.strip().splitlines()[-1].endswith("failed: train_2b_s1")
+    assert "START test_2b_s1" not in r.stdout                          # a failed training skips its tests
+    # No GAN or diffusion set made yet: rows 3, 4, 6 and 7 wait (not failures); 2, 5 (its export), 11, 12 run.
+    ready = ["2a", "2b", "2c", "5", "11", "12"]
+    trained = sorted(p.name for p in runs.iterdir() if p.name.startswith("exp"))
+    assert len(trained) == 3 * len(ready) - 1 and all((runs / t / "test_summary.json").exists() for t in trained)
+    assert {t.split("_")[0][3:] for t in trained} == set(ready)
+    waiting = r.stdout.split("Waiting for their sets")[1].split("\n")[0]
+    assert all(f"train_{row}_s{s}" in waiting for row in ("3a", "4b", "6c", "7a") for s in range(3))
+    assert "train_2a" not in waiting
+    for pre in ("pretrained_only", "pretrained_only_resnet50", "pretrained_only_resnet152"):
+        assert (runs / pre / "test_summary.json").exists() and not (runs / pre / "test_summary_manual.json").exists()
+    assert "--extra synthetic/systematic_mixed/index_train.csv" in (runs / "exp5_resnet50_s0/args.txt").read_text()
+    assert "--mode augmix+mixed" in (runs / "exp12_resnet50_s2/args.txt").read_text()
     counts = [int(x) for x in (runs / "counts").read_text().split()]
     assert 2 <= max(counts) <= 3                                       # in parallel, never more than JOBS
     assert set((runs / "workers").read_text().split()) == {"5"}
-    assert not (runs / "pretrained_only/test_summary_manual.json").exists()   # STEPS=train: no manual tests
 
     again, _ = run_plan(tmp_path, JOBS="3", STEPS="train")             # a re-run only retries what failed
-    assert again.stdout.count("START ") == 1 and "START train_flaws_s1" in again.stdout
+    assert started(again.stdout) == ["train_2b_s1"]                    # (it fails again)
+
+
+def test_plan_runs_a_row_once_its_sets_are_made(tmp_path):
+    r, runs = run_plan(tmp_path, sets=GAN_SETS + DIFF_SETS, ONLY="_s0", STEPS="train")
+    assert r.returncode == 0 and "Waiting for their sets" not in r.stdout, r.stdout + r.stderr
+    assert {p.name for p in runs.iterdir() if p.name.startswith("exp")} == \
+        {f"exp{row}_{arch}_s0" for row, arch in zip(MAIN_ROWS, ["resnet50", "resnet152", "mobilenet_v3"] * 3
+                                                     + ["resnet50"] + ["resnet50", "resnet152", "mobilenet_v3"] * 2
+                                                     + ["resnet50"] * 2, strict=True)}
+    gan = ",".join(f"synthetic/{s}" for s in GAN_SETS)
+    assert f"--extra {gan} --extra-mode none" in (runs / "exp3a_resnet50_s0/args.txt").read_text()
+    assert "--extra-mode geometric" in (runs / "exp7b_resnet152_s0/args.txt").read_text()
+    assert "diff_vizwiz_pc150_p2" in (runs / "exp7b_resnet152_s0/args.txt").read_text()
+
+
+def test_plan_optional_rows(tmp_path):
+    r, runs = run_plan(tmp_path, sets=GAN_SETS[:1], OPTIONAL="1", ONLY="train_1", STEPS="train")
+    assert "26 rows x 3 seeds" in r.stdout, r.stdout + r.stderr
+    # ONLY=train_1 picks rows 10x, 11, 12, 13x; of row 10 only 10a's set (GAN part 0) is made
+    assert {p.name for p in runs.iterdir() if p.name.startswith("exp") and p.name.endswith("_s0")} == \
+        {"exp10a_resnet50_s0", "exp11_resnet50_s0", "exp12_resnet50_s0", "exp13b_resnet152_s0",
+         "exp13c_mobilenet_v3_s0"}
+    assert "WAIT  train_10f_s0" in r.stdout
 
 
 def test_plan_one_at_a_time_with_manual_tests(tmp_path):
-    r, runs = run_plan(tmp_path, ONLY="clean_s0")
+    r, runs = run_plan(tmp_path, ONLY="2a_s0")
     assert r.returncode == 0, r.stdout + r.stderr
-    assert [line.split()[3].rstrip(":") for line in r.stdout.splitlines() if " START " in line] == \
-        ["train_clean_s0", "test_clean_s0", "manual_clean_s0"]
+    assert started(r.stdout) == ["train_2a_s0", "test_2a_s0", "manual_2a_s0"]
     assert max(int(x) for x in (runs / "counts").read_text().split()) == 1
+
+
+def test_augmix_modes(root):
+    import torch
+
+    from baselines.data import TinyAugmented, tiny_from_index
+
+    items, _ = tiny_from_index()
+    photo = np.asarray(Image.open(items[0][0]).convert("RGB"))
+    torch.manual_seed(0)
+    x, _, info = TinyAugmented(items[:1], "augmix")[0]
+    assert np.asarray(x).shape == photo.shape and not np.array_equal(np.asarray(x), photo) and info["flaw"] == "clean"
+    torch.manual_seed(0)
+    assert np.array_equal(np.asarray(TinyAugmented(items[:1], "augmix")[0][0]), np.asarray(x))  # torch's seed
+    flaws = {TinyAugmented(items[:6], "augmix+mixed", fixed=True, seed=3)[i][2]["flaw"] for i in range(6)}
+    assert flaws - {"clean"}  # our damage still goes on first, and is recorded
+
+
+def test_train_uses_auto_es_photos_unless_told_not_to(root):
+    from baselines.data import es_rows
+
+    both, manual = es_rows("train"), es_rows("train", "manual")
+    assert set(both.capture) == {"auto", "manual"} and len(manual) < len(both)

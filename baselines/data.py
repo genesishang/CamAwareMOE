@@ -44,6 +44,13 @@ def make_transform(img_size=224, train=False):
     return transforms.Compose(steps)
 
 
+# Damage modes for Tiny ImageNet training images (TinyAugmented, baselines.train --mode).
+MODES = ("clean", "flaws", "camera", "mixed", "geometric", "augmix", "augmix+mixed")
+# AugMix (Hendrycks et al. 2020) as torchvision has it: severity 3, 3 chains, alpha 1. Only the augmentation, not
+# the paper's Jensen-Shannon consistency loss: the loss stays the same for every mode.
+AUGMIX = transforms.AugMix()
+
+
 def blank_info():
     return {"flaw": "clean", "iso": NAN, "shutter": NAN, "aperture": NAN, "has_settings": 0, "light": "",
             "path": ""}
@@ -61,6 +68,8 @@ class TinyAugmented(Dataset):
       "camera"  simulated ISO / shutter / aperture (or clean, p_clean)
       "mixed"   clean with p_clean, else flaw or camera, half and half
       "geometric"  one of framing / rotation / obscured (or clean, p_clean)
+      "augmix"  AugMix (torchvision's, default settings) on every image, none of our damage
+      "augmix+mixed"  our "mixed" damage first, then AugMix on top
     fixed=True gives each image the same damage every epoch (use this for
     held-out checks); fixed=False draws new damage every time (training).
     source is copied into info["source"] ("tiny", or "extra" for extra images).
@@ -68,7 +77,7 @@ class TinyAugmented(Dataset):
 
     def __init__(self, items, mode="clean", transform=None, p_clean=0.2,
                  flaw_weights="uniform", grid_settings=False, fixed=False, seed=0, source="tiny"):
-        assert mode in ("clean", "flaws", "camera", "mixed", "geometric"), mode
+        assert mode in MODES, mode
         self.items, self.mode, self.transform, self.source = items, mode, transform, source
         self.p_clean, self.flaw_weights = p_clean, flaw_weights
         self.grid_settings, self.fixed, self.seed = grid_settings, fixed, seed
@@ -90,7 +99,7 @@ class TinyAugmented(Dataset):
         info.update(path=str(path), source=self.source)
         rng = self._rng(idx)
 
-        kind = self.mode
+        kind = {"augmix": "clean", "augmix+mixed": "mixed"}.get(self.mode, self.mode)
         if kind == "mixed":
             kind = "clean" if rng.random() < self.p_clean else ("flaws" if rng.random() < 0.5 else "camera")
             p_clean = 0.0
@@ -105,6 +114,10 @@ class TinyAugmented(Dataset):
             img, s = random_camera(img, rng, grid=self.grid_settings)
             info.update(flaw="camera", iso=s["iso"], shutter=s["shutter"],
                         aperture=s["aperture"], has_settings=1, light=s.get("light") or "")
+        if self.mode.startswith("augmix"):
+            # torch's generator, which every DataLoader worker seeds from --seed: repeatable runs. Its own
+            # random ops, not one of the six flaws, so info["flaw"] stays what our damage was.
+            img = AUGMIX(img)
 
         if self.transform is not None:
             img = self.transform(img)
