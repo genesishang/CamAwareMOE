@@ -1,0 +1,50 @@
+# The experiment table's rows that scripts/baselines_plan.sh runs (EXPERIMENT_CHOICES.md 12; the MoE rows 2d, 3d, 4d,
+# 8 and 9 aren't here until the MoE is built). python -m baselines.progress reads the same list, so the plan and its
+# progress board always agree. Plain words split on spaces; # starts a comment.
+#
+# set <name> <one or more comma-separated sets under the data root>
+#     A folder is ready once its index_train.csv is there (generate and import_sets write it last); a .csv once it
+#     exists. HAND is made by the plan itself (baselines.export --modes mixed --roles train).
+# pretrained <row> <model>
+#     No training: the ImageNet weights, tested as they are.
+# row <row> <model> <mode> <extra sets: set names joined by commas, or -> <extra damage: none / geometric> [optional]
+#     Trained with 3 seeds; optional rows only run with OPTIONAL=1.
+
+set GAN_P0  synthetic/gan_es_v2/gan_es_v2_pc150_p0                    # GAN 1, manual settings (Genesis's)
+set GAN_P1  synthetic/gan_es_v2/gan_es_v2_pc150_p1                    # GAN 1, auto exposure (Genesis's)
+set GAN_P2  synthetic/cyclegan_vizwiz_v1/cyclegan_vizwiz_v1_pc150_p2   # GAN 2, VizWiz look (Genesis's)
+set DIFF_P0 synthetic/diff_es/diff_es_pc150_p0                        # camera diffusion, manual settings
+set DIFF_P1 synthetic/diff_es/diff_es_pc150_p1                        # camera diffusion, auto exposure
+set DIFF_P2 synthetic/diff_vizwiz/diff_vizwiz_pc150_p2                # VizWiz-look diffusion
+set HAND    synthetic/systematic_mixed/index_train.csv                # the 90k Tiny photos with our damage
+
+pretrained 1a resnet50
+pretrained 1b resnet152
+pretrained 1c mobilenet_v3
+
+row 2a resnet50     mixed        -                         none
+row 2b resnet152    mixed        -                         none
+row 2c mobilenet_v3 mixed        -                         none
+row 3a resnet50     mixed        GAN_P0,GAN_P1,GAN_P2      none
+row 3b resnet152    mixed        GAN_P0,GAN_P1,GAN_P2      none
+row 3c mobilenet_v3 mixed        GAN_P0,GAN_P1,GAN_P2      none
+row 4a resnet50     mixed        DIFF_P0,DIFF_P1,DIFF_P2   none
+row 4b resnet152    mixed        DIFF_P0,DIFF_P1,DIFF_P2   none
+row 4c mobilenet_v3 mixed        DIFF_P0,DIFF_P1,DIFF_P2   none
+row 5  resnet50     mixed        HAND                      none
+row 6a resnet50     mixed        GAN_P0,GAN_P1,GAN_P2      geometric
+row 6b resnet152    mixed        GAN_P0,GAN_P1,GAN_P2      geometric
+row 6c mobilenet_v3 mixed        GAN_P0,GAN_P1,GAN_P2      geometric
+row 7a resnet50     mixed        DIFF_P0,DIFF_P1,DIFF_P2   geometric
+row 7b resnet152    mixed        DIFF_P0,DIFF_P1,DIFF_P2   geometric
+row 7c mobilenet_v3 mixed        DIFF_P0,DIFF_P1,DIFF_P2   geometric
+row 10a resnet50    mixed        GAN_P0                    none        optional
+row 10b resnet50    mixed        GAN_P1                    none        optional
+row 10c resnet50    mixed        GAN_P2                    none        optional
+row 10d resnet50    mixed        DIFF_P0                   none        optional
+row 10e resnet50    mixed        DIFF_P1                   none        optional
+row 10f resnet50    mixed        DIFF_P2                   none        optional
+row 11 resnet50     augmix       -                         none
+row 12 resnet50     augmix+mixed -                         none
+row 13b resnet152   augmix       -                         none        optional
+row 13c mobilenet_v3 augmix      -                         none        optional

@@ -1309,9 +1309,16 @@ test("Baselines → Run the plan warns when a GAN is using the GPU", async (t) =
   assert.equal(launched().length, 0);
 });
 
+test("Baselines → Progress shows the board once, on the remote", async (t) => {
+  const { ui, calls } = await openBaselines(t, baseRemote());
+  ui.stdin.write("3");
+  await tick(250);
+  assert.ok(calls.some((c) => c.remote.includes("python -m baselines.progress") && !c.remote.includes("--watch")));
+});
+
 test("Baselines → Results rebuilds the table, copies it and lists failed steps", async (t) => {
   const { ui, calls } = await openBaselines(t, baseRemote());
-  ui.stdin.write("4");
+  ui.stdin.write("5");
   await tick(300);
   const copy = calls.find((c) => c.cmd === "rsync");
   assert.ok(copy && copy.remote.includes("--include /baseline_results.md") && copy.remote.includes("data/runs/baselines/"));

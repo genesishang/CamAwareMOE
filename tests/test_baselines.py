@@ -393,3 +393,84 @@ def test_train_uses_auto_es_photos_unless_told_not_to(root):
 
     both, manual = es_rows("train"), es_rows("train", "manual")
     assert set(both.capture) == {"auto", "manual"} and len(manual) < len(both)
+
+
+def test_progress_table_matches_the_plan():
+    from baselines.progress import read_table
+
+    rows = read_table()
+    assert [r.row for r in rows if r.pretrained] == ["1a", "1b", "1c"]
+    assert [r.row for r in rows if not r.pretrained and not r.optional] == MAIN_ROWS
+    by = {r.row: r for r in rows}
+    assert by["3a"].extra == [f"synthetic/{s}" for s in GAN_SETS] and by["7b"].extra_mode == "geometric"
+    assert by["5"].extra == ["synthetic/systematic_mixed/index_train.csv"] and by["12"].mode == "augmix+mixed"
+    assert sorted(r.row for r in rows if r.optional) == ["10a", "10b", "10c", "10d", "10e", "10f", "13b", "13c"]
+
+
+def test_progress_bar():
+    from baselines.progress import bar
+
+    assert bar(0, 10) == "░" * 10 and bar(1, 10) == "█" * 10 and bar(2, 10) == "█" * 10
+    assert bar(0.45, 10) == "████▌░░░░░" and all(len(bar(f / 37, 10)) == 10 for f in range(38))
+
+
+def test_plan_writes_step_status_for_the_board(tmp_path):
+    r, runs = run_plan(tmp_path, ONLY="2a_s0", STEPS="train", JOBS="2")
+    assert r.returncode == 0, r.stdout + r.stderr
+    status = runs / "logs/status"
+    assert (status / "train_2a_s0").read_text().split()[0] == "ok"
+    state = dict(line.split("=", 1) for line in (runs / "logs/plan_state").read_text().splitlines())
+    assert state["jobs"] == "2" and state["steps"] == "train" and state["optional"] == ""
+
+
+def test_progress_board(tmp_path):
+    import os
+    import time
+
+    from baselines import progress
+
+    runs, data, now = tmp_path / "runs", tmp_path / "data", time.time()
+    logs = runs / "logs"
+    (logs / "status").mkdir(parents=True)
+    (logs / "plan_state").write_text(f"pid={os.getpid()}\njobs=2\nsteps=train,manual\noptional=\n")
+
+    def finished(folder, steps, minutes, score):
+        (runs / folder).mkdir(parents=True)
+        for f in ("summary.json", "test_summary_manual.json"):
+            (runs / folder / f).write_text("{}")
+        (runs / folder / "test_summary.json").write_text(json.dumps({"es_test_auto": {"overall": score}}))
+        for step, m in zip(steps, minutes, strict=True):
+            (logs / "status" / step).write_text(f"ok {now - 9000} {now - 9000 + m * 60}")
+
+    finished("exp2a_resnet50_s0", ["train_2a_s0", "test_2a_s0", "manual_2a_s0"], [60, 5, 20], 53.4)
+    (runs / "exp2a_resnet50_s1").mkdir()
+    (logs / "status/train_2a_s1").write_text(f"running {now - 1800}")
+    (logs / "train_2a_s1.log").write_text("  epoch 3 step 351/702  loss 2.0  (900s, 0.4 s/step)\n")
+    (logs / "status/train_11_s0").write_text(f"fail 1 {now - 100} {now - 50}")
+    for s in GAN_SETS:  # the GAN set is made; the diffusion set isn't
+        (data / "synthetic" / s).mkdir(parents=True)
+        (data / "synthetic" / s / "index_train.csv").write_text("x")
+
+    all_runs, state = progress.collect_runs(runs=runs, data=data, now=now)
+    get = {(r.row.row, r.seed): r for r in all_runs}
+    assert get["2a", 0].state == "done" and get["2a", 0].score == 53.4
+    running = get["2a", 1]
+    assert running.state == "running" and running.detail == "ep 3/5"
+    assert abs(running.frac - 0.5 * 60 / 85) < 0.01             # half its training (60 of its 85 min)
+    assert 1500 < running.left < 3600 + 25 * 60                 # its own speed for training, + test and manual
+    assert get["2a", 2].state == "queued" and get["2a", 2].left == 85 * 60 and not get["2a", 2].guessed
+    assert get["3a", 0].state == "queued" and get["4a", 0].state == "waiting"
+    assert get["11", 0].state == "failed" and get["11", 0].detail == "train_11_s0"
+    assert get["2b", 0].guessed                                 # no ResNet-152 step has finished yet
+    assert ("10a", 0) not in get                                # optional rows only with OPTIONAL=1
+
+    text = progress.render(all_runs, state, color=False, now=now, width=120)
+    assert "plan running · 2 at a time" in text and "ETA ~" in text
+    assert "✓ 53.4" in text and "ep 3/5" in text and "✗ failed" in text and "waiting for sets" in text
+    assert "diff_es_pc150_p0" in text.split("Waiting for these sets")[1] and "train_11_s0" in text
+    assert "\033[" not in text and "\033[" in progress.render(all_runs, state, color=True, now=now)
+
+    (logs / "plan_state").write_text("pid=999999999\njobs=2\nsteps=train,manual\n")   # the plan has stopped
+    stopped = {(r.row.row, r.seed): r for r in progress.collect_runs(runs=runs, data=data, now=now)[0]}
+    assert stopped["2a", 1].state == "queued"
+    assert "plan not running" in progress.render(*progress.collect_runs(runs=runs, data=data, now=now), now=now)

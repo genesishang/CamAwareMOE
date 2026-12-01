@@ -31,6 +31,7 @@
 #    OPTIONAL=1 adds:
 #      10a-f  + one 30k part (a-c: GAN manual / auto / VizWiz look; d-f: the same from diffusion)   ResNet-50
 #      13b-c  AugMix in place of our damage                              ResNet-152 / MobileNetV3
+#    The rows and their sets are in configs/baselines/experiment_table.txt.
 #    A row whose sets aren't finished yet (no index_train.csv in the set's folder) waits: it's listed at the end and
 #    not counted as a failure; run the plan again once they're made.
 # 4. The table (python -m baselines.collect).
@@ -41,6 +42,8 @@
 # Training: baselines.train defaults (index splits, tiny+es, 50% ES per batch, 5 epochs, best.pt by ES-tune auto,
 # calibrated camera model). Tests use best.pt. Finished steps are skipped on a re-run (a run with summary.json, a
 # test with its test_summary file); FORCE=1 redoes them.
+# Progress: python -m baselines.progress (--watch to keep it up to date; remote_baselines.sh shows it above the plan)
+# reads <logs>/plan_state and <logs>/status/<step>, which every step writes.
 # On a Mac the steps run under caffeinate, so it doesn't sleep. BASELINES_PY replaces "uv run --quiet python".
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
@@ -71,51 +74,45 @@ WAITING="$LOGS/.waiting.$$"
 : > "$WAITING"
 trap 'rm -f "$FAILED" "$WAITING"' EXIT
 
-# The extra training sets (relative to the data root). Each is ready once its index_train.csv is written (generate
-# and import_sets write it last; export writes the CSV itself).
-GAN_P0=synthetic/gan_es_v2/gan_es_v2_pc150_p0                   # GAN 1, manual settings (Genesis's)
-GAN_P1=synthetic/gan_es_v2/gan_es_v2_pc150_p1                   # GAN 1, auto exposure (Genesis's)
-GAN_P2=synthetic/cyclegan_vizwiz_v1/cyclegan_vizwiz_v1_pc150_p2  # GAN 2, VizWiz look (Genesis's)
-DIFF_P0=synthetic/diff_es/diff_es_pc150_p0
-DIFF_P1=synthetic/diff_es/diff_es_pc150_p1
-DIFF_P2=synthetic/diff_vizwiz/diff_vizwiz_pc150_p2
-GAN="$GAN_P0,$GAN_P1,$GAN_P2"
-DIFF="$DIFF_P0,$DIFF_P1,$DIFF_P2"
-HAND=synthetic/systematic_mixed/index_train.csv
+# The rows and the sets they train on: configs/baselines/experiment_table.txt (python -m baselines.progress reads it too).
+TABLE="${TABLE:-configs/baselines/experiment_table.txt}"
+PRETRAINED=()   # "row model"
+REQUIRED=()     # "row model mode extra-sets extra-damage", the sets as paths under the data root
+OPTIONAL_ROWS=()
+HAND_ROWS=()    # rows that train on HAND, which the plan makes itself
+HAND=""
+set_paths() {  # set names joined by commas (or -) -> their paths joined by commas
+    [ "$1" = "-" ] && { echo "-"; return; }
+    local name var out=""
+    IFS=, read -r -a names <<< "$1"
+    for name in "${names[@]}"; do
+        var="SET_$name"
+        [ -n "${!var:-}" ] || { echo "$TABLE: unknown set $name" >&2; exit 2; }
+        out="${out:+$out,}${!var}"
+    done
+    echo "$out"
+}
+while read -r kind a b c d e f _; do
+    case "$kind" in
+        set) printf -v "SET_$a" '%s' "$b"; [ "$a" = HAND ] && HAND="$b" ;;
+        pretrained) PRETRAINED+=("$a $b") ;;
+        row)
+            extra=$(set_paths "$d") || exit 2
+            case ",$d," in *,HAND,*) HAND_ROWS+=("$a") ;; esac
+            if [ "${f:-}" = optional ]; then OPTIONAL_ROWS+=("$a $b $c $extra $e"); else REQUIRED+=("$a $b $c $extra $e"); fi ;;
+        ''|'#'*) ;;
+        *) echo "$TABLE: unknown line '$kind $a ...'"; exit 2 ;;
+    esac
+done < <(sed 's/#.*//' "$TABLE")
+EXPERIMENTS=("${REQUIRED[@]}")
+[ -n "${OPTIONAL:-}" ] && EXPERIMENTS+=(${OPTIONAL_ROWS[@]+"${OPTIONAL_ROWS[@]}"})
 
-# row  model  mode  extra sets (- for none)  extra damage
-EXPERIMENTS=(
-    "2a resnet50     mixed -     none"
-    "2b resnet152    mixed -     none"
-    "2c mobilenet_v3 mixed -     none"
-    "3a resnet50     mixed $GAN  none"
-    "3b resnet152    mixed $GAN  none"
-    "3c mobilenet_v3 mixed $GAN  none"
-    "4a resnet50     mixed $DIFF none"
-    "4b resnet152    mixed $DIFF none"
-    "4c mobilenet_v3 mixed $DIFF none"
-    "5  resnet50     mixed $HAND none"
-    "6a resnet50     mixed $GAN  geometric"
-    "6b resnet152    mixed $GAN  geometric"
-    "6c mobilenet_v3 mixed $GAN  geometric"
-    "7a resnet50     mixed $DIFF geometric"
-    "7b resnet152    mixed $DIFF geometric"
-    "7c mobilenet_v3 mixed $DIFF geometric"
-    "11 resnet50     augmix       - none"
-    "12 resnet50     augmix+mixed - none"
-)
-if [ -n "${OPTIONAL:-}" ]; then
-    EXPERIMENTS+=(
-        "10a resnet50     mixed $GAN_P0  none"
-        "10b resnet50     mixed $GAN_P1  none"
-        "10c resnet50     mixed $GAN_P2  none"
-        "10d resnet50     mixed $DIFF_P0 none"
-        "10e resnet50     mixed $DIFF_P1 none"
-        "10f resnet50     mixed $DIFF_P2 none"
-        "13b resnet152    augmix - none"
-        "13c mobilenet_v3 augmix - none"
-    )
-fi
+# For python -m baselines.progress: how this plan runs, and each step's state in status/<step>
+# ("running <start>", "ok <start> <end>" or "fail <exit code> <start> <end>", start and end in seconds).
+STATUS="$LOGS/status"
+mkdir -p "$STATUS"
+printf 'pid=%s\nstarted=%s\njobs=%s\nsteps=%s\noptional=%s\n' "$$" "$(date +%s)" "$JOBS" "$STEPS" "${OPTIONAL:-}" \
+    > "$LOGS/plan_state"
 
 stamp() { date '+%Y-%m-%d %H:%M:%S'; }
 wants() { case ",$STEPS," in *",$1,"*) return 0 ;; esac; return 1; }
@@ -128,13 +125,17 @@ step() {  # name done-file command...
         echo "[$(stamp)] SKIP  $name (done: $done)"
         return 0
     fi
-    local log="$LOGS/${name}.log"
+    local log="$LOGS/${name}.log" t0
+    t0=$(date +%s)
+    echo "running $t0" > "$STATUS/$name"
     echo "[$(stamp)] START $name: $*"
     local rc=0
     ${AWAKE[@]+"${AWAKE[@]}"} "$@" > "$log" 2>&1 || rc=$?
     if [ "$rc" -eq 0 ]; then
+        echo "ok $t0 $(date +%s)" > "$STATUS/$name"
         echo "[$(stamp)] OK    $name"
     else
+        echo "fail $rc $t0 $(date +%s)" > "$STATUS/$name"
         echo "[$(stamp)] FAIL  $name (exit $rc, see $log)"
         echo "$name" >> "$FAILED"
         return 1
@@ -182,9 +183,10 @@ model() {  # row model mode extra extra-mode seed: everything for one run, in or
 
 echo "[$(stamp)] plan: STEPS=$STEPS, ${#EXPERIMENTS[@]} rows x 3 seeds, $JOBS model(s) at a time," \
      "$WORKERS image-loading workers each ($CORES cores)"
-for pre in "1a resnet50 pretrained_only_resnet50" "1b resnet152 pretrained_only_resnet152" \
-           "1c mobilenet_v3 pretrained_only"; do
-    read -r row arch folder <<< "$pre"
+for pre in "${PRETRAINED[@]}"; do
+    read -r row arch <<< "$pre"
+    folder=pretrained_only
+    [ "$arch" = mobilenet_v3 ] || folder="pretrained_only_$arch"
     if wants train; then
         step "test_$row" "$RUNS/$folder/test_summary.json" \
             "${PY[@]}" -m baselines.test --pretrained-only --model "$arch" --tests "$TESTS,es_tune" --workers "$WORKERS"
@@ -195,22 +197,30 @@ for pre in "1a resnet50 pretrained_only_resnet50" "1b resnet152 pretrained_only_
             --workers "$WORKERS"
     fi
 done
-# Row 5's hand-damaged copies (CPU only), whenever a row 5 training is picked (ONLY=_s0 too).
-if wants train && { selected train_5_s0 || selected train_5_s1 || selected train_5_s2; }; then
+# HAND, the hand-damaged copies (CPU only), whenever a training on it is picked (ONLY=_s0 too).
+need_hand=""
+for row in ${HAND_ROWS[@]+"${HAND_ROWS[@]}"}; do
+    for seed in 0 1 2; do selected "train_${row}_s$seed" && need_hand=1; done
+done
+if wants train && [ -n "$need_hand" ]; then
     ONLY="" step export_hand "$DATA/$HAND" "${PY[@]}" -m baselines.export --modes mixed --roles train
 fi
 
-for seed in 0 1 2; do
-    for e in "${EXPERIMENTS[@]}"; do
-        # shellcheck disable=SC2086
-        set -- $e
-        if [ "$JOBS" -eq 1 ]; then
-            model "$@" "$seed"
-        else
-            while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do sleep 2; done
-            model "$@" "$seed" &
-        fi
-    done
+# Seed 0 of every row, then seed 1, then seed 2; the optional rows after all of those.
+QUEUE=()
+for seed in 0 1 2; do for e in "${REQUIRED[@]}"; do QUEUE+=("$e $seed"); done; done
+if [ -n "${OPTIONAL:-}" ]; then
+    for seed in 0 1 2; do for e in ${OPTIONAL_ROWS[@]+"${OPTIONAL_ROWS[@]}"}; do QUEUE+=("$e $seed"); done; done
+fi
+for e in "${QUEUE[@]}"; do
+    # shellcheck disable=SC2086
+    set -- $e
+    if [ "$JOBS" -eq 1 ]; then
+        model "$@"
+    else
+        while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do sleep 2; done
+        model "$@" &
+    fi
 done
 wait
 

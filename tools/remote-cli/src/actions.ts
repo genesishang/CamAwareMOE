@@ -259,6 +259,7 @@ async function baselinesMenu(ctx: Ctx, j: Jobs): Promise<void> {
   const choice = await ctx.choose(`Tiny ImageNet baselines (plan: ${state}): what should it do?`, [
     { label: "Build index", value: "index", hint: "the splits every baseline reads; once, after the downloads" },
     { label: "Run the plan", value: "plan", hint: j.baseActive ? "already running" : "train and test every baseline, then the table (tmux; resumable)" },
+    { label: "Progress", value: "progress", hint: "a bar per run and the ETA, once (Attach shows it live above the plan)" },
     { label: "Stop", value: "stop", hint: j.baseActive ? "end the plan; finished runs are kept" : j.baseSession ? "close the finished plan's window" : "nothing running" },
     { label: "Results", value: "results", hint: "rebuild the table, copy it to your Mac, show it" },
   ]);
@@ -271,6 +272,8 @@ async function baselinesMenu(ctx: Ctx, j: Jobs): Promise<void> {
     await buildBaselinesIndex(ctx);
   } else if (choice === "plan") {
     await startBaselines(ctx, j);
+  } else if (choice === "progress") {
+    await ctx.remote("uv run --quiet python -m baselines.progress", { tty: true, display: "the experiment table's progress" });
   } else if (choice === "stop") {
     if (!j.baseSession) {
       ctx.print("The baselines plan isn't running.", "info");

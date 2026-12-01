@@ -901,3 +901,19 @@ photos as its twin. `scripts/baselines_plan.sh` runs every row but the MoE ones;
   (`synthetic/systematic_mixed/`), the same damage as training, made once by the plan before the runs.
 - **Where:** `baselines/train.py`, `data.py` (`MODES`, `AUGMIX`), `test.py`, `collect.py`,
   `scripts/baselines_plan.sh`, `tools/remote-cli/src/actions.ts`, `tests/test_baselines.py`.
+
+### 12.5 Progress board
+- **Decision:** `python -m baselines.progress` draws the table's progress: a bar per run (done with its ES-test auto
+  score, running with its epoch and time left, queued, waiting for its sets, failed) and the ETA for everything left.
+  `scripts/remote_baselines.sh` opens it (`--watch`, every 20 s) in a pane above the plan in the `baselines` tmux
+  window; Tiny ImageNet baselines → **Progress** in the remote UI prints it once.
+- **ETA:** a running training from its own speed (blended with the typical time over its first 10%); everything
+  else from the average time that kind of step (train / test / manual) took for that model in this plan, or a rough
+  guess per model until one has (marked `~` / `?`). Divided by how many models run at once; rows waiting for sets
+  aren't counted.
+- **One list of rows:** `configs/baselines/experiment_table.txt` holds the rows and their sets; the plan and the
+  board both read it. Every step writes `logs/status/<step>` (running / ok / fail with times), and the plan writes
+  `logs/plan_state` (its pid, models at a time, steps, optional rows). A run counts as done from its result files, so
+  runs from before the board count too; a step marked running whose plan has stopped counts as queued.
+- **Where:** `baselines/progress.py`, `configs/baselines/experiment_table.txt`, `scripts/baselines_plan.sh`,
+  `scripts/remote_baselines.sh`, `tools/remote-cli/src/actions.ts`.
