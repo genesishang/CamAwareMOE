@@ -44,10 +44,10 @@ def build(cfg):
 **3. An experiment**: `configs/experiments/<name>.yaml`, pointing at the pieces:
 
 ```yaml
-# EfficientNet-B0 fine-tuned on the img2img images
+# EfficientNet-B0 fine-tuned on ImageNet-ES es-val
 model: efficientnet_b0          # configs/model/
-data: synth_i2i_v1              # configs/data/: training data (its test split is scored too)
-train: finetune_short           # configs/train/: epochs, warmup, label smoothing
+data: es_val_train              # configs/data/: training data (its test split is scored too)
+train: finetune                 # configs/train/: epochs, warmup, label smoothing (add one, e.g. finetune.yaml)
 eval: [vizwiz_cls, imagenet_es_test]
 seeds: [0, 1, 2]
 ```

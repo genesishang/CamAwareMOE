@@ -1,6 +1,0 @@
-# ResNet-50 on ImageNet-ES es-val only, loss over its 55 classes: real camera photos alone (a reference point)
-model: resnet50
-data: es_val_train
-train: finetune_short
-eval: [vizwiz_cls, imagenet_es_test]   # es-val has no test slice: es-test is its test
-seeds: [0, 1, 2]

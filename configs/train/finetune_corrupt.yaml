@@ -1,7 +1,0 @@
-# finetune_short with only the corruptions (framing, finger occlusion, rotation; no camera sim):
-# isolates the corruptions' effect. Framed images skip the random crop's zoom.
-epochs: 10
-warmup_epochs: 1
-label_smoothing: 0.1
-num_workers: 8
-corruptions: vizwiz_v1          # configs/corrupt/vizwiz_v1.yaml

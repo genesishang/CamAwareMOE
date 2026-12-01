@@ -1,5 +1,0 @@
-# img2img synthetic images + ImageNet-ES es-val, at their natural sizes. Synthetic images cover all
-# 200 classes, so the normal loss is used. A degrading recipe damages only the synthetic images.
-kind: mix
-parts: [synth_i2i_v1, es_val_train]
-breakdowns: [origin]

@@ -27,7 +27,6 @@ def use(monkeypatch, *cfgs):
 def test_real_experiments_load_in_order():
     names = list(run_all.load_all())
     assert names[:3] == ["r50_asis", "r152_asis", "mobilenet_asis"]
-    assert names.index("r50_ft_i2i") < names.index("r50_ft_i2i_camsim") < names.index("r50_ft_es")
 
 
 def test_check_names_missing_data_once(fake_data):

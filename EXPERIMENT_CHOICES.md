@@ -314,6 +314,23 @@ Text-to-image (prompt v1/v2, `synthetic/schnell_v1` and `schnell_v2`, FLUX.1-dev
   rewrite `metadata.jsonl` / `index_train.csv` with our sampled cameras); realism and label_check run on his images.
 - **Where:** `generation/gan/import_sets.py`, `generation/gan/generate.py`, `generation/gan/common.py` (`IMPORTED`).
 
+### 3.17 The FLUX img2img experiments are removed (2026-12-01)
+- **Decision:** the experiment configs that trained on the FLUX img2img images or on the old 55-class setup are
+  deleted: experiments `r50_ft_i2i`, `mobilenet_ft_i2i`, `r50_ft_i2i_camsim`, `r50_ft_i2i_corrupt`,
+  `r50_ft_i2i_degraded`, `r50_ft_es`, `r50_ft_i2i_es`, `r50_ft_i2i_camsim_es` (groups B, C, D in section 7), the
+  data configs only they read (`synth_i2i_v1`, `synth_i2i_es`) and their recipes (`finetune_short`,
+  `finetune_camsim`, `finetune_corrupt`, `finetune_degraded`). `run_all` now runs only the as-is baselines.
+- **Why:** FLUX img2img isn't used for now, and the experiment table (section 12, run from `baselines/`) replaced
+  this track; the MoE experiments are to be rebuilt on Tiny ImageNet's 200 classes. Left in place, **Run all**
+  would still train them.
+- **Kept:** the as-is experiments, `es_val_train` (the GAN and diffusion configs and both index builders read it),
+  the test sets, `configs/sim/`, `configs/corrupt/` (the MoE rebuild can reuse them) and FLUX generation
+  (`configs/generate/schnell_i2i.yaml`).
+- **Results:** runs already made (e.g. `r50_ft_i2i`) keep their folders and stay in `results/summary.csv`, which is
+  built from the runs' metrics files, not from the configs. The configs stay in git history, so every result is
+  still traceable. Code sync never deletes, so the remote keeps its copies until removed by hand.
+- **Where:** `configs/experiments/`, `configs/data/`, `configs/train/`, `src/camawaremoe/train/run_all.py` (`ORDER`).
+
 ---
 
 ## 4. Repo structure and configs
@@ -507,6 +524,8 @@ Text-to-image (prompt v1/v2, `synthetic/schnell_v1` and `schnell_v2`, FLUX.1-dev
   the training data's own test split.
 - **Status:** A, B, C, D and G are built (configs in `configs/experiments/`); none has been run yet.
   E waits for C/D to pick the best data recipe; F waits for the MoE.
+- **Update (2026-12-01):** B, C and D are removed (3.17), as G was (3.14); only A's configs remain. The experiment
+  table (section 12) replaced this plan; the MoE experiments are to be rebuilt.
 
 ### A. Starting points: no training
 | Experiment | Model | Trained on | Why it's needed | Status |
@@ -515,20 +534,20 @@ Text-to-image (prompt v1/v2, `synthetic/schnell_v1` and `schnell_v2`, FLUX.1-dev
 | `r152_asis` | ResNet-152 | none | Does a bigger model alone close the gap? | exists |
 | `mobilenet_asis` | MobileNetV3 | none | Phone-sized reference. Optional. | exists |
 
-### B. Does our synthetic data help?
+### B. Does our synthetic data help?: removed (3.17)
 | Experiment | Model | Trained on | Why it's needed | Status |
 |---|---|---|---|---|
 | `r50_ft_i2i` | ResNet-50 | synthetic img2img, clean | The fair baseline: the MoE's data with no damage. | exists |
 | `mobilenet_ft_i2i` | MobileNetV3 | synthetic img2img, clean | Optional. | exists |
 
-### C. Which kind of damage helps?
+### C. Which kind of damage helps?: removed (3.17)
 | Experiment | Model | Trained on | Why it's needed | Status |
 |---|---|---|---|---|
 | `r50_ft_i2i_camsim` | ResNet-50 | synthetic + camera sim | The camera sim alone (dark, bright, blur, noise). | built, not run |
 | `r50_ft_i2i_corrupt` | ResNet-50 | synthetic + corruptions | The corruptions alone (framing, finger, rotation). | built, not run |
 | `r50_ft_i2i_degraded` | ResNet-50 | synthetic + both | Do the two add up? | built, not run |
 
-### D. Real camera photos vs. simulated ones
+### D. Real camera photos vs. simulated ones: removed (3.17)
 | Experiment | Model | Trained on | Why it's needed | Status |
 |---|---|---|---|---|
 | `r50_ft_es` | ResNet-50 | ImageNet-ES es-val only, loss over its 55 classes | Real camera photos alone; a reference point, expected weak on VizWiz. | built, not run |

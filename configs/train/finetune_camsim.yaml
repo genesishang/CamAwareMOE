@@ -1,7 +1,0 @@
-# finetune_short with only the camera simulator (no corruptions): isolates the camera sim's effect.
-# Best epoch picked on val damaged the same fixed way every epoch; test scored clean and degraded.
-epochs: 10
-warmup_epochs: 1
-label_smoothing: 0.1
-num_workers: 8
-camera_sim: phone_v2            # configs/sim/phone_v2.yaml

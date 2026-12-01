@@ -4,10 +4,10 @@ another, then write the report.
     python -m camawaremoe.train.run_all                 # check, run everything, report
     python -m camawaremoe.train.run_all --check         # only check that the data is there
     python -m camawaremoe.train.run_all --dry-run       # show the plan, run nothing
-    python -m camawaremoe.train.run_all --experiments r50_asis r50_ft_i2i
+    python -m camawaremoe.train.run_all --experiments r50_asis r152_asis
     python -m camawaremoe.train.run_all --skip-missing  # run only experiments whose data is all there
     python -m camawaremoe.train.run_all --one-seed      # only the one-seed baselines (as-is: r50, r152, mobilenet)
-    python -m camawaremoe.train.run_all --experiments r50_ft_i2i --force   # delete its runs, redo them
+    python -m camawaremoe.train.run_all --experiments r50_asis --force   # delete its runs, redo them
     python -m camawaremoe.train.run_all --limit-batches 2   # quick check: runs go to runs_quick/
 
 The data check opens every dataset an experiment needs (train and val for its training data, test
@@ -47,10 +47,7 @@ EXPERIMENTS_DIR = REPO_ROOT / "configs" / "experiments"
 # not listed run after these: as-is ones first, then alphabetically.
 ORDER = [
     "r50_asis", "r152_asis", "mobilenet_asis",                                  # A: no training
-    "r50_ft_i2i", "mobilenet_ft_i2i",                                           # B: synthetic data
-    "r50_ft_i2i_camsim", "r50_ft_i2i_corrupt", "r50_ft_i2i_degraded",           # C: which damage
-    "r50_ft_es", "r50_ft_i2i_es", "r50_ft_i2i_camsim_es",                       # D: real vs simulated
-]
+]   # B-D (the FLUX img2img experiments) were removed (EXPERIMENT_CHOICES.md 3.17); the MoE rebuild adds new ones
 
 
 def load_all(names=None):

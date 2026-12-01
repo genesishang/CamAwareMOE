@@ -227,7 +227,7 @@ def log_epoch(run_dir, log, epoch, epochs, loss, val_top1, lr, seconds):
 
 def degraded_name(cfg):
     """Name of the degraded test copy: the data plus the damage pieces, e.g.
-    synth_i2i_v1_degraded_phone_v2_vizwiz_v1, so copies made with different damage never share a name."""
+    es_val_train_degraded_phone_v2_vizwiz_v1, so copies made with different damage never share a name."""
     pieces = [cfg["train"][k]["name"] for k in ("camera_sim", "corruptions") if cfg["train"].get(k)]
     return "_".join([cfg["data"]["name"], "degraded", *pieces])
 

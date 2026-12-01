@@ -1,7 +1,6 @@
 """Train and/or evaluate an experiment (configs/experiments/*.yaml), one run per seed.
 
     python -m camawaremoe.train --config configs/experiments/r50_asis.yaml
-    python -m camawaremoe.train --config configs/experiments/r50_ft_i2i.yaml --seeds 0
 
 Runs go to <data root>/runs/<experiment>/seed<k>/ (runs_quick/ with --limit-batches). Running the
 same command again resumes a stopped run and skips finished ones; a run folder made with different

@@ -4,8 +4,8 @@ Generation steps take one config file (configs/generate/*.yaml). Training takes 
 (configs/experiments/*.yaml), which names its pieces by file:
 
     model: resnet50                        # configs/model/resnet50.yaml
-    data: synth_i2i_v1                     # configs/data/synth_i2i_v1.yaml: training data
-    train: finetune_short                  # configs/train/finetune_short.yaml
+    data: es_val_train                     # configs/data/es_val_train.yaml: training data
+    train: finetune                        # configs/train/finetune.yaml
                                            #   (may name camera_sim: configs/sim/, corruptions: configs/corrupt/)
     eval: [vizwiz_cls, imagenet_es_test]   # configs/data/...: test sets to score on
     seeds: [0, 1, 2]

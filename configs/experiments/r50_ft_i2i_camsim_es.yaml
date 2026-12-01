@@ -1,6 +1,0 @@
-# ResNet-50 on img2img with the camera sim + ImageNet-ES (not degraded): simulated and real together
-model: resnet50
-data: synth_i2i_es
-train: finetune_camsim
-eval: [vizwiz_cls, imagenet_es_test]   # plus the training data's own test split
-seeds: [0, 1, 2]

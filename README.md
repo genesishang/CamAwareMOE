@@ -301,7 +301,6 @@ slower than a GAN: expect the camera model's checks to take roughly 20 minutes p
 
 ```bash
 uv run python -m camawaremoe.train --config configs/experiments/r50_asis.yaml   # ResNet-50 as-is
-uv run python -m camawaremoe.train --config configs/experiments/r50_ft_i2i.yaml # fine-tuned, 3 seeds
 uv run python -m camawaremoe.eval.report                                       # compare everything
 ```
 
@@ -312,11 +311,10 @@ in turn, as-is baselines first, and writes `results/summary.csv`. Re-running res
 use **Experiments** (`p`) in the remote UI: it runs the batch in tmux (`scripts/remote_experiments.sh`)
 and **Report only** copies the report back to your Mac.
 
-The full set of experiments, and the question each one answers, is in `EXPERIMENT_CHOICES.md`
-(section 7). In short: as-is baselines; `r50_ft_i2i` (the fair baseline); `_camsim`, `_corrupt` and
-`_degraded` (which damage helps); `r50_ft_es`, `_i2i_es` and `_i2i_camsim_es` (real camera photos
-from ImageNet-ES vs simulated ones). `kind: mix` data configs stack datasets (`synth_i2i_es`);
-ImageNet-ES photos are never damaged. Trained alone on ImageNet-ES (55 of our classes), the loss
+For now `configs/experiments/` holds only the as-is baselines (`r50_asis`, `r152_asis`,
+`mobilenet_asis`): the FLUX img2img experiments were removed (`EXPERIMENT_CHOICES.md` 3.17) and the
+MoE experiments are to be rebuilt. The experiment table's baselines run from `baselines/` instead
+(below). `kind: mix` data configs stack datasets; ImageNet-ES photos are never damaged. Trained alone on ImageNet-ES (55 of our classes), the loss
 covers only those classes (`loss_classes: covered`).
 
 An experiment combines a model, training data and a recipe by name (`configs/experiments/`). Runs
@@ -326,11 +324,11 @@ VizWiz-Classification, per camera setting on ImageNet-ES. **Adding a model: see 
 
 **Degraded training images.** A recipe can name `corruptions:` (`configs/corrupt/`: framing,
 finger occlusion, rotation) and `camera_sim:` (`configs/sim/`: exposure, motion blur, noise, JPEG),
-as `finetune_degraded` does for `r50_ft_i2i_degraded`. Training images get fresh random damage each
+by name (e.g. `corruptions: vizwiz_v1`, `camera_sim: phone_v2`). Training images get fresh random damage each
 time and quality labels (camera settings and VizWiz flags) for the MoE; framed images skip the random
 crop's zoom. The best epoch is picked on validation images damaged the same fixed way every epoch,
 and the training data's test split is scored both clean and degraded (`<data>_degraded_<pieces>`,
-e.g. `synth_i2i_v1_degraded_phone_v2`, so different damage never shares a name). VizWiz and
+e.g. `<data>_degraded_phone_v2`, so different damage never shares a name). VizWiz and
 ImageNet-ES are never altered. Why each choice was made: `EXPERIMENT_CHOICES.md`. Preview on a photo:
 
 ```bash

@@ -1,7 +1,0 @@
-# ResNet-50 fine-tuned on the img2img images with on-the-fly corruptions and camera simulation:
-# compare with r50_ft_i2i to see what the degradations alone add
-model: resnet50
-data: synth_i2i_v1
-train: finetune_degraded
-eval: [vizwiz_cls, imagenet_es_test]   # plus the training data's own test split
-seeds: [0, 1, 2]
