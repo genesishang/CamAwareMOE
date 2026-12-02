@@ -36,7 +36,7 @@ from pathlib import Path
 
 from camawaremoe.utils.paths import data_root
 
-from .common import runs_dir
+from .common import runs_dir, set_name
 from .table import TABLE, Row, read_first, read_last, read_rules, read_table  # noqa: F401  (Row: for callers)
 
 # Rough minutes per step on the 5090, until a step of that kind and model has finished in this plan.
@@ -266,7 +266,7 @@ def assess(run, logs, data, typical, alive, now, pick=None):
     elif run.row.extra and not run.steps[0].done_file.exists() and \
             not all(set_ready(data, p) for p in run.row.extra):
         run.state = "waiting"
-        run.detail = ", ".join(Path(p).name.removesuffix(".csv") for p in run.row.extra if not set_ready(data, p))
+        run.detail = ", ".join(set_name(p) for p in run.row.extra if not set_ready(data, p))
 
 
 # ---------------------------------------------------------------- drawing

@@ -37,6 +37,16 @@ def stored_path(path):
         return str(path)
 
 
+def set_name(src):
+    """Short name of an extra training set: a run folder's name or a CSV's stem, except an
+    index_<role>.csv, which takes the folder it sits in
+    (synthetic/systematic_mixed/index_train.csv -> systematic_mixed)."""
+    p = Path(str(src).rstrip("/"))
+    if p.suffix.lower() == ".csv" and p.stem.startswith("index_"):
+        return p.parent.name
+    return p.stem
+
+
 def set_seed(seed):
     """Same seed -> same data order, damage and starting head weights."""
     random.seed(seed)

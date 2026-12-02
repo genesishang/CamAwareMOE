@@ -72,6 +72,13 @@ def test_class_lists():
     assert len(IMAGENET_1K_WNIDS) == 1000 and [IMAGENET_1K_WNIDS[i] for i in TINY_IN_1K] == TINY_WNIDS
 
 
+def test_set_names():
+    from baselines.common import set_name
+    assert set_name("synthetic/systematic_mixed/index_train.csv") == "systematic_mixed"
+    assert set_name("synthetic/gan_es_v2/gan_es_v2_pc150_p0/") == "gan_es_v2_pc150_p0"
+    assert set_name("/some/where/my_set.csv") == "my_set"
+
+
 def test_index_splits(root):
     out = root / "baselines/index"
     assert (out / "classes.txt").read_text().split() == TINY_WNIDS

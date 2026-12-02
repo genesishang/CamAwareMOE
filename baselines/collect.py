@@ -27,7 +27,7 @@ import json
 import math
 from pathlib import Path
 
-from .common import runs_dir
+from .common import runs_dir, set_name
 
 METRICS = [  # (column, key in the per-run record)
     ("Tiny held-out clean %", "holdout_clean"),
@@ -57,7 +57,7 @@ def extra_label(config):
     used = (config or {}).get("extra_used") or {}
     if not used:
         return ""
-    names = ", ".join(Path(c.rstrip("/")).stem for c in used)
+    names = ", ".join(set_name(c) for c in used)
     return f"{names} ({sum(used.values()):,})" + (" geometric" if config.get("extra_mode") == "geometric" else "")
 
 

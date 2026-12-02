@@ -22,7 +22,6 @@ python -m baselines.index.
 import argparse
 import json
 import time
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -38,7 +37,7 @@ from camawaremoe.utils.paths import resolve_data_path
 from generation.gan.amp import Precision, step
 
 from .classes import TINY_WNIDS
-from .common import index_dir, runs_dir, set_seed
+from .common import index_dir, runs_dir, set_name, set_seed
 from .data import load_extra, read_index
 
 MEAN, STD = [0.485, 0.456, 0.406], [0.229, 0.224, 0.225]
@@ -85,7 +84,7 @@ def load_training_data(args, es, tiny):
             raise SystemExit(str(e)) from None
         for src, items in sets:
             parts.append(pd.DataFrame({"path": [str(it[0]) for it in items], "label": [it[1] for it in items],
-                                       "source": Path(src.rstrip("/")).stem}))
+                                       "source": set_name(src)}))
     if not parts:
         raise SystemExit("No training data: --real needs tiny and/or es, or give --extra.")
     df = pd.concat(parts, ignore_index=True)[["path", "label", "source"]]
@@ -157,7 +156,7 @@ def evaluate(model, sets, tf, args, dev, prec, out=None):
 
 def default_out(args):
     name = f"{args.arch}_{args.real.replace(',', '+')}"
-    sources = [Path(c.rstrip("/")).stem for c in args.extra.split(",") if c]
+    sources = [set_name(c) for c in args.extra.split(",") if c]
     if sources:
         name += f"_extra{args.extra_n or 'all'}_{'+'.join(sources)}"
     return runs_dir() / "cls" / f"{name}_s{args.seed}"

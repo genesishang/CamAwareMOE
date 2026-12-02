@@ -59,7 +59,7 @@ from torch.utils.data import ConcatDataset, DataLoader
 
 from camawaremoe.utils.device import pick_device
 
-from .common import runs_dir, set_seed
+from .common import runs_dir, set_name, set_seed
 from .data import (
     MODES,
     ESIndexed,
@@ -162,7 +162,7 @@ def main(argv=None):
     run = args.run_name or (f"exp{args.experiment}_{args.model}_s{args.seed}" if args.experiment
                             else f"{args.model}_{data_tag}_{args.mode}_s{args.seed}")
     if extra_csvs and not args.run_name and not args.experiment:  # never write over the runs without extras
-        names = "+".join(Path(c.rstrip("/")).stem for c in extra_csvs)  # different sets never share a folder
+        names = "+".join(set_name(c) for c in extra_csvs)  # different sets never share a folder
         run += f"_extra{args.extra_n or 'all'}_{names}" + ("_geo" if args.extra_mode == "geometric" else "")
     out = runs_dir(args.out_root) / run
     print(f"Run {run} on {device}", flush=True)
