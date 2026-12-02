@@ -28,7 +28,7 @@
 #      7a-c   + the diffusion set, the same
 #      11     AugMix in place of our damage                              ResNet-50
 #      12     our damage, then AugMix
-#      2d-4d  the MoE (EXPERIMENT_CHOICES.md 13) on 2-4's data; also ES-test manual with the router reading the real
+#      2d-5d  the MoE (EXPERIMENT_CHOICES.md 13) on 2-5's data; also ES-test manual with the router reading the real
 #             settings (test_summary_manual_settings.json: an upper bound, never a result)
 #    Wave 2, clean mode (no damage on Tiny), seed 0 only:
 #      14a-c  real only                                                 ResNet-50 / ResNet-152 / MobileNetV3
@@ -37,7 +37,7 @@
 #      19a-c  + the same 90k Tiny photos again, clean (a check: should match 14)
 #      20a-c  + row 5's 90k hand-damaged copies
 #      14d-16d  the MoE on 14-16's data
-#    The presentation set (the table's first: 2d / 3d / 4d seed by seed, then 8 and 9a seed 0; EXPERIMENT_CHOICES.md
+#    The presentation set (the table's first: 2d / 3d / 4d / 5d seed by seed, then 8 and 9a seed 0; EXPERIMENT_CHOICES.md
 #    13.10) goes before all of the above and below; its ES-test manual tests come right after it.
 #    Wave 3, the MoE's ablations, 3 seeds, on the data of the best of 2d / 3d / 4d (mean ES-tune auto): once every
 #    seed of those is done, python -m baselines.pick_best picks it and writes why (runs/baselines/moe_pick.json, and

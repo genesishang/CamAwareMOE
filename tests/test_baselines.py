@@ -323,7 +323,7 @@ elif mod == "baselines.collect":
 GAN_SETS = ["gan_es_v2/gan_es_v2_pc150_p0", "gan_es_v2/gan_es_v2_pc150_p1",
             "cyclegan_vizwiz_v1/cyclegan_vizwiz_v1_pc150_p2"]
 DIFF_SETS = ["diff_es/diff_es_pc150_p0", "diff_es/diff_es_pc150_p1", "diff_vizwiz/diff_vizwiz_pc150_p2"]
-MAIN_ROWS = ["2a", "2b", "2c", "2d", "3a", "3b", "3c", "3d", "4a", "4b", "4c", "4d", "5", "6a", "6b", "6c", "7a", "7b",
+MAIN_ROWS = ["2a", "2b", "2c", "2d", "3a", "3b", "3c", "3d", "4a", "4b", "4c", "4d", "5", "5d", "6a", "6b", "6c", "7a", "7b",
              "7c", "11", "12"]
 # wave 2: clean mode, seed 0 only
 CLEAN_ROWS = [f"{n}{m}" for n in (14, 15, 16) for m in "abcd"] + [f"{n}{m}" for n in (19, 20) for m in "abc"]
@@ -365,14 +365,14 @@ def started(stdout):
 def test_plan_runs_models_in_parallel_and_still_catches_failures(tmp_path):
     r, runs = run_plan(tmp_path, JOBS="3", STEPS="train", WORKERS="5")
     assert r.returncode == 1, r.stdout + r.stderr
-    assert ("43 rows (93 runs), up to 3 run(s) at a time (resnet152 1, resnet50 2, moe 2, mobilenet_v3 4; "
+    assert ("44 rows (96 runs), up to 3 run(s) at a time (resnet152 1, resnet50 2, moe 2, mobilenet_v3 4; "
             "resnet152 never with resnet50; resnet152 never with moe; resnet152 last), 5 image-loading workers each") \
         in r.stdout
     assert r.stdout.strip().splitlines()[-1].endswith("failed: train_2b_s1")
     assert "START test_2b_s1" not in r.stdout                          # a failed training skips its tests
     # No GAN or diffusion set made yet: rows 3, 4, 6, 7, 15 and 16 wait (not failures); 2, 5 (its export), 11, 12
     # run with 3 seeds, the clean rows 14, 19 and 20 with seed 0 only.
-    ready = ["2a", "2b", "2c", "2d", "5", "11", "12"]
+    ready = ["2a", "2b", "2c", "2d", "5", "5d", "11", "12"]
     clean = [f"{n}{m}" for n in (14, 19, 20) for m in "abc"] + ["14d"]
     trained = sorted(p.name for p in runs.iterdir() if p.name.startswith("exp"))
     assert len(trained) == 3 * len(ready) - 1 + len(clean)
@@ -419,7 +419,7 @@ def test_plan_runs_a_row_once_its_sets_are_made(tmp_path):
 
 def test_plan_optional_rows(tmp_path):
     r, runs = run_plan(tmp_path, sets=GAN_SETS + DIFF_SETS[:1], OPTIONAL="1", ONLY="train_1", STEPS="train")
-    assert "57 rows (123 runs)" in r.stdout, r.stdout + r.stderr
+    assert "58 rows (126 runs)" in r.stdout, r.stdout + r.stderr
     # ONLY=train_1 picks rows 10x-19x; of row 10's diffusion parts only 10d's is made, so 16 and 18 wait too
     assert {p.name for p in runs.iterdir() if p.name.startswith("exp") and p.name.endswith("_s0")} == \
         {"exp10a_resnet50_s0", "exp10b_resnet50_s0", "exp10c_resnet50_s0", "exp10d_resnet50_s0",
@@ -919,7 +919,7 @@ def test_progress_board_shows_the_moe_pick(tmp_path):
     assert "MoE pick: 3d's data for the rows that take the best of 2d, 3d, 4d. 3d has the best mean." in text
 
 
-PRESENTATION = ["2d_s0", "3d_s0", "4d_s0", "2d_s1", "3d_s1", "4d_s1", "2d_s2", "3d_s2", "4d_s2"]
+PRESENTATION = [f"{r}_s{s}" for s in range(3) for r in ("2d", "3d", "4d", "5d")]
 
 
 def test_table_presentation_set_in_run_order():
@@ -934,12 +934,12 @@ def test_plan_runs_the_presentation_set_first(tmp_path):
     assert r.returncode == 1, r.stdout + r.stderr                          # 2b_s1 fails, as always
     steps = started(r.stdout)
     moe_trains = [s[6:] for s in steps if s.startswith("train_") and arch_of(s[6:].rsplit("_s", 1)[0]) == "moe"]
-    assert moe_trains[:9] == PRESENTATION                                  # 2d / 3d / 4d, seed by seed
-    assert set(moe_trains[9:11]) == {"8_s0", "9a_s0"}                      # then the two ablations
-    assert len(moe_trains) == 24                                           # and then everything else
+    assert moe_trains[:12] == PRESENTATION                                 # 2d / 3d / 4d / 5d, seed by seed
+    assert set(moe_trains[12:14]) == {"8_s0", "9a_s0"}                     # then the two ablations
+    assert len(moe_trains) == 27                                           # and then everything else
     # the presentation set's ES-test manual tests wait until all of it has been queued for training
-    assert steps.index("manual_2d_s0") > steps.index("train_4d_s2")
-    assert steps.index("upper_2d_s0") > steps.index("train_4d_s2")
+    assert steps.index("manual_2d_s0") > steps.index("train_5d_s2")
+    assert steps.index("upper_2d_s0") > steps.index("train_5d_s2")
     assert "upper_8_s0" not in steps and "upper_9a_s0" not in steps and "upper_9b_s0" in steps
     snaps = [m for _, _, m in together(runs)]
     assert max(m.count("moe") for m in snaps) == 2                         # two MoEs share the GPU
@@ -956,8 +956,8 @@ def test_progress_board_marks_the_presentation_set(tmp_path):
     (runs / "logs/plan_state").write_text(f"pid={os.getpid()}\njobs=2\nsteps=train,manual\noptional=\n")
     all_runs, state = progress.collect_runs(runs=runs, data=data, now=now)
     assert {(r.row.row, r.seed) for r in all_runs if r.first} == \
-        {(r, s) for r in ("2d", "3d", "4d") for s in range(3)} | {("8", 0), ("9a", 0)}
+        {(r, s) for r in ("2d", "3d", "4d", "5d") for s in range(3)} | {("8", 0), ("9a", 0)}
     text = progress.render(all_runs, state, color=False, now=now, width=120)
-    assert "Presentation set (* rows): 0 of 11 runs done   ETA ~" in text and "(+ waiting for the pick)" in text
+    assert "Presentation set (* rows): 0 of 14 runs done   ETA ~" in text and "(+ waiting for the pick)" in text
     assert any(line.startswith("2d*  moe") for line in text.splitlines())
     assert any(line.startswith("9b   moe") for line in text.splitlines())

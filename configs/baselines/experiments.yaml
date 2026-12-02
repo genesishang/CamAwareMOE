@@ -3,7 +3,7 @@
 #
 # Every trained run has 3 seeds (0, 1, 2) unless its experiment sets seeds. Paths are under the data root. A run's
 # defaults come from its experiment; a run can override trains_on, damage and extra_damage. The MoE (model: moe,
-# EXPERIMENT_CHOICES.md 13) runs next to the baselines on the same data (2d, 3d, 4d, 14d, 15d, 16d); its ablations
+# EXPERIMENT_CHOICES.md 13) runs next to the baselines on the same data (2d, 3d, 4d, 5d, 14d, 15d, 16d); its ablations
 # 8 and 9a-c train on the data of the best of 2d / 3d / 4d (data_from), picked once those are finished.
 
 # ---------------------------------------------------------------------------------------------------------
@@ -145,8 +145,8 @@ experiments:
   - id: 5
     question: "Is it the generator, or just 90k more images?"
     trains_on: [tiny_train, es_train_scenes, tiny_hand_damaged]
-    compare_with: [3a, 4a]
-    runs: {5: resnet50}
+    compare_with: [3a, 4a, 3d, 4d]                  # 5d against 3d / 4d: the same question for the MoE
+    runs: {5: resnet50, 5d: moe}
 
   - id: 6
     question: "Do GAN images and geometric damage complement each other? (may be double-degraded)"
@@ -287,12 +287,12 @@ experiments:
 
 # ---------------------------------------------------------------------------------------------------------
 # The presentation set (EXPERIMENT_CHOICES.md 13.10): these runs go before every other run in the plan, seed by seed in
-# the order given (2d / 3d / 4d seed 0, then seed 1, then 2; then 8 and 9a seed 0 once the pick is made). Their ES-test
+# the order given (2d / 3d / 4d / 5d seed 0, then seed 1, then 2; then 8 and 9a seed 0 once the pick is made). Their ES-test
 # manual tests (and upper bounds) wait until all of them have trained and been tested. Every other run (8 / 9a seeds 1-2,
 # 9b, 9c, 14d-16d) follows in the usual order.
 first:
-  about: "for the presentation: the MoE against the baselines on real / GAN / diffusion data, and the two ablations that back the claim (router, camera settings)"
-  runs: {2d: [0, 1, 2], 3d: [0, 1, 2], 4d: [0, 1, 2], 8: [0], 9a: [0]}
+  about: "for the presentation: the MoE against the baselines on real / GAN / diffusion / hand-damaged data, and the two ablations that back the claim (router, camera settings)"
+  runs: {2d: [0, 1, 2], 3d: [0, 1, 2], 4d: [0, 1, 2], 5d: [0, 1, 2], 8: [0], 9a: [0]}
 
 # ---------------------------------------------------------------------------------------------------------
 # GPU memory on the 5090: one ResNet-152 at a time, never next to a ResNet-50 or the MoE; two MoEs at a time (4 experts

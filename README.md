@@ -358,9 +358,9 @@ table's `gpu:` rules: one ResNet-152 at a time and never next to a ResNet-50, up
 MobileNets; a run that still runs out of GPU memory is retried once with nothing else running.
 
 The MoE (EXPERIMENT_CHOICES.md 13: a shared ResNet-50 trunk, 4 experts, a router that blends the top 2 and reads camera
-settings in training only) runs in the same plan: 2d / 3d / 4d on rows 2-4's data (3 seeds), 14d-16d on rows 14-16's
+settings in training only) runs in the same plan: 2d / 3d / 4d / 5d on rows 2-5's data (3 seeds), 14d-16d on rows 14-16's
 (seed 0), two at a time on the GPU and never next to a ResNet-152. The presentation set (the table's `first:`:
-2d / 3d / 4d, then 8 and 9a seed 0; EXPERIMENT_CHOICES.md 13.10) runs before every other run, marked `*` on the board. Its ablations, 8 (fixed equal gates) and 9a-c (no
+2d / 3d / 4d / 5d, then 8 and 9a seed 0; EXPERIMENT_CHOICES.md 13.10) runs before every other run, marked `*` on the board. Its ablations, 8 (fixed equal gates) and 9a-c (no
 settings / settings dropout without KL / + hand flaw labels), are wave 3. Once every seed of 2d / 3d / 4d is done,
 `baselines.pick_best` picks the best of them by mean ES-tune auto, writes which and why to
 `runs/baselines/moe_pick.json` (and `moe_pick.md`, for the pick log in EXPERIMENT_CHOICES.md 13.8; **Results** in the

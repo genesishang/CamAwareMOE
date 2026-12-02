@@ -892,6 +892,7 @@ synthetic set traced to its generator and what that was trained on. The MoE rows
 | # | Model | Trained on | Question |
 |---|---|---|---|
 | 2d / 3d / 4d | MoE | the same as 2a / 3a / 4a | MoE scores 1-3: against the a / b / c models trained on the same data |
+| 5d | MoE | the same as 5 | Row 5's control for the MoE (added 2026-12-02) |
 | 14d / 15d / 16d | MoE | the same as 14 / 15 / 16 (clean) | Does the MoE help without our damage? |
 | 8 | MoE, fixed equal gates | data of the best of 2d / 3d / 4d | Does the router matter? |
 | 9a / 9b / 9c | MoE without settings / with settings dropout / + hand flaw labels | the same | What do the settings and hand labels add? |
@@ -1093,6 +1094,7 @@ it lives) and extends 1.4 (settings may be read during training). Code: `baselin
 | Row | MoE | Trains on | Seeds | Question |
 |---|---|---|---|---|
 | 2d / 3d / 4d | default | the same as 2a / 3a / 4a | 3 | MoE scores 1-3: against the a / b / c models on the same data |
+| 5d | default | the same as 5: tiny (damaged on the fly) + ES + the 90k saved hand-damaged copies | 3 | Row 5's control for the MoE: do 3d / 4d beat 90k more damaged images? (added 2026-12-02) |
 | 14d / 15d / 16d | default | the same as 14 / 15 / 16 (clean mode) | 0 (wave 2) | Does the MoE help without our damage? |
 | 8 | fixed gates: all 4 experts at 1/4, no router, no settings | best of 2d / 3d / 4d | 3 (wave 3) | Does the router matter, or is it averaging 4 heads? |
 | 9a | no settings: f = 0 always, one pass, no KL | the same | 3 (wave 3) | Do camera settings help the router? |
@@ -1146,19 +1148,22 @@ The pick for rows 8 / 9a-c, from `moe_pick.md` (copied to the Mac by **Baselines
     `tests/test_baselines.py`.
 
 ### 13.10 Run order: the presentation set first (2026-12-02)
-- **Decision:** with the baselines done, only the 24 MoE runs are left. The table's `first:` list names the 11 runs
-  the presentation needs. The plan runs them before everything else, in this order:
-  1. **2d / 3d / 4d, seed by seed:** seed 0 of all three (a full 3-way comparison as early as possible), then seed 1,
+- **Decision:** with the baselines done, only the MoE runs are left (24, then 27 with 5d). The table's `first:` list names the
+  runs the presentation needs (11, then 14 with 5d). The plan runs them before everything else, in this order:
+  1. **2d / 3d / 4d / 5d, seed by seed:** seed 0 of all four (a full comparison as early as possible), then seed 1,
      then seed 2. These complete the headline and make the pick (13.7) possible.
   2. **8 and 9a, seed 0,** once the pick is made.
-  3. **Their ES-test manual tests** (and upper bounds, 2d / 3d / 4d only).
+  3. **Their ES-test manual tests** (and upper bounds, 2d / 3d / 4d / 5d only).
   4. **Everything else** (below).
 - **Why these 11:** the presentation's claim is "a camera-aware MoE beats the same-size baselines trained on the same
   data, and its camera-aware parts are why".
   - 2d / 3d / 4d are the MoE scores 1-3 against the a / b / c baselines on real, GAN and diffusion data.
   - 8 (fixed gates) answers "is it just an ensemble of 4 heads?".
   - 9a (no settings) shows the settings router + KL helps: without it "camera-aware" is only a name.
-  - The upper bound on 2d / 3d / 4d shows how much more real settings would give.
+  - 5d (added 2026-12-02) is row 5's control for the MoE: tiny + ES + the 90k hand-damaged copies saved once
+    (`tiny_hand_damaged`), so 3d / 4d's gain can be told apart from "90k more damaged images". It is not one of the
+    pick's candidates (the pick stays the best of 2d / 3d / 4d).
+  - The upper bound on 2d / 3d / 4d / 5d shows how much more real settings would give.
   - One seed is enough for a presentation's ablations.
 - **Later, after the presentation** (they run in the same plan, after the 11):
   - seeds 1 and 2 of 8 and 9a: spread over seeds for the write-up
@@ -1172,7 +1177,7 @@ The pick for rows 8 / 9a-c, from `moe_pick.md` (copied to the Mac by **Baselines
   - **The MoE slots are held** while 8 s0 / 9a s0 wait for the pick, so a later run can't take them. Deferred manual
     tests may still use an idle slot meanwhile.
   - **Manual tests deferred:** a presentation run trains and runs its test (ES-test auto, VizWiz); its ES-test manual
-    tests (54,000 photos each) and upper bound come after all 11.
+    tests (54,000 photos each) and upper bound come after all 14.
   - **Two MoEs at a time** (`moe: 2`), since nothing else needs the GPU now. A run that still runs out of memory is
     retried alone.
 - **Board:** presentation rows are marked `*`; the header gives their own count and ETA.
