@@ -998,11 +998,10 @@ async function buildBaselinesIndex(ctx: Ctx): Promise<void> {
   if (r.code === 0) ctx.print("Index ready. Next: Baselines → Run the plan.", "ok");
 }
 
-/** How many models to train at once: MobileNet needs ~6-10 GB of GPU memory, so up to 3 fit the 5090; the CPU (image
- * loading) is the limit, so it goes by cores, and 1 while another GPU job runs. */
-export function suggestedBaselineJobs(cores: number, gpuBusy: boolean): number {
-  if (gpuBusy || cores <= 0) return 1;
-  return cores >= 24 ? 3 : cores >= 12 ? 2 : 1;
+/** Packed: the most runs at once (JOBS) by CPU cores, since image loading shares the CPU. Within it the plan keeps to
+ * the table's GPU rules: one ResNet-152 at a time and never next to a ResNet-50, up to 2 ResNet-50s, 4 MobileNets. */
+export function packedBaselineJobs(cores: number): number {
+  return cores >= 24 ? 4 : cores >= 12 ? 3 : 2;
 }
 
 /** What Run the plan runs: env settings for scripts/baselines_plan.sh (the experiment table, EXPERIMENT_CHOICES.md 12). */
@@ -1038,15 +1037,19 @@ async function startBaselines(ctx: Ctx, j: Jobs): Promise<void> {
   const steps = await ctx.choose("Run which part of the plan? (finished steps are skipped)", BASELINE_PARTS);
   if (!steps) return;
   const busy = j.genActive || j.expActive || j.ganActive;
-  const best = suggestedBaselineJobs(st.cores, busy);
+  const packed = packedBaselineJobs(st.cores);
   const why = busy ? "another GPU job is running" : st.cores ? `${st.cores} CPU cores` : "core count unknown";
-  const parallel = await ctx.choose(`How many models at once? (same results either way; ${why})`, [1, 2, 3].map((n) => ({
-    label: `${n} at a time${n === best ? " (recommended)" : ""}`, value: String(n),
-    hint: n === 1 ? "one after another: slowest, lightest" : `${n} share the GPU (~${n * 8} GB) and the CPU's image loading`,
-  })).sort((a, b) => Number(b.value === String(best)) - Number(a.value === String(best))));
+  const ways = [
+    { label: `Packed by model${busy ? "" : " (recommended)"}`, value: String(packed),
+      hint: `up to ${packed} at once: one ResNet-152 at a time and never next to a ResNet-50, up to 2 ResNet-50s, up to 4 MobileNets` },
+    { label: `One at a time${busy ? " (recommended)" : ""}`, value: "1", hint: "one run after another: slowest, lightest" },
+  ];
+  if (busy) ways.reverse();
+  const parallel = await ctx.choose(`How many runs at once? (same results either way; ${why})`, ways);
   if (!parallel) return;
   if (!(await gpuFree(ctx, ["generation", "experiments", "gan"], "The baselines plan"))) return;
-  if (!(await ctx.confirm(`Start the baselines plan in tmux session '${BASE_SESSION}', ${parallel} model(s) at a time? ` +
+  const how = parallel === "1" ? "one run at a time" : `packed by model, up to ${parallel} runs at once`;
+  if (!(await ctx.confirm(`Start the baselines plan in tmux session '${BASE_SESSION}', ${how}? ` +
     "(hours; Attach shows its progress)"))) return;
   if (j.baseSession) {
     const k = await ctx.remote(`tmux kill-session -t ${BASE_SESSION}`, { cd: false, quiet: true });

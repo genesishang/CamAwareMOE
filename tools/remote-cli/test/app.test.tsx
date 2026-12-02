@@ -1234,10 +1234,10 @@ test("Baselines → Run the plan starts the chosen part in tmux session 'baselin
   assert.match(ui.lastFrame()!, /Run which part of the plan\?/);
   ui.stdin.write("3"); // Train + test only
   await tick(250);
-  assert.match(ui.lastFrame()!, /How many models at once\?/);
-  ui.stdin.write("1"); // 1 at a time (recommended: core count unknown)
+  assert.match(ui.lastFrame()!, /How many runs at once\?/);
+  ui.stdin.write("2"); // One at a time
   await tick(250);
-  assert.match(ui.lastFrame()!, /Start the baselines plan in tmux session 'baselines', 1 model\(s\) at a time/);
+  assert.match(ui.lastFrame()!, /Start the baselines plan in tmux session 'baselines', one run at a time/);
   assert.equal(launched().length, 0);
   ui.stdin.write("y");
   await tick(250);
@@ -1251,7 +1251,7 @@ test("Baselines → Run the plan: Everything + optional rows adds OPTIONAL=1", a
   await tick(250);
   ui.stdin.write("2"); // Everything + optional rows
   await tick(250);
-  ui.stdin.write("1");
+  ui.stdin.write("2"); // One at a time
   await tick(250);
   ui.stdin.write("y");
   await tick(250);
@@ -1272,19 +1272,20 @@ test("Experiments → MoE benchmarks says they're coming soon and runs nothing",
   assert.ok(calls.slice(before).every((c) => !c.remote.includes("tmux new-session")));
 });
 
-test("Baselines → Run the plan suggests 3 at a time on a big machine, and 1 while a GAN runs", async (t) => {
+test("Baselines → Run the plan suggests packing by model (up to 4 on a big machine), and one at a time while a GAN runs", async (t) => {
   const big = await openBaselines(t, baseRemote({ cores: 32 }));
   big.ui.stdin.write("2");
   await tick(250);
   big.ui.stdin.write("1"); // Everything
   await tick(250);
   assert.match(big.ui.lastFrame()!, /32 CPU cores/);
-  assert.match(big.ui.lastFrame()!, /1\. 3 at a time \(recommended\)/);
+  assert.match(big.ui.lastFrame()!, /1\. Packed by model \(recommended\)/);
   big.ui.stdin.write("1");
   await tick(250);
+  assert.match(big.ui.lastFrame()!, /packed by model, up to 4 runs at once/);
   big.ui.stdin.write("y");
   await tick(250);
-  assert.ok(big.launched()[0]?.remote.includes("STEPS=train,manual JOBS=3 "));
+  assert.ok(big.launched()[0]?.remote.includes("STEPS=train,manual JOBS=4 "));
 
   const busy = await openBaselines(t, baseRemote({ cores: 32, flags: "GAN_ACTIVE\n" }));
   busy.ui.stdin.write("2");
@@ -1292,7 +1293,7 @@ test("Baselines → Run the plan suggests 3 at a time on a big machine, and 1 wh
   busy.ui.stdin.write("1");
   await tick(250);
   assert.match(busy.ui.lastFrame()!, /another GPU job is running/);
-  assert.match(busy.ui.lastFrame()!, /1\. 1 at a time \(recommended\)/);
+  assert.match(busy.ui.lastFrame()!, /1\. One at a time \(recommended\)/);
 });
 
 test("Baselines → Run the plan warns when a GAN is using the GPU", async (t) => {
@@ -1301,7 +1302,7 @@ test("Baselines → Run the plan warns when a GAN is using the GPU", async (t) =
   await tick(250);
   ui.stdin.write("1"); // Everything
   await tick(250);
-  ui.stdin.write("1"); // 1 at a time
+  ui.stdin.write("1"); // One at a time (recommended while a GAN runs)
   await tick(250);
   assert.match(ui.lastFrame()!, /A GAN\/diffusion run is using the GPU/);
   ui.stdin.write("n");

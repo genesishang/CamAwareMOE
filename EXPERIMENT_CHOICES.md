@@ -932,7 +932,25 @@ photos as its twin. `scripts/baselines_plan.sh` runs every row but the MoE ones;
   aren't counted.
 - **One list of rows:** `configs/baselines/experiment_table.txt` holds the rows and their sets; the plan and the
   board both read it. Every step writes `logs/status/<step>` (running / ok / fail with times), and the plan writes
-  `logs/plan_state` (its pid, models at a time, steps, optional rows). A run counts as done from its result files, so
+  `logs/plan_state` (its pid, runs at a time, steps, optional rows, GPU rules). A run counts as done from its result files, so
   runs from before the board count too; a step marked running whose plan has stopped counts as queued.
 - **Where:** `baselines/progress.py`, `configs/baselines/experiment_table.txt`, `scripts/baselines_plan.sh`,
   `scripts/remote_baselines.sh`, `tools/remote-cli/src/actions.ts`.
+
+### 12.6 Runs share the GPU by model size (2026-12-01)
+- **Decision:** the plan runs up to `JOBS` runs at once (default 4; the remote UI's **Packed by model** sets 2-4 by
+  CPU cores), within rules in `configs/baselines/experiment_table.txt`: `limit resnet152 1`, `limit resnet50 2`,
+  `limit mobilenet_v3 4` and `apart resnet152 resnet50` (never at the same time). MobileNets run next to anything.
+- **Why:** two ResNet-152s, or a ResNet-152 next to a ResNet-50, risk running out of GPU memory on the 5090, while
+  MobileNets are small. A fixed `JOBS=N` either wasted the GPU on MobileNets or risked the big models.
+- **Order:** still seed 0 of every row, then 1, then 2; within a seed, model by model in the order of the limit lines
+  (ResNet-152s, then ResNet-50s, then MobileNets), so the big models rarely wait on each other. Each pass starts
+  every queued run that fits. A run that has to wait holds back later runs of its model and of the models kept apart
+  from it, so a ResNet-152 waiting for ResNet-50s to finish isn't skipped forever.
+- **Out of GPU memory anyway:** a step whose log shows a CUDA out-of-memory error goes back to the front of the queue
+  and runs again with nothing else running; a second one counts as a failure. A run holds its slot from training to
+  its last test.
+- **Board:** the ETA allows for the limits and the apart pair, and the header shows what's running by model.
+- **Where:** `scripts/baselines_plan.sh` (`fits`, `reap`, `has_work`, the queue), `configs/baselines/experiment_table.txt`,
+  `baselines/progress.py` (`read_rules`, `eta_seconds`), `tools/remote-cli/src/actions.ts` (`packedBaselineJobs`),
+  `tests/test_baselines.py`.

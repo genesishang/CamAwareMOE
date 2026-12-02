@@ -346,7 +346,7 @@ Results so far: `results/mobilenet_baselines/README_results.md`.
 ```bash
 uv run python -m baselines.index                       # the fixed splits, once (needs ImageNet-ES and Tiny ImageNet)
 scripts/baselines_plan.sh                              # the experiment table, all but the MoE rows (resumable)
-JOBS=3 scripts/baselines_plan.sh                       # 3 models at a time (same results; the CPU is the limit)
+JOBS=1 scripts/baselines_plan.sh                       # one run at a time (default: up to 4, packed by model)
 OPTIONAL=1 ONLY=3a scripts/baselines_plan.sh           # the optional rows 10 and 13 too; only row 3a's steps
 uv run python -m baselines.progress --watch            # a bar per run and the ETA (shown above the plan in tmux)
 uv run python -m baselines.train --mode mixed --seed 0 # one run: MobileNetV3 on Tiny + real ES photos (manual + auto)
@@ -362,7 +362,9 @@ synthetic sets), 11-12 (AugMix), and with `OPTIONAL=1` rows 10 and 13, each trai
 folders `exp<row>_<model>_s<seed>`. The rows are listed in `configs/baselines/experiment_table.txt`. A row whose GAN
 or diffusion sets aren't finished waits (listed at the end, not a failure). In tmux, a progress board sits above the
 plan's output: a bar per run (done with its ES-test auto score, running with its epoch and time left, queued,
-waiting for sets, failed) and the ETA for the whole table. The MoE rows (2d, 3d, 4d, 8, 9) come once the MoE is built.
+waiting for sets, failed) and the ETA for the whole table. Up to `JOBS` (default 4) runs share the GPU, within the
+table's `limit` / `apart` lines: one ResNet-152 at a time and never next to a ResNet-50, up to 2 ResNet-50s, up to 4
+MobileNets; a run that still runs out of GPU memory is retried once with nothing else running. The MoE rows (2d, 3d, 4d, 8, 9) come once the MoE is built.
 
 In the remote UI: **Experiments** (`p`) → **Tiny ImageNet baselines** builds the index, runs the plan in tmux (`scripts/remote_baselines.sh`) and
 copies the table back. **Experiments** → **MoE benchmarks** is a placeholder for the MoE rows (coming soon).

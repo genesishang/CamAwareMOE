@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.." || exit 1
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 LOGS=$(uv run --quiet python -c 'from baselines.common import runs_dir; print(runs_dir() / "logs")') || exit 1
 mkdir -p "$LOGS"
-echo "[$(date '+%Y-%m-%d %H:%M:%S')] plan started (STEPS=${STEPS:-train,manual}, JOBS=${JOBS:-1})" >> "$LOGS/plan.log"
+echo "[$(date '+%Y-%m-%d %H:%M:%S')] plan started (STEPS=${STEPS:-train,manual}, JOBS=${JOBS:-4})" >> "$LOGS/plan.log"
 # The progress board (python -m baselines.progress --watch) in a pane above the plan's output, when inside tmux.
 if [ -n "${TMUX:-}" ]; then
   BOARD="uv run --quiet python -m baselines.progress --watch --every 20"

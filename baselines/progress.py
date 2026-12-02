@@ -13,8 +13,9 @@ A run is done once its wanted steps' done-files are there, so runs finished befo
 
 The ETA adds up what's left: a running training from its own speed so far; a queued step from the average time
 that kind of step (train / test / manual) took for that model in this plan, or a rough guess until one has
-finished (then the ETA is marked ~?). The total is divided by how many models run at a time. Rows waiting for
-their GAN or diffusion sets aren't in it.
+finished (then the ETA is marked ~?). It allows for how many run at once: JOBS in total, the table's limit per model
+(one ResNet-152 at a time, ...) and its apart pairs (models that never run together). Rows waiting for their GAN or
+diffusion sets aren't in it.
 """
 import argparse
 import json
@@ -69,9 +70,49 @@ def read_table(path=TABLE):
             row, model, mode, extra, extra_mode = rest[:5]
             paths = [] if extra == "-" else [p for name in extra.split(",") for p in sets[name].split(",")]
             rows.append(Row(row, model, mode, paths, extra_mode, optional="optional" in rest[5:]))
-        else:
+        elif kind not in ("limit", "apart"):
             raise ValueError(f"{path}: unknown line {raw!r}")
     return rows
+
+
+def read_rules(path=TABLE):
+    """The table's limit and apart lines: ({model: most at once}, [(model, model) never together])."""
+    limits, apart = {}, []
+    for raw in Path(path).read_text().splitlines():
+        words = raw.split("#", 1)[0].split()
+        if words and words[0] == "limit":
+            limits[words[1]] = int(words[2])
+        elif words and words[0] == "apart":
+            apart.append((words[1], words[2]))
+    return limits, apart
+
+
+def rules_from_state(state, table=TABLE):
+    """The rules the running plan wrote to plan_state (limits=a:1,b:2, apart=a+b), else the table's."""
+    if "limits" not in state:
+        return read_rules(table)
+    limits = {m: int(n) for m, n in (x.split(":") for x in state["limits"].split(",") if x)}
+    return limits, [tuple(x.split("+")) for x in state.get("apart", "").split(",") if x]
+
+
+def eta_seconds(runs, jobs, limits, apart):
+    """Time left for the runs still to go, at most `jobs` at once and within each model's limit and the apart pairs."""
+    left = {}
+    for r in runs:
+        if r.state in ("running", "queued", "failed"):
+            left[r.row.model] = left.get(r.row.model, 0.0) + r.left
+    if not left:
+        return 0.0
+
+    def cap(model):
+        return max(1, min(limits.get(model, jobs), jobs))
+
+    eta = sum(left.values()) / jobs
+    for model, secs in left.items():
+        eta = max(eta, secs / cap(model))
+    for a, b in apart:
+        eta = max(eta, left.get(a, 0.0) / cap(a) + left.get(b, 0.0) / cap(b))
+    return eta
 
 
 def read_state(logs):
@@ -306,12 +347,16 @@ def render(runs, state, color=False, now=None, width=None):
     n = {s: sum(r.state == s for r in runs) for s in STATE_COLOR}
     total = sum(1 for _ in counted) or 1
     frac = sum(r.frac for r in counted) / total
-    running_left = sum(r.left for r in runs if r.state == "running")
-    queued_left = sum(r.left for r in runs if r.state in ("queued", "failed"))
-    eta = (running_left + queued_left) / jobs
+    limits, apart = state.get("rules") or ({}, [])
+    eta = eta_seconds(runs, jobs, limits, apart)
     guessed = any(r.guessed for r in runs if r.state in ("running", "queued"))
+    now_running = {}
+    for r in runs:
+        if r.state == "running":
+            now_running[r.row.model] = now_running.get(r.row.model, 0) + 1
     plan = ("plan running" if state.get("alive") else "plan not running") + \
-        (f" · {jobs} at a time" if state.get("alive") else "")
+        (f" · up to {jobs} at a time" if state.get("alive") else "") + \
+        (" · now " + ", ".join(f"{n} {m}" for m, n in now_running.items()) if now_running else "")
 
     lines = [paint("Experiment table", BOLD) + f"  ·  {plan}  ·  updated {datetime.fromtimestamp(now):%H:%M:%S}", ""]
     big = max(20, min(50, width - 50))
@@ -348,6 +393,7 @@ def collect_runs(table=TABLE, runs=None, data=None, now=None):
     data = data or data_root()
     logs = runs / "logs"
     state = read_state(logs)
+    state["rules"] = rules_from_state(state, table)
     wanted = state.get("steps", "train,manual").split(",")
     rows = [r for r in read_table(table) if not r.optional or state.get("optional")
             or any(run_folder(runs, r, s).exists() for s in SEEDS)]

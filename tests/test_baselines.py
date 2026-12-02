@@ -256,15 +256,39 @@ opt = lambda k: args[args.index(k) + 1] if k in args else None  # noqa: E731
 mod = args[1]
 tokens = runs / "running"
 tokens.mkdir(parents=True, exist_ok=True)
-me = tokens / str(os.getpid())
-me.touch()
+ckpt = opt("--checkpoint")
+who = opt("--model") or (pathlib.Path(ckpt).parent.name.split("_", 1)[1].rsplit("_s", 1)[0] if ckpt else mod)
+tag = f"{opt('--experiment')}_s{opt('--seed')}" if mod == "baselines.train" else \
+    (pathlib.Path(ckpt).parent.name[3:] if ckpt else "pretrained")
+me, tmp = tokens / str(os.getpid()), tokens / f".{os.getpid()}"
+tmp.write_text(who)
+tmp.rename(me)
+
+
+def together():
+    out = []
+    for tok in tokens.iterdir():
+        try:
+            out.append(tok.read_text()) if not tok.name.startswith(".") else None
+        except FileNotFoundError:
+            pass
+    return sorted(out)
+
+
 with open(runs / "counts", "a") as f:
-    f.write(f"{len(list(tokens.iterdir()))}\\n")
-time.sleep(0.2)
+    f.write(f"{len(together())}\\n")
+with open(runs / "together", "a") as f:   # the models running as this step starts
+    f.write(f"{mod.split('.')[1]} {tag}: {' '.join(together())}\\n")
+time.sleep(float(os.environ.get("FAKE_SLEEP", "0.2")))
 me.unlink()
 if mod == "baselines.train":
     if (opt("--experiment"), opt("--seed")) == ("2b", "1"):
         sys.exit(3)
+    oom = runs / f"oom_{tag}"
+    if os.environ.get("FAKE_OOM") == tag and (os.environ.get("FAKE_OOM_ALWAYS") or not oom.exists()):
+        oom.touch()
+        print("torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 2.00 GiB")
+        sys.exit(1)
     run = runs / f"exp{opt('--experiment')}_{opt('--model')}_s{opt('--seed')}"
     run.mkdir(parents=True, exist_ok=True)
     (run / "args.txt").write_text(" ".join(args))
@@ -319,7 +343,8 @@ def started(stdout):
 def test_plan_runs_models_in_parallel_and_still_catches_failures(tmp_path):
     r, runs = run_plan(tmp_path, JOBS="3", STEPS="train", WORKERS="5")
     assert r.returncode == 1, r.stdout + r.stderr
-    assert "18 rows x 3 seeds, 3 model(s) at a time, 5 image-loading workers each" in r.stdout
+    assert ("18 rows x 3 seeds, up to 3 run(s) at a time (resnet152 1, resnet50 2, mobilenet_v3 4; "
+            "resnet152 never with resnet50), 5 image-loading workers each") in r.stdout
     assert r.stdout.strip().splitlines()[-1].endswith("failed: train_2b_s1")
     assert "START test_2b_s1" not in r.stdout                          # a failed training skips its tests
     # No GAN or diffusion set made yet: rows 3, 4, 6 and 7 wait (not failures); 2, 5 (its export), 11, 12 run.
@@ -372,6 +397,62 @@ def test_plan_one_at_a_time_with_manual_tests(tmp_path):
     assert max(int(x) for x in (runs / "counts").read_text().split()) == 1
 
 
+def together(runs):
+    """[(step, tag, [models running as it started])] from the fake steps."""
+    out = []
+    for line in (runs / "together").read_text().splitlines():
+        head, models = line.split(": ")
+        step, tag = head.split()
+        out.append((step, tag, models.split()))
+    return out
+
+
+def test_plan_keeps_big_models_apart_and_packs_small_ones(tmp_path):
+    r, runs = run_plan(tmp_path, sets=GAN_SETS + DIFF_SETS, ONLY="_s0", STEPS="train", FAKE_SLEEP="0.4")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "up to 4 run(s) at a time" in r.stdout                      # the default
+    snaps = [m for _, _, m in together(runs)]
+    for m in snaps:
+        assert m.count("resnet152") <= 1 and not ("resnet152" in m and "resnet50" in m), m
+        assert m.count("resnet50") <= 2 and m.count("mobilenet_v3") <= 4 and len(m) <= 4, m
+    assert any("resnet152" in m and "mobilenet_v3" in m for m in snaps)   # MobileNets fill in next to a ResNet-152
+    assert any(m.count("resnet50") == 2 for m in snaps)
+    trains = [s for s in started(r.stdout) if s.startswith("train_")]
+    big = [i for i, s in enumerate(trains) if s.split("_")[1] in ("2b", "3b", "4b", "6b", "7b")]
+    mid = [i for i, s in enumerate(trains) if s.split("_")[1] in ("2a", "3a", "4a", "5", "6a", "7a", "11", "12")]
+    assert max(big) < min(mid)                                         # model by model: ResNet-152s first
+
+
+def test_plan_retries_out_of_memory_alone_once(tmp_path):
+    r, runs = run_plan(tmp_path, FAKE_OOM="2c_s0", ONLY="_s0", STEPS="train")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "OOM   train_2c_s0" in r.stdout and started(r.stdout).count("train_2c_s0") == 2
+    assert (runs / "exp2c_mobilenet_v3_s0/test_summary.json").exists()
+    retry = [m for step, tag, m in together(runs) if (step, tag) == ("train", "2c_s0")][-1]
+    assert retry == ["mobilenet_v3"]                                   # nothing else running
+
+    (tmp_path / "always").mkdir()
+    again, _ = run_plan(tmp_path / "always", FAKE_OOM="2c_s0", FAKE_OOM_ALWAYS="1", ONLY="2c_s0", STEPS="train")
+    assert again.returncode == 1 and again.stdout.strip().splitlines()[-1].endswith("failed: train_2c_s0")
+
+
+def test_progress_eta_follows_the_limits():
+    from baselines.progress import Row, Run, eta_seconds, read_rules
+
+    limits, apart = read_rules()
+    assert limits == {"resnet152": 1, "resnet50": 2, "mobilenet_v3": 4} and apart == [("resnet152", "resnet50")]
+
+    def run(model, hours):
+        return Run(Row("x", model), 0, None, [], state="queued", left=hours * 3600)
+
+    four_mobilenets = [run("mobilenet_v3", 1) for _ in range(4)]
+    assert eta_seconds(four_mobilenets, 4, limits, apart) == 3600
+    two_big = [run("resnet152", 1), run("resnet152", 1)]
+    assert eta_seconds(two_big, 4, limits, apart) == 2 * 3600          # one at a time
+    mixed = two_big + [run("resnet50", 1), run("resnet50", 1)]
+    assert eta_seconds(mixed, 4, limits, apart) == 3 * 3600            # 2 h of ResNet-152, then the ResNet-50 pair
+
+
 def test_augmix_modes(root):
     import torch
 
@@ -421,6 +502,7 @@ def test_plan_writes_step_status_for_the_board(tmp_path):
     assert (status / "train_2a_s0").read_text().split()[0] == "ok"
     state = dict(line.split("=", 1) for line in (runs / "logs/plan_state").read_text().splitlines())
     assert state["jobs"] == "2" and state["steps"] == "train" and state["optional"] == ""
+    assert state["limits"] == "resnet152:1,resnet50:2,mobilenet_v3:4" and state["apart"] == "resnet152+resnet50"
 
 
 def test_progress_board(tmp_path):
@@ -465,7 +547,7 @@ def test_progress_board(tmp_path):
     assert ("10a", 0) not in get                                # optional rows only with OPTIONAL=1
 
     text = progress.render(all_runs, state, color=False, now=now, width=120)
-    assert "plan running · 2 at a time" in text and "ETA ~" in text
+    assert "plan running · up to 2 at a time · now 1 resnet50" in text and "ETA ~" in text
     assert "✓ 53.4" in text and "ep 3/5" in text and "✗ failed" in text and "waiting for sets" in text
     assert "diff_es_pc150_p0" in text.split("Waiting for these sets")[1] and "train_11_s0" in text
     assert "\033[" not in text and "\033[" in progress.render(all_runs, state, color=True, now=now)

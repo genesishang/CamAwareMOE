@@ -9,6 +9,10 @@
 #     No training: the ImageNet weights, tested as they are.
 # row <row> <model> <mode> <extra sets: set names joined by commas, or -> <extra damage: none / geometric> [optional]
 #     Trained with 3 seeds; optional rows only run with OPTIONAL=1.
+# limit <model> <most runs of it at once>
+#     Within each seed, the runs go model by model in the order of these lines. JOBS caps the total.
+# apart <model> <model>
+#     Never run at the same time (GPU memory).
 
 set GAN_P0  synthetic/gan_es_v2/gan_es_v2_pc150_p0                    # GAN 1, manual settings (Genesis's)
 set GAN_P1  synthetic/gan_es_v2/gan_es_v2_pc150_p1                    # GAN 1, auto exposure (Genesis's)
@@ -17,6 +21,12 @@ set DIFF_P0 synthetic/diff_es/diff_es_pc150_p0                        # camera d
 set DIFF_P1 synthetic/diff_es/diff_es_pc150_p1                        # camera diffusion, auto exposure
 set DIFF_P2 synthetic/diff_vizwiz/diff_vizwiz_pc150_p2                # VizWiz-look diffusion
 set HAND    synthetic/systematic_mixed/index_train.csv                # the 90k Tiny photos with our damage
+
+# GPU memory on the 5090: one ResNet-152 at a time, never next to a ResNet-50; MobileNets fit next to anything.
+limit resnet152    1
+limit resnet50     2
+limit mobilenet_v3 4
+apart resnet152 resnet50
 
 pretrained 1a resnet50
 pretrained 1b resnet152
