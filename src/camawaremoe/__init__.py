@@ -1,7 +1,7 @@
 """CamAwareMOE: camera-aware mixture-of-experts image classification for VizWiz.
 
 Subpackages:
-    data        datasets, corruptions and augmentations
+    data        datasets and transforms
     models      ResNet backbone, experts, router, MoE
     train       training loops and losses
     eval        VizWiz evaluation and analysis

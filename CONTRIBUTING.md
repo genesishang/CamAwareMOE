@@ -132,13 +132,8 @@ names a model, training data, a training recipe and the test sets. Always score 
 | Folder | What it sets |
 |---|---|
 | `configs/model/` | architecture, weights, batch size, optimizer |
-| `configs/train/` | epochs, warmup, label smoothing; optional `camera_sim:` and `corruptions:` to damage training images |
-| `configs/sim/` | camera simulator: exposure, motion blur, noise, JPEG (DRK, BRT, BLR) |
-| `configs/corrupt/` | corruptions: framing, finger occlusion, rotation (FRM, OBS, ROT) |
+| `configs/train/` | epochs, warmup, label smoothing |
 | `configs/data/` | training data (above); `loss_classes: covered` for data that has only some of our classes |
-
-Preview damage before training on it: `python -m camawaremoe.data.camera_sim --preview photo.jpg
---sim <name>` and `python -m camawaremoe.data.corruptions --preview photo.jpg --corrupt <name>`.
 
 **3. Run it**: one experiment with `python -m camawaremoe.train --config <file>`, or every
 experiment with `python -m camawaremoe.train.run_all` (remote UI: **Experiments**, `p`). The batch

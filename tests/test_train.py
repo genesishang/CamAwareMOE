@@ -54,21 +54,6 @@ def test_more_epochs_resume_and_a_finished_run_is_skipped(fake_data):
     assert logs[-1].startswith("Already done")
 
 
-def test_training_with_degraded_images(fake_data):
-    from camawaremoe.utils.config import load_piece
-
-    cfg = experiment(1, [])
-    cfg["train"] = {**cfg["train"], "camera_sim": load_piece("sim", "phone_v2"),
-                    "corruptions": load_piece("corrupt", "vizwiz_v1")}
-    run_dir = fake_data["root"] / "runs/degraded/seed0"
-    run(cfg, 0, run_dir, CPU, limit_batches=2, log=lambda s: None)
-    assert epochs_logged(run_dir) == [1] and (run_dir / "done").exists()
-    clean = json.loads((run_dir / "metrics/fake_synth.json").read_text())
-    name = "fake_synth_degraded_phone_v2_vizwiz_v1"   # named after its damage, so recipes never share a name
-    degraded = json.loads((run_dir / f"metrics/{name}.json").read_text())
-    assert clean["n"] == degraded["n"] > 0 and degraded["dataset"] == name
-
-
 def test_loss_over_covered_classes_leaves_the_other_head_rows_alone(fake_data):
     from camawaremoe.data.datasets import covered_classes, get_dataset
     from camawaremoe.data.transforms import build_transform
@@ -168,14 +153,3 @@ def test_the_best_epoch_is_kept(fake_data, monkeypatch):
     assert last["epoch"] == 2 and last["best"] == 0.5
     assert not torch.equal(best["fc.bias"], last["model"]["fc.bias"])   # epoch 1's weights, not epoch 2's
     assert torch.equal(model.fc.bias, best["fc.bias"])                  # and the model is left at them
-
-
-def test_camera_sim_only_recipe_trains(fake_data):
-    from camawaremoe.utils.config import load_piece
-
-    cfg = experiment(1, [])
-    cfg["train"] = {**cfg["train"], "camera_sim": load_piece("sim", "phone_v2")}
-    run_dir = fake_data["root"] / "runs/camsim/seed0"
-    run(cfg, 0, run_dir, CPU, limit_batches=1, log=lambda s: None)
-    assert (run_dir / "metrics/fake_synth_degraded_phone_v2.json").exists() and (run_dir / "done").exists()
-

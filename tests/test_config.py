@@ -60,13 +60,6 @@ def test_mistakes_are_explained(tmp_path, piece):
         load_experiment(write(tmp_path, {"model": "resnet5", "train": "none"}))
 
 
-def test_degradation_pieces_are_loaded_by_name(tmp_path, piece):
-    piece("train", "degraded", {**RECIPE, "corruptions": "vizwiz_v1", "camera_sim": "phone_v2"})
-    cfg = load_experiment(write(tmp_path, {"model": "resnet50", "data": "es_val_train", "train": "degraded"}))
-    assert cfg["train"]["camera_sim"]["name"] == "phone_v2" and "iso" in cfg["train"]["camera_sim"]
-    assert cfg["train"]["corruptions"]["name"] == "vizwiz_v1" and cfg["train"]["corruptions"]["rotation"]["p"] > 0
-
-
 def test_mix_parts_are_loaded_by_name(tmp_path, piece):
     piece("train", "short", RECIPE)
     piece("data", "fake_synth", SYNTH)

@@ -6,7 +6,6 @@ Generation steps take one config file (configs/generate/*.yaml). Training takes 
     model: resnet50                        # configs/model/resnet50.yaml
     data: es_val_train                     # configs/data/es_val_train.yaml: training data
     train: finetune                        # configs/train/finetune.yaml
-                                           #   (may name camera_sim: configs/sim/, corruptions: configs/corrupt/)
     eval: [vizwiz_cls, imagenet_es_test]   # configs/data/...: test sets to score on
     seeds: [0, 1, 2]
 
@@ -38,9 +37,6 @@ def load_experiment(path):
     path = resolve_repo_path(path)
     exp = load_config(path)
     train = load_piece("train", exp["train"])
-    for key, folder in (("camera_sim", "sim"), ("corruptions", "corrupt")):   # degradation pieces, by name
-        if isinstance(train.get(key), str):
-            train[key] = load_piece(folder, train[key])
     if train["epochs"] > 0 and not exp.get("data"):
         raise ValueError(f"{path}: training needs 'data'")
     return {

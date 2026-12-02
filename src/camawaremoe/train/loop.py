@@ -5,9 +5,8 @@ Everything goes to the run folder, <data root>/runs/<experiment>/seed<k>/:
     config.yaml        the experiment as run (all pieces merged)
     train_log.jsonl    one line per epoch: loss, val top-1, learning rate, time
     last.pt            model + optimizer state after the latest epoch (to resume)
-    best.pt            model weights from the epoch with the best synthetic-val top-1 (degraded val
-                       when the recipe degrades images)
-    metrics/<dataset>.json   (a degrading recipe also writes metrics/<data>_degraded_<pieces>.json)
+    best.pt            model weights from the epoch with the best synthetic-val top-1
+    metrics/<dataset>.json
     done               written once every eval dataset is scored
 
 A run is skipped only when it is finished: done, trained for every configured epoch, and a metrics
@@ -31,7 +30,7 @@ import yaml
 from torch.utils.data import DataLoader
 
 from ..data.datasets import covered_classes, get_dataset
-from ..data.transforms import build_degraded_eval, build_transform, degrades
+from ..data.transforms import build_transform
 from ..eval.evaluate import evaluate, predict_top5, score
 from ..models import build_model
 from ..utils.device import autocast
@@ -105,11 +104,8 @@ def fit(model, cfg, run_dir, device, limit_batches, log):
     model_cfg, train_cfg = cfg["model"], cfg["train"]
     epochs, batch_size, workers = train_cfg["epochs"], model_cfg["batch_size"], train_cfg["num_workers"]
 
-    train_set = get_dataset(cfg["data"], "train", build_transform(model_cfg, train=True, degrade=train_cfg))
-    # With a degrading recipe the best epoch is picked on degraded val, damaged the same way every epoch.
-    val_transform = (build_degraded_eval(model_cfg, train_cfg) if degrades(train_cfg)
-                     else build_transform(model_cfg, train=False))
-    val_set = get_dataset(cfg["data"], "val", val_transform)
+    train_set = get_dataset(cfg["data"], "train", build_transform(model_cfg, train=True))
+    val_set = get_dataset(cfg["data"], "val", build_transform(model_cfg, train=False))
     log(f"Training on {cfg['data']['name']}: {len(train_set)} train, {len(val_set)} val images")
     loader = DataLoader(train_set, batch_size=batch_size, shuffle=True, num_workers=workers, drop_last=True)
     steps = min(len(loader), limit_batches or len(loader))
@@ -149,7 +145,7 @@ def train_one_epoch(model, loader, steps, loss_fn, optimizer, scheduler, device,
         remap = torch.full((int(covered.max()) + 1,), -1, dtype=torch.long, device=device)
         remap[covered] = torch.arange(len(covered), device=device)
     total, count = 0.0, 0
-    for step, (images, targets, *_) in enumerate(loader):   # quality labels, if any, are for the MoE
+    for step, (images, targets, *_) in enumerate(loader):
         if step == steps:
             break
         images, targets = images.to(device), targets.to(device)
@@ -225,23 +221,14 @@ def log_epoch(run_dir, log, epoch, epochs, loss, val_top1, lr, seconds):
 
 # --- evaluation -------------------------------------------------------------------------------
 
-def degraded_name(cfg):
-    """Name of the degraded test copy: the data plus the damage pieces, e.g.
-    es_val_train_degraded_phone_v2_vizwiz_v1, so copies made with different damage never share a name."""
-    pieces = [cfg["train"][k]["name"] for k in ("camera_sim", "corruptions") if cfg["train"].get(k)]
-    return "_".join([cfg["data"]["name"], "degraded", *pieces])
-
-
 def scored_sets(cfg):
     """(data cfg, transform) for every dataset a run scores: the eval sets, the training data's own
-    test split, and with a degrading recipe a degraded copy of that split."""
+    test split."""
     clean = build_transform(cfg["model"], train=False)
     datasets = [(d, clean) for d in cfg["eval"]]
     trained = cfg["train"]["epochs"] > 0
     if trained and cfg["data"]["name"] not in [d["name"] for d in cfg["eval"]]:
         datasets.append((cfg["data"], clean))
-    if trained and degrades(cfg["train"]):
-        datasets.append(({**cfg["data"], "name": degraded_name(cfg)}, build_degraded_eval(cfg["model"], cfg["train"])))
     return datasets
 
 

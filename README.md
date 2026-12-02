@@ -10,8 +10,8 @@ baseline with a shared ResNet backbone, expert heads specialised for image-quali
 
 Status: **synthetic data generation** (FLUX img2img from real VizWiz photos, and two GANs) and the **training/evaluation
 framework** (any torchvision model, as-is or fine-tuned, scored on VizWiz-Classification and
-ImageNet-ES) are implemented, with labelled on-the-fly degradation of training images (camera
-simulator + corruptions). The MoE is next.
+ImageNet-ES) are implemented. The Tiny ImageNet baselines (`baselines/`) damage their training images
+on the fly (`baselines/augment.py`). The MoE is next.
 
 ## Repository layout
 
@@ -321,20 +321,6 @@ An experiment combines a model, training data and a recipe by name (`configs/exp
 go to `<data root>/runs/<experiment>/seed<k>/` and resume if stopped. Every model is scored by the
 same evaluation: top-1/top-5 (any of an image's labels counts), per quality flag on
 VizWiz-Classification, per camera setting on ImageNet-ES. **Adding a model: see CONTRIBUTING.md.**
-
-**Degraded training images.** A recipe can name `corruptions:` (`configs/corrupt/`: framing,
-finger occlusion, rotation) and `camera_sim:` (`configs/sim/`: exposure, motion blur, noise, JPEG),
-by name (e.g. `corruptions: vizwiz_v1`, `camera_sim: phone_v2`). Training images get fresh random damage each
-time and quality labels (camera settings and VizWiz flags) for the MoE; framed images skip the random
-crop's zoom. The best epoch is picked on validation images damaged the same fixed way every epoch,
-and the training data's test split is scored both clean and degraded (`<data>_degraded_<pieces>`,
-e.g. `<data>_degraded_phone_v2`, so different damage never shares a name). VizWiz and
-ImageNet-ES are never altered. Why each choice was made: `EXPERIMENT_CHOICES.md`. Preview on a photo:
-
-```bash
-uv run python -m camawaremoe.data.corruptions --preview photo.jpg
-uv run python -m camawaremoe.data.camera_sim --preview photo.jpg --sim phone_v2
-```
 
 ## Baselines on the Tiny ImageNet classes
 

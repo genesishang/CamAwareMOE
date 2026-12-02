@@ -17,9 +17,6 @@ evaluation can break results down by. Meta values are plain values or lists of f
     kind: mix          several data configs stacked (parts: [name, ...], loaded by name). Each image
                        keeps its part's meta, so "origin" tells the parts apart.
 
-Images with meta real_camera (ImageNet-ES) are real camera shots: a degrading train transform
-crops and flips them but never adds damage, and gives them unknown (NaN) quality labels.
-
 A data config can set loss_classes: covered, so training computes the loss only over the classes
 its training images contain (ImageNet-ES alone covers 55 of 200; see train/loop.py).
 """
@@ -48,9 +45,7 @@ class Item:
 
 
 class ImageDataset(Dataset):
-    """Items as (image tensor, training target, index); look up dataset.items[index] for the rest.
-    With a degrading train transform (see transforms.py) each item also carries its quality labels:
-    (image tensor, training target, index, quality)."""
+    """Items as (image tensor, training target, index); look up dataset.items[index] for the rest."""
 
     def __init__(self, name, items, transform):
         self.name, self.items, self.transform = name, items, transform
@@ -61,23 +56,7 @@ class ImageDataset(Dataset):
     def __getitem__(self, i):
         item = self.items[i]
         image = Image.open(item.path).convert("RGB")
-        if getattr(self.transform, "per_item", False):   # a Degrade: needs to know which image this is
-            out = self.transform(image, key=item_key(item), damage=not item.meta.get("real_camera"),
-                                 source_flaws=item.meta.get("source_flaws", ()))
-        else:
-            out = self.transform(image)
-        if isinstance(out, tuple):
-            return out[0], item.labels[0], i, out[1]
-        return out, item.labels[0], i
-
-
-def item_key(item):
-    """A stable name for an item's image: its path under the data root (the same on every machine),
-    or the full path for images elsewhere. Fixed damage is seeded from it, not from list position."""
-    try:
-        return item.path.resolve().relative_to(resolve_data_path(".").resolve()).as_posix()
-    except ValueError:
-        return item.path.as_posix()
+        return self.transform(image), item.labels[0], i
 
 
 def class_names():

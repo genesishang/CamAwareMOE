@@ -331,6 +331,16 @@ Text-to-image (prompt v1/v2, `synthetic/schnell_v1` and `schnell_v2`, FLUX.1-dev
   still traceable. Code sync never deletes, so the remote keeps its copies until removed by hand.
 - **Where:** `configs/experiments/`, `configs/data/`, `configs/train/`, `src/camawaremoe/train/run_all.py` (`ORDER`).
 
+### 3.18 The old camera simulator and corruptions are removed (2026-12-02)
+- **Decision:** `src/camawaremoe/data/camera_sim.py`, `corruptions.py`, `configs/sim/`, `configs/corrupt/`, their
+  tests, and the degrade path that used them (`Degrade` in `transforms.py`, the `camera_sim:` / `corruptions:` recipe
+  keys, the `<data>_degraded_<pieces>` test copies in `train/loop.py`) are deleted.
+- **Why:** nothing used them after 3.17: every experiment that named them was deleted without having been run, and
+  the baselines and the MoE (built in `baselines/`) damage images with `baselines/augment.py`. 3.17 kept them for the
+  MoE rebuild; that no longer applies.
+- **Results:** none change. No finished run used them, and no synthetic set was made with them.
+- **History:** sections 5.1-5.8 describe them as they were; the code is in git history (`e37e86b`, `fc34d66`).
+
 ---
 
 ## 4. Repo structure and configs

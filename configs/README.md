@@ -7,9 +7,7 @@ YAML files describing *what* to run. No code here. Pass one with `--config`.
 | `generate/` | Synthetic image generation: `schnell_i2i.yaml` = FLUX img2img from real VizWiz photos (`generation.generate`, the default); `gan_es*.yaml` and `cyclegan_vizwiz*.yaml` are GAN runs (`generation.gan`); `diff_es.yaml` and `diff_vizwiz.yaml` their diffusion versions (`generation.diffusion`, run by the same steps) |
 | `data/` | Datasets for training and evaluation: `kind` (synthetic, vizwiz_cls, imagenet_es, or mix to stack several by name), location under the data root, `breakdowns` to report; `loss_classes: covered` limits the training loss to the classes the data has |
 | `model/` | One file per model: architecture, pretrained weights, input size, batch size, optimizer |
-| `sim/` | Camera simulator settings: phone exposure limits, shake, noise and JPEG strengths. `phone_v2.yaml` = `phone_v1` + overexposed shots (a recipe names it with `camera_sim: phone_v2`) |
-| `corrupt/` | Corruptions (`vizwiz_v1.yaml`): framing, finger occlusion and rotation probabilities and strengths |
-| `train/` | Training recipes: epochs, warmup, label smoothing (`none` = evaluate only); optional `corruptions:` and `camera_sim:` by name to degrade training images |
+| `train/` | Training recipes: epochs, warmup, label smoothing (`none` = evaluate only) |
 | `experiments/` | One file per experiment: `model` + `data` + `train` by name, `eval` datasets, `seeds` |
 | `baselines/` | `camera_model.json`: the camera simulation of the Tiny ImageNet baselines (`baselines.augment`), fitted to real ES photos by `python -m baselines.calibrate`. Not YAML: the baselines take command-line options |
 

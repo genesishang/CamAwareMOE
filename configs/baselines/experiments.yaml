@@ -107,7 +107,7 @@ data:
 # ---------------------------------------------------------------------------------------------------------
 # Damage applied on the fly during training.
 damage_kinds:
-  ours:      "our camera sim + corruptions (--mode mixed); on Tiny photos only, ImageNet-ES is never damaged"
+  ours:      "baselines/augment.py flaws + camera simulation (--mode mixed); on Tiny photos only, ImageNet-ES is never damaged"
   augmix:    "torchvision AugMix at its defaults (severity 3, 3 chains, alpha 1)"
   geometric: "framing / rotation / occlusion on the fly (--extra-mode geometric)"
 
