@@ -73,6 +73,8 @@ class TinyAugmented(Dataset):
     fixed=True gives each image the same damage every epoch (use this for
     held-out checks); fixed=False draws new damage every time (training).
     source is copied into info["source"] ("tiny", or "extra" for extra images).
+    items are (path, label), or (path, label, settings) for an extra image made with known camera settings
+    (load_extra): those go into info, unless the camera sim replaces them.
     """
 
     def __init__(self, items, mode="clean", transform=None, p_clean=0.2,
@@ -93,10 +95,12 @@ class TinyAugmented(Dataset):
         return np.random.default_rng(np.random.randint(0, 2 ** 31 - 1))
 
     def __getitem__(self, idx):
-        path, label = self.items[idx]
+        path, label, *known = self.items[idx]
         img = Image.open(path).convert("RGB")
         info = blank_info()
         info.update(path=str(path), source=self.source)
+        if known:   # an extra image made with these camera settings (load_extra)
+            info.update(known[0])
         rng = self._rng(idx)
 
         kind = {"augmix": "clean", "augmix+mixed": "mixed"}.get(self.mode, self.mode)
@@ -176,6 +180,18 @@ def _balanced_sample(df, n, seed):
     return rows, short
 
 
+SETTING_COLUMNS = ["iso", "shutter", "aperture", "has_settings"]
+
+
+def camera_columns(camera):
+    """A metadata row's camera (generation.gan.settings.sample_camera's format) as iso / shutter (s) / aperture /
+    has_settings: known only for manual settings (mode param_control); auto exposure and no camera are unknown."""
+    if camera and camera.get("mode") == "param_control" and camera.get("iso") is not None:
+        return {"iso": float(camera["iso"]), "shutter": float(camera["shutter_s"]),
+                "aperture": float(camera["aperture"]), "has_settings": 1}
+    return {"iso": NAN, "shutter": NAN, "aperture": NAN, "has_settings": 0}
+
+
 def extra_table(source):
     """One extra training set as a DataFrame with path, label (and wnid, role when known).
 
@@ -200,7 +216,8 @@ def extra_table(source):
     rows = [r for r in read_jsonl(meta) if r.get("kept", True)]
     # Sets made with generate.classes: tiny carry the wnid; ours-class sets their VizWiz class's ImageNet index.
     df = pd.DataFrame([{"path": str(path / r["file"]), "wnid": r.get("wnid") or wnid_of[r["imagenet_idx"]],
-                        "source_id": r.get("source_id")} for r in rows], columns=["path", "wnid", "source_id"])
+                        "source_id": r.get("source_id"), **camera_columns(r.get("camera"))} for r in rows],
+                      columns=["path", "wnid", "source_id", *SETTING_COLUMNS])
     ours = df.wnid.isin(CLASS_INDEX)
     if not ours.all():
         print(f"{source}: {(~ours).sum()} of {len(df)} images are of classes Tiny ImageNet doesn't have; "
@@ -221,7 +238,8 @@ def load_extra(csv_paths, n_total=0, seed=0, roots=(), index=None):
                sampled class-balanced with random_state=seed. 0 = all rows.
     roots      [(old, new)]: a path starting with old gets new instead
                (CSVs made on another machine). Relative paths are under the data root.
-    Returns [(source, [(Path, label), ...]), ...]. Raises ValueError /
+    Returns [(source, [(Path, label), ...]), ...]; an image made with known camera settings is
+    (Path, label, {iso, shutter, aperture, has_settings}). Raises ValueError /
     FileNotFoundError on a source that is too small, wrong labels or missing images.
     """
     wnids = (index_dir(index) / "classes.txt").read_text().split()
@@ -275,7 +293,13 @@ def load_extra(csv_paths, n_total=0, seed=0, roots=(), index=None):
         if missing:
             raise FileNotFoundError(f"{csv_path}: {len(missing)} of {len(paths)} selected images not found, "
                                     f"e.g. {', '.join(map(str, missing[:5]))}. Use --extra-root OLD=NEW?")
-        out.append((csv_path, list(zip(paths, df.label.astype(int), strict=True))))
+        items = list(zip(paths, df.label.astype(int), strict=True))
+        if "has_settings" in df and (df.has_settings == 1).any():
+            # the camera settings each image was made with: a third element, read into info (the MoE's router)
+            items = [(p, lab, {"iso": float(r.iso), "shutter": float(r.shutter), "aperture": float(r.aperture),
+                               "has_settings": 1}) if r.has_settings == 1 else (p, lab)
+                     for (p, lab), r in zip(items, df.itertuples(), strict=True)]
+        out.append((csv_path, items))
     return out
 
 

@@ -4,7 +4,7 @@ import torch
 
 
 @torch.no_grad()
-def predict(model, loader, device, allowed_classes=None):
+def predict(model, loader, device, allowed_classes=None, with_settings=False):
     """Run the model on every batch and return a table of predictions.
 
     loader yields (images, labels, info), where info is a dict of lists
@@ -13,12 +13,21 @@ def predict(model, loader, device, allowed_classes=None):
     allowed_classes: optional list of class indices the model may choose
     from. For VizWiz we pass the 55 shared classes, so the model can never
     pick a class that cannot be correct.
+
+    with_settings: the MoE only, for the upper bound (EXPERIMENT_CHOICES.md 13):
+    the router reads each photo's real camera settings (f = 1 where known).
+    Never used for a result: every reported score is the plain model(x), f = 0.
     """
     model.eval()
     model.to(device)
     rows = []
     for images, labels, info in loader:
-        scores = model(images.to(device))  # shape: (batch, 200)
+        if with_settings:
+            from .moe import settings_from_info
+            s, has = settings_from_info(info, device)
+            scores = model.forward_full(images.to(device), s, has)["logits"]
+        else:
+            scores = model(images.to(device))  # shape: (batch, 200)
 
         if allowed_classes is not None:
             # Set every class outside the allowed list to minus infinity,

@@ -245,14 +245,14 @@ def test_calibration_statistics():
 
 
 FAKE_STEP = """
-import os, pathlib, sys, time
+import json, os, pathlib, sys, time
 runs, data = pathlib.Path(os.environ["FAKE_RUNS"]), pathlib.Path(os.environ["FAKE_DATA"])
 args = sys.argv[1:]
 if args[0] == "-c":
     print(runs)
     print(data)
     sys.exit(0)
-if args[:2] == ["-m", "baselines.table"]:   # the table is read for real
+if args[:2] in (["-m", "baselines.table"], ["-m", "baselines.pick_best"]):   # the table and the pick are real
     os.execv(sys.executable, [sys.executable, *args])
 opt = lambda k: args[args.index(k) + 1] if k in args else None  # noqa: E731
 mod = args[1]
@@ -294,7 +294,9 @@ if mod == "baselines.train":
     run = runs / f"exp{opt('--experiment')}_{opt('--model')}_s{opt('--seed')}"
     run.mkdir(parents=True, exist_ok=True)
     (run / "args.txt").write_text(" ".join(args))
-    (run / "summary.json").write_text("{}")
+    # ES-tune auto: 3d scores best, so baselines.pick_best picks the GAN data for rows 8 / 9
+    score = 50 + (5 if opt("--experiment") == "3d" else 0) + int(opt("--seed"))
+    (run / "summary.json").write_text(json.dumps({"es_tune_full": {"auto": score}}))
     (run / "best.pt").write_text("x")
     with open(runs / "workers", "a") as f:
         f.write(opt("--workers") + "\\n")
@@ -314,13 +316,16 @@ elif mod == "baselines.collect":
 GAN_SETS = ["gan_es_v2/gan_es_v2_pc150_p0", "gan_es_v2/gan_es_v2_pc150_p1",
             "cyclegan_vizwiz_v1/cyclegan_vizwiz_v1_pc150_p2"]
 DIFF_SETS = ["diff_es/diff_es_pc150_p0", "diff_es/diff_es_pc150_p1", "diff_vizwiz/diff_vizwiz_pc150_p2"]
-MAIN_ROWS = ["2a", "2b", "2c", "3a", "3b", "3c", "4a", "4b", "4c", "5", "6a", "6b", "6c", "7a", "7b", "7c", "11", "12"]
-CLEAN_ROWS = [f"{n}{m}" for n in (14, 15, 16, 19, 20) for m in "abc"]   # wave 2: clean mode, seed 0 only
-ARCH = {"a": "resnet50", "b": "resnet152", "c": "mobilenet_v3"}
+MAIN_ROWS = ["2a", "2b", "2c", "2d", "3a", "3b", "3c", "3d", "4a", "4b", "4c", "4d", "5", "6a", "6b", "6c", "7a", "7b",
+             "7c", "11", "12"]
+# wave 2: clean mode, seed 0 only
+CLEAN_ROWS = [f"{n}{m}" for n in (14, 15, 16) for m in "abcd"] + [f"{n}{m}" for n in (19, 20) for m in "abc"]
+MOE_ABLATIONS = ["8", "9a", "9b", "9c"]   # wave 3: on the data of the best of 2d / 3d / 4d
+ARCH = {"a": "resnet50", "b": "resnet152", "c": "mobilenet_v3", "d": "moe"}
 
 
 def arch_of(row):
-    return ARCH.get(row[-1], "resnet50")   # rows 5, 11, 12: ResNet-50
+    return "moe" if row in MOE_ABLATIONS else ARCH.get(row[-1], "resnet50")   # rows 5, 11, 12: ResNet-50
 
 
 def run_plan(tmp_path, sets=(), **env):
@@ -353,13 +358,15 @@ def started(stdout):
 def test_plan_runs_models_in_parallel_and_still_catches_failures(tmp_path):
     r, runs = run_plan(tmp_path, JOBS="3", STEPS="train", WORKERS="5")
     assert r.returncode == 1, r.stdout + r.stderr
-    assert ("33 rows (69 runs), up to 3 run(s) at a time (resnet152 1, resnet50 2, mobilenet_v3 4; "
-            "resnet152 never with resnet50; resnet152 last), 5 image-loading workers each") in r.stdout
+    assert ("43 rows (93 runs), up to 3 run(s) at a time (resnet152 1, resnet50 2, moe 2, mobilenet_v3 4; "
+            "resnet152 never with resnet50; resnet152 never with moe; resnet152 last), 5 image-loading workers each") \
+        in r.stdout
     assert r.stdout.strip().splitlines()[-1].endswith("failed: train_2b_s1")
     assert "START test_2b_s1" not in r.stdout                          # a failed training skips its tests
     # No GAN or diffusion set made yet: rows 3, 4, 6, 7, 15 and 16 wait (not failures); 2, 5 (its export), 11, 12
     # run with 3 seeds, the clean rows 14, 19 and 20 with seed 0 only.
-    ready, clean = ["2a", "2b", "2c", "5", "11", "12"], [f"{n}{m}" for n in (14, 19, 20) for m in "abc"]
+    ready = ["2a", "2b", "2c", "2d", "5", "11", "12"]
+    clean = [f"{n}{m}" for n in (14, 19, 20) for m in "abc"] + ["14d"]
     trained = sorted(p.name for p in runs.iterdir() if p.name.startswith("exp"))
     assert len(trained) == 3 * len(ready) - 1 + len(clean)
     assert all((runs / t / "test_summary.json").exists() for t in trained)
@@ -369,6 +376,10 @@ def test_plan_runs_models_in_parallel_and_still_catches_failures(tmp_path):
     assert all(f"train_{row}_s{s}" in waiting for row in ("3a", "4b", "6c", "7a") for s in range(3))
     assert "train_15a_s0" in waiting and "train_16c_s0" in waiting and "train_15a_s1" not in waiting
     assert "train_2a" not in waiting
+    # rows 8 / 9 wait for the pick: 3d and 4d can't train without their sets
+    no_pick = r.stdout.split("Waiting for the pick of their data")[1].split("\n")[0]
+    assert all(f"train_{row}_s{s}" in no_pick for row in MOE_ABLATIONS for s in range(3))
+    assert not (runs / "moe_pick.json").exists()
     for pre in ("pretrained_only", "pretrained_only_resnet50", "pretrained_only_resnet152"):
         assert (runs / pre / "test_summary.json").exists() and not (runs / pre / "test_summary_manual.json").exists()
     assert "--extra synthetic/systematic_mixed/index_train.csv" in (runs / "exp5_resnet50_s0/args.txt").read_text()
@@ -388,6 +399,7 @@ def test_plan_runs_models_in_parallel_and_still_catches_failures(tmp_path):
 def test_plan_runs_a_row_once_its_sets_are_made(tmp_path):
     r, runs = run_plan(tmp_path, sets=GAN_SETS + DIFF_SETS, ONLY="_s0", STEPS="train")
     assert r.returncode == 0 and "Waiting for their sets" not in r.stdout, r.stdout + r.stderr
+    assert "Waiting for the pick" in r.stdout                          # only seed 0 of 2d / 3d / 4d: no pick
     assert {p.name for p in runs.iterdir() if p.name.startswith("exp")} == \
         {f"exp{row}_{arch_of(row)}_s0" for row in MAIN_ROWS + CLEAN_ROWS}
     gan = ",".join(f"synthetic/{s}" for s in GAN_SETS)
@@ -400,12 +412,12 @@ def test_plan_runs_a_row_once_its_sets_are_made(tmp_path):
 
 def test_plan_optional_rows(tmp_path):
     r, runs = run_plan(tmp_path, sets=GAN_SETS + DIFF_SETS[:1], OPTIONAL="1", ONLY="train_1", STEPS="train")
-    assert "47 rows (99 runs)" in r.stdout, r.stdout + r.stderr
+    assert "57 rows (123 runs)" in r.stdout, r.stdout + r.stderr
     # ONLY=train_1 picks rows 10x-19x; of row 10's diffusion parts only 10d's is made, so 16 and 18 wait too
     assert {p.name for p in runs.iterdir() if p.name.startswith("exp") and p.name.endswith("_s0")} == \
         {"exp10a_resnet50_s0", "exp10b_resnet50_s0", "exp10c_resnet50_s0", "exp10d_resnet50_s0",
          "exp11_resnet50_s0", "exp12_resnet50_s0", "exp13b_resnet152_s0", "exp13c_mobilenet_v3_s0"} | \
-        {f"exp{n}{m}_{ARCH[m]}_s0" for n in (14, 15, 17, 19) for m in "abc"}
+        {f"exp{n}{m}_{ARCH[m]}_s0" for n in (14, 15, 17, 19) for m in "abc"} | {"exp14d_moe_s0", "exp15d_moe_s0"}
     assert "WAIT  train_10f_s0" in r.stdout and "WAIT  train_18b_s0" in r.stdout
     assert not (runs / "exp17a_resnet50_s1").exists()                  # rows 17 and 18: seed 0 only
     trains = [s for s in started(r.stdout) if s.startswith("train_")]
@@ -439,6 +451,7 @@ def test_plan_keeps_big_models_apart_and_packs_small_ones(tmp_path):
     for m in snaps:
         assert m.count("resnet152") <= 1 and not ("resnet152" in m and "resnet50" in m), m
         assert m.count("resnet50") <= 2 and m.count("mobilenet_v3") <= 4 and len(m) <= 4, m
+        assert m.count("moe") <= 2 and not ("resnet152" in m and "moe" in m), m
     assert any(m.count("resnet50") == 2 for m in snaps)
     trains = [s for s in started(r.stdout) if s.startswith("train_")]
     rows = [s.split("_")[1] for s in trains]
@@ -465,7 +478,8 @@ def test_progress_eta_follows_the_limits():
     from baselines.progress import Row, Run, eta_seconds, read_rules
 
     limits, apart = read_rules()
-    assert limits == {"resnet152": 1, "resnet50": 2, "mobilenet_v3": 4} and apart == [("resnet152", "resnet50")]
+    assert limits == {"resnet152": 1, "resnet50": 2, "moe": 2, "mobilenet_v3": 4}
+    assert apart == [("resnet152", "resnet50"), ("resnet152", "moe")]
 
     def run(model, hours):
         return Run(Row("x", model), 0, None, [], state="queued", left=hours * 3600)
@@ -509,7 +523,7 @@ def test_progress_table_matches_the_plan():
 
     rows = read_table()
     assert [r.row for r in rows if r.pretrained] == ["1a", "1b", "1c"]
-    assert [r.row for r in rows if not r.pretrained and not r.optional] == MAIN_ROWS + CLEAN_ROWS
+    assert [r.row for r in rows if not r.pretrained and not r.optional] == MAIN_ROWS + CLEAN_ROWS + MOE_ABLATIONS
     by = {r.row: r for r in rows}
     assert by["3a"].extra == [f"synthetic/{s}" for s in GAN_SETS] and by["7b"].extra_mode == "geometric"
     assert by["5"].extra == ["synthetic/systematic_mixed/index_train.csv"] and by["12"].mode == "augmix+mixed"
@@ -519,6 +533,10 @@ def test_progress_table_matches_the_plan():
     assert by["14a"].mode == "clean" and by["20c"].extra == ["synthetic/systematic_mixed/index_train.csv"]
     assert by["19a"].extra == ["baselines/index/tiny_imagenet.csv"] and by["18c"].extra_mode == "geometric"
     assert by["10d"].extra == [f"synthetic/{DIFF_SETS[0]}"] and by["11"].mode == "augmix" and by["2a"].mode == "mixed"
+    assert by["3d"].model == "moe" and by["3d"].extra == by["3a"].extra and by["3d"].moe == {}
+    assert by["16d"].seeds == (0,) and by["16d"].wave == 2 and by["16d"].mode == "clean"
+    assert by["8"].pick_from == ("2d", "3d", "4d") and by["8"].wave == 3 and by["8"].moe == {"gates": "fixed"}
+    assert by["9a"].train_args == ["--moe-settings=none"] and by["9c"].train_args == ["--moe-flaw-labels"]
 
 
 def test_table_plan_lines_and_overview():
@@ -526,15 +544,20 @@ def test_table_plan_lines_and_overview():
 
     lines = plan_lines()
     assert "set tiny_hand_damaged synthetic/systematic_mixed/index_train.csv made_by_plan" in lines
-    assert "row 6a resnet50 mixed gan1_es_manual,gan1_es_auto,gan2_vizwiz geometric 0,1,2 1" in lines
-    assert "row 13c mobilenet_v3 augmix - none 0,1,2 1 optional" in lines and "pretrained 1b resnet152" in lines
-    assert "row 14a resnet50 clean - none 0 2" in lines and "last resnet152" in lines
-    assert "row 18b resnet152 clean diff_es_manual,diff_es_auto,diff_vizwiz geometric 0 2 optional" in lines
+    assert "row 6a resnet50 mixed gan1_es_manual,gan1_es_auto,gan2_vizwiz geometric 0,1,2 1 -" in lines
+    assert "row 13c mobilenet_v3 augmix - none 0,1,2 1 - optional" in lines and "pretrained 1b resnet152" in lines
+    assert "row 14a resnet50 clean - none 0 2 -" in lines and "last resnet152" in lines
+    assert "row 18b resnet152 clean diff_es_manual,diff_es_auto,diff_vizwiz geometric 0 2 - optional" in lines
+    assert "row 4d moe mixed diff_es_manual,diff_es_auto,diff_vizwiz none 0,1,2 1 -" in lines
+    assert "row 9b moe @pick @pick:2d+3d+4d @pick 0,1,2 3 --moe-settings=dropout" in lines
+    assert "row 8 moe @pick @pick:2d+3d+4d @pick 0,1,2 3 --moe-gates=fixed" in lines and "limit moe 2" in lines
     assert lines.index("limit resnet152 1") < lines.index("limit resnet50 2")
     text = overview()
     assert "Is it the generator, or just 90k more images?" in text and "compare with 3a, 4a" in text
     assert "gan2 (trained on tiny_train, vizwiz_pool, unconfirmed)" in text
     assert "(seed 0, wave 2)" in text and "damage      none (clean) on Tiny" in text
+    assert "MoE         gates fixed, settings none, flaw labels off" in text
+    assert "the data of the best of 2d, 3d, 4d (by es_tune_auto" in text
 
 
 @pytest.mark.parametrize("change, error", [
@@ -545,6 +568,19 @@ def test_table_plan_lines_and_overview():
     (lambda t: t["generators"]["gan1"]["trained_on"].update(data=["imagenet"]), "unknown name 'imagenet'"),
     (lambda t: t["data"]["gan2_vizwiz"].update(generator="gan3"), "unknown name 'gan3'"),
     (lambda t: t["experiments"][1].update(seeds=[0, 0]), "seeds must be distinct"),
+    (lambda t: t["experiments"][1]["runs"].update({"2e": {"model": "moe", "moe": {"gates": "soft"}}}),
+     "moe option gates"),
+    (lambda t: t["experiments"][1]["runs"].update({"2e": {"model": "resnet50", "moe": {"settings": "none"}}}),
+     "need model: moe"),
+    (lambda t: t["experiments"][1]["runs"].update({"2e": {"model": "moe", "moe": {"gates": "fixed",
+                                                                                  "flaw_labels": True}}}),
+     "fixed gates have no router"),
+    (lambda t: next(e for e in t["experiments"] if e["id"] == 8).update(data_from={"best_of": ["2d", "3x"]}),
+     "data_from row '3x'"),
+    (lambda t: next(e for e in t["experiments"] if e["id"] == 8).update(wave=1), "must be in a later wave"),
+    (lambda t: next(e for e in t["experiments"] if e["id"] == 8).update(trains_on=["tiny_train"]), "so no trains_on"),
+    (lambda t: t["first"]["runs"].update({"2z": [0]}), "first: '2z' isn't a trained run"),
+    (lambda t: t["first"]["runs"].update({"14d": [1]}), "has no seed 1"),
 ])
 def test_table_rejects_unknown_names_and_impossible_runs(tmp_path, change, error):
     import yaml
@@ -573,7 +609,8 @@ def test_plan_writes_step_status_for_the_board(tmp_path):
     assert (status / "train_2a_s0").read_text().split()[0] == "ok"
     state = dict(line.split("=", 1) for line in (runs / "logs/plan_state").read_text().splitlines())
     assert state["jobs"] == "2" and state["steps"] == "train" and state["optional"] == ""
-    assert state["limits"] == "resnet152:1,resnet50:2,mobilenet_v3:4" and state["apart"] == "resnet152+resnet50"
+    assert state["limits"] == "resnet152:1,resnet50:2,moe:2,mobilenet_v3:4"
+    assert state["apart"] == "resnet152+resnet50,resnet152+moe"
     assert state["last"] == "resnet152"
 
 
@@ -631,3 +668,289 @@ def test_progress_board(tmp_path):
     stopped = {(r.row.row, r.seed): r for r in progress.collect_runs(runs=runs, data=data, now=now)[0]}
     assert stopped["2a", 1].state == "queued"
     assert "plan not running" in progress.render(*progress.collect_runs(runs=runs, data=data, now=now), now=now)
+
+
+# ---------------------------------------------------------------- the MoE (EXPERIMENT_CHOICES.md 13)
+NAN = float("nan")
+
+
+def moe_info(n=6):
+    """A batch's info: settings known for images 0, 2, 4 (camera sim, ES manual, camera sim)."""
+    info = {"iso": [200, NAN, 800, NAN, 3200, NAN], "shutter": [0.01, NAN, 0.05, NAN, 0.4, NAN],
+            "aperture": [5.0, NAN, 8.0, NAN, 13.0, NAN], "has_settings": [1, 0, 1, 0, 1, 0],
+            "flaw": ["camera", "dark", "es_manual", "clean", "camera", "framing"],
+            "source": ["tiny", "tiny", "es", "extra", "tiny", "tiny"]}
+    return {k: v[:n] for k, v in info.items()}
+
+
+def test_moe_model_routes_each_image_to_two_experts():
+    import torch
+
+    from baselines.models import build_model, count_parameters
+
+    torch.manual_seed(0)
+    m = build_model("moe", pretrained=False).eval()
+    assert 69e6 < count_parameters(m) < 72e6                    # trunk + 4 layer4s + heads, router, settings MLP
+    x = torch.randn(5, 3, 64, 64)
+    out = m.forward_full(x)
+    assert out["logits"].shape == (5, 200) and torch.equal(m(x), out["logits"])
+    assert ((out["weights"] > 0).sum(1) == 2).all() and torch.allclose(out["weights"].sum(1), torch.ones(5))
+    assert torch.allclose(out["probs"].sum(1), torch.ones(5))
+    # the blend is the weighted sum of the two chosen experts' logits
+    h = m.trunk(x)
+    by_hand = sum(out["weights"][:, k, None] * e(h) for k, e in enumerate(m.experts))
+    assert torch.allclose(by_hand, out["logits"], atol=1e-5)
+
+    fixed = build_model("moe", pretrained=False, gates="fixed").eval()
+    f = fixed.forward_full(x)
+    assert torch.allclose(f["weights"], torch.full((5, 4), 0.25))
+    assert torch.allclose(f["logits"], torch.stack([e(fixed.trunk(x)) for e in fixed.experts], 1).mean(1), atol=1e-5)
+    with pytest.raises(ValueError, match="takes no MoE options"):
+        build_model("resnet50", pretrained=False, gates="fixed")
+
+
+def test_moe_settings_embedding_and_nudge():
+    import torch
+
+    from baselines.moe import MoE, settings_from_info
+
+    m = MoE(pretrained=False)
+    s, has = settings_from_info(moe_info())
+    assert has.tolist() == [1, 0, 1, 0, 1, 0]
+    e = m.embed(s, has)
+    for i in (1, 3, 5):                                           # f = 0: exactly the missing vector m
+        assert torch.equal(e[i], m.missing.detach()) or torch.allclose(e[i], m.missing)
+    assert not torch.allclose(e[0], m.missing)
+    # f = 0 ignores whatever the settings say, NaN included
+    other = torch.tensor([[12800.0, 0.4, 20.0]] * 6)
+    assert torch.allclose(m.embed(other, torch.zeros(6)), m.embed(s, torch.zeros(6)))
+    assert torch.isfinite(m.embed(torch.full((6, 3), NAN), torch.ones(6))).all()
+    assert torch.allclose(m.embed(s, has)[1], m.missing)
+
+    plain, same = MoE(pretrained=False, nudge=0), MoE(pretrained=False, nudge=0.01, seed=3)
+    w = [e.layer4[0].conv1.weight for e in plain.experts]
+    assert all(torch.equal(w[0], x) for x in w)                   # without the nudge: identical copies
+    v = [e.layer4[0].conv1.weight for e in same.experts]
+    assert not torch.equal(v[0], v[1])
+    torch.manual_seed(7)                                          # random base weights (no ImageNet) need a seed
+    a = MoE(pretrained=False, nudge=0.01, seed=3).experts[1].layer4[0].conv1.weight
+    torch.manual_seed(7)
+    assert torch.equal(a, MoE(pretrained=False, nudge=0.01, seed=3).experts[1].layer4[0].conv1.weight)   # repeatable
+
+
+def test_moe_loss_variants():
+    import torch
+    import torch.nn as nn
+
+    from baselines.moe import MoE, flaw_targets, moe_loss
+
+    torch.manual_seed(0)
+    m, ce = MoE(pretrained=False), nn.CrossEntropyLoss()
+    x, y, info = torch.randn(6, 3, 64, 64), torch.randint(0, 200, (6,)), moe_info()
+    loss, out, parts = moe_loss(m, x, y, info, ce)
+    assert set(parts) == {"ce", "teacher_ce", "kl_logits", "kl_gates", "balance"}
+    loss.backward()
+    assert m.settings_mlp[0].weight.grad.abs().sum() > 0          # the teacher pass trains the settings MLP
+    assert m.missing.grad.abs().sum() > 0                         # the student trains m
+    for kw, terms in [({"settings": "dropout"}, {"ce", "balance"}), ({"settings": "none"}, {"ce", "balance"}),
+                      ({"flaw_labels": True}, {"ce", "teacher_ce", "kl_logits", "kl_gates", "balance", "flaw"})]:
+        assert set(moe_loss(m, x, y, info, ce, **kw)[2]) == terms
+    none = moe_info()
+    none["has_settings"] = [0] * 6                                # no photo with settings: no teacher pass
+    assert set(moe_loss(m, x, y, none, ce)[2]) == {"ce", "balance"}
+    assert set(moe_loss(MoE(pretrained=False, gates="fixed"), x, y, info, ce)[2]) == {"ce"}
+    # 9c's hand labels: Tiny's named flaws only (clean / dark / framing), not ES, camera or synthetic images
+    assert flaw_targets(info).tolist() == [-1, 1, -1, -1, -1, 3]
+
+
+def test_extra_sets_carry_their_camera_settings(root):
+    from baselines.data import TinyAugmented, load_extra
+
+    run = fake_gan_run(root)
+    rows = [json.loads(line) for line in (run / "metadata.jsonl").read_text().splitlines()]
+    for i, r in enumerate(rows):
+        r["camera"] = ({"mode": "param_control", "light": "l1", "iso": 800, "shutter_s": 0.05, "aperture": 8.0}
+                       if i % 2 else {"mode": "auto_exposure", "light": "l1", "iso": None, "shutter_s": None,
+                                      "aperture": None})
+    (run / "metadata.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    [(_, items)] = load_extra(["synthetic/fake_gan"])
+    known = [it for it in items if len(it) == 3]
+    assert known and len(known) < len(items)                      # manual settings known, auto exposure not
+    assert known[0][2] == {"iso": 800.0, "shutter": 0.05, "aperture": 8.0, "has_settings": 1}
+    ds = TinyAugmented(items, "clean", source="extra")
+    infos = [ds[i][2] for i in range(len(items))]
+    assert {(i["has_settings"], i["iso"] == 800.0) for i in infos} == {(1, True), (0, False)}
+
+
+def test_moe_train_test_and_collect(root):
+    from baselines import collect, test, train
+
+    common = ["--epochs", "1", "--batch-size", "4", "--img-size", "64", "--workers", "0", "--device", "cpu",
+              "--no-pretrained", "--es-limit", "12", "--per-class", "8", "--model", "moe", "--mode", "mixed"]
+    train.main([*common, "--experiment", "2d", "--seed", "0"])
+    train.main([*common, "--experiment", "8", "--seed", "0", "--moe-gates", "fixed", "--data-from", "2d"])
+    with pytest.raises(SystemExit):
+        train.main(["--model", "resnet50", "--moe-settings", "none", "--device", "cpu"])
+    runs = root / "runs/baselines"
+    hist = json.loads((runs / "exp2d_moe_s0/history.json").read_text())
+    assert {"kl_logits", "kl_gates", "teacher_ce", "balance"} <= set(hist[0]["loss_terms"])
+    assert abs(sum(hist[0]["routing"]["expert_load"].values()) - 1) < 1e-3
+    assert {"es_manual", "camera"} & set(hist[0]["routing"]["top1_by_group"])
+    cfg = json.loads((runs / "exp8_moe_s0/config.json").read_text())
+    assert cfg["moe_settings"] == "none" and cfg["data_from"] == "2d"
+
+    kw = ["--img-size", "64", "--workers", "0", "--device", "cpu"]
+    d2 = str(runs / "exp2d_moe_s0/best.pt")
+    test.main(["--checkpoint", d2, "--tests", "es_test_auto,vizwiz", *kw])
+    test.main(["--checkpoint", d2, "--tests", "es_test_manual", "--tag", "manual", *kw])
+    test.main(["--checkpoint", d2, "--tests", "es_test_manual_settings", "--tag", "manual_settings", *kw])
+    upper = json.loads((runs / "exp2d_moe_s0/test_summary_manual_settings.json").read_text())
+    upper = upper["es_test_manual_settings"]
+    assert upper["n_images"] == 6 and "upper bound" in upper["note"]
+    with pytest.raises(SystemExit, match="reads camera settings"):    # fixed gates: no router to read them
+        test.main(["--checkpoint", str(runs / "exp8_moe_s0/best.pt"), "--tests", "es_test_manual_settings", *kw])
+
+    collect.main([])
+    table = pd.read_csv(runs / "baseline_results.csv")
+    assert table[["Experiment", "Model"]].values.tolist() == [["2d", "moe"], ["8", "moe (fixed gates)"]]
+    col = "ES-test manual, with settings % (upper bound, MoE)"
+    assert table[col].notna().tolist() == [True, False]
+
+
+def finished_moe_runs(runs, scores):
+    """Fake finished runs: scores = {row: [seed 0, 1, 2 ES-tune auto]}."""
+    for row, vals in scores.items():
+        for s, v in enumerate(vals):
+            folder = runs / f"exp{row}_moe_s{s}"
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "summary.json").write_text(json.dumps({"es_tune_full": {"auto": v}} if v is not None else {}))
+
+
+def test_pick_best_picks_the_best_mean_and_says_why(tmp_path, capsys):
+    from baselines import pick_best
+
+    runs = tmp_path / "runs"
+    finished_moe_runs(runs, {"2d": [50, 51, 52], "3d": [55, 54, None], "4d": [53, 53, 53]})
+    with pytest.raises(SystemExit) as e:
+        pick_best.main(["--runs", str(runs), "--plan"])
+    assert e.value.code == pick_best.EXIT_NOT_READY and "exp3d_moe_s2" in capsys.readouterr().err
+
+    finished_moe_runs(runs, {"3d": [55, 54, 53]})
+    pick_best.main(["--runs", str(runs), "--plan"])
+    out = capsys.readouterr()
+    assert out.out.strip() == "mixed gan1_es_manual,gan1_es_auto,gan2_vizwiz none 3d"
+    p = json.loads((runs / "moe_pick.json").read_text())
+    assert p["picked"] == "3d" and p["scores"]["3d"]["mean"] == 54 and p["scores"]["2d"]["seeds"]["2"] == 52
+    assert p["reason"].startswith("3d has the best mean es_tune_auto over its 3 seeds (3d 54.00, 4d 53.00, 2d 51.00)")
+    entry = (runs / "moe_pick.md").read_text()
+    assert "rows 8 / 9a-c train on 3d's data" in entry and "s2 53.00" in entry and "previous" not in p
+
+    pick_best.main(["--runs", str(runs)])                         # the same scores: unchanged
+    assert "Pick unchanged" in capsys.readouterr().err
+    finished_moe_runs(runs, {"4d": [60, 60, 60]})                  # a re-run changed the scores: a new pick, flagged
+    pick_best.main(["--runs", str(runs)])
+    assert "WARNING: the pick changed from 3d" in capsys.readouterr().err
+    p = json.loads((runs / "moe_pick.json").read_text())
+    assert p["picked"] == "4d" and p["previous"]["picked"] == "3d"
+    assert "Replaces the earlier pick 3d" in (runs / "moe_pick.md").read_text()
+
+    finished_moe_runs(runs, {"2d": [60, 60, 60]})                  # a tie: the row named first wins
+    assert pick_best.pick(["2d", "3d", "4d"], runs=runs)["picked"] == "2d"
+
+
+def test_plan_trains_the_moe_ablations_on_the_picked_data(tmp_path):
+    r, runs = run_plan(tmp_path, sets=GAN_SETS + DIFF_SETS, STEPS="train", JOBS="4", FAKE_SLEEP="0.05")
+    assert r.returncode == 1 and r.stdout.strip().splitlines()[-1].endswith("failed: train_2b_s1"), r.stdout
+    assert "PICK  3d's data" in r.stdout and "Waiting for the pick" not in r.stdout
+    assert json.loads((runs / "moe_pick.json").read_text())["picked"] == "3d"
+    gan = ",".join(f"synthetic/{s}" for s in GAN_SETS)
+    args8 = (runs / "exp8_moe_s1/args.txt").read_text()
+    assert f"--seed 1 --workers 2 --moe-gates=fixed --data-from=3d --extra {gan} --extra-mode none" in args8
+    assert "--moe-settings=dropout" in (runs / "exp9b_moe_s2/args.txt").read_text()
+    assert "--moe-flaw-labels" in (runs / "exp9c_moe_s0/args.txt").read_text()
+    assert "--moe" not in (runs / "exp3d_moe_s0/args.txt").read_text()   # the default MoE: no options
+    # the ablations start only once every 2d / 3d / 4d run is done
+    trains = [s for s in started(r.stdout) if s.startswith("train_")]
+    last_source = max(i for i, s in enumerate(trains) if s.split("_")[1] in ("2d", "3d", "4d"))
+    first_ablation = min(i for i, s in enumerate(trains) if s.split("_")[1] in MOE_ABLATIONS)
+    assert last_source < first_ablation
+
+
+def test_plan_moe_upper_bound_step(tmp_path):
+    r, runs = run_plan(tmp_path, sets=GAN_SETS, ONLY="3d_s0")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert started(r.stdout) == ["train_3d_s0", "test_3d_s0", "manual_3d_s0", "upper_3d_s0"]
+    assert (runs / "exp3d_moe_s0/test_summary_manual_settings.json").exists()
+    finished_moe_runs(runs, {"2d": [50, 50, 50], "3d": [56, 56, 56], "4d": [52, 52, 52]})
+    for row, seed in (("9a", 0), ("8", 0), ("9b", 0)):              # no upper bound without settings in the router
+        r, _ = run_plan(tmp_path, sets=GAN_SETS, ONLY=f"_{row}_s{seed}")   # (not 19a's)
+        want = [f"train_{row}_s0", f"test_{row}_s0", f"manual_{row}_s0"] + (["upper_9b_s0"] if row == "9b" else [])
+        assert started(r.stdout) == want, r.stdout + r.stderr
+
+
+def test_progress_board_shows_the_moe_pick(tmp_path):
+    import os
+    import time
+
+    from baselines import progress
+
+    runs, data, now = tmp_path / "runs", tmp_path / "data", time.time()
+    (runs / "logs/status").mkdir(parents=True)
+    (runs / "logs/plan_state").write_text(f"pid={os.getpid()}\njobs=2\nsteps=train,manual\noptional=\n")
+    get = {(r.row.row, r.seed): r for r in progress.collect_runs(runs=runs, data=data, now=now)[0]}
+    assert get["8", 0].state == "waiting" and get["8", 0].detail == "pick of 2d / 3d / 4d"
+    assert [s.name for s in get["2d", 0].steps] == ["train_2d_s0", "test_2d_s0", "manual_2d_s0", "upper_2d_s0"]
+    assert [s.name for s in get["9a", 0].steps] == ["train_9a_s0", "test_9a_s0", "manual_9a_s0"]
+    text = progress.render(*progress.collect_runs(runs=runs, data=data, now=now), now=now, width=120)
+    assert "waiting for pick" in text and "Waiting for the pick of 2d / 3d / 4d" in text
+
+    (runs / "moe_pick.json").write_text(json.dumps({"candidates": ["2d", "3d", "4d"], "picked": "3d",
+                                                    "reason": "3d has the best mean."}))
+    get = {(r.row.row, r.seed): r for r in progress.collect_runs(runs=runs, data=data, now=now)[0]}
+    assert get["8", 0].state == "queued"
+    text = progress.render(*progress.collect_runs(runs=runs, data=data, now=now), now=now, width=120)
+    assert "MoE pick: 3d's data for the rows that take the best of 2d, 3d, 4d. 3d has the best mean." in text
+
+
+PRESENTATION = ["2d_s0", "3d_s0", "4d_s0", "2d_s1", "3d_s1", "4d_s1", "2d_s2", "3d_s2", "4d_s2"]
+
+
+def test_table_presentation_set_in_run_order():
+    from baselines.table import plan_lines, read_first
+
+    assert [f"{r}_s{s}" for r, s in read_first()] == PRESENTATION + ["8_s0", "9a_s0"]
+    assert [x for x in plan_lines() if x.startswith("first ")][-2:] == ["first 8 0", "first 9a 0"]
+
+
+def test_plan_runs_the_presentation_set_first(tmp_path):
+    r, runs = run_plan(tmp_path, sets=GAN_SETS + DIFF_SETS, JOBS="4", FAKE_SLEEP="0.05")
+    assert r.returncode == 1, r.stdout + r.stderr                          # 2b_s1 fails, as always
+    steps = started(r.stdout)
+    moe_trains = [s[6:] for s in steps if s.startswith("train_") and arch_of(s[6:].rsplit("_s", 1)[0]) == "moe"]
+    assert moe_trains[:9] == PRESENTATION                                  # 2d / 3d / 4d, seed by seed
+    assert set(moe_trains[9:11]) == {"8_s0", "9a_s0"}                      # then the two ablations
+    assert len(moe_trains) == 24                                           # and then everything else
+    # the presentation set's ES-test manual tests wait until all of it has been queued for training
+    assert steps.index("manual_2d_s0") > steps.index("train_4d_s2")
+    assert steps.index("upper_2d_s0") > steps.index("train_4d_s2")
+    assert "upper_8_s0" not in steps and "upper_9a_s0" not in steps and "upper_9b_s0" in steps
+    snaps = [m for _, _, m in together(runs)]
+    assert max(m.count("moe") for m in snaps) == 2                         # two MoEs share the GPU
+
+
+def test_progress_board_marks_the_presentation_set(tmp_path):
+    import os
+    import time
+
+    from baselines import progress
+
+    runs, data, now = tmp_path / "runs", tmp_path / "data", time.time()
+    (runs / "logs/status").mkdir(parents=True)
+    (runs / "logs/plan_state").write_text(f"pid={os.getpid()}\njobs=2\nsteps=train,manual\noptional=\n")
+    all_runs, state = progress.collect_runs(runs=runs, data=data, now=now)
+    assert {(r.row.row, r.seed) for r in all_runs if r.first} == \
+        {(r, s) for r in ("2d", "3d", "4d") for s in range(3)} | {("8", 0), ("9a", 0)}
+    text = progress.render(all_runs, state, color=False, now=now, width=120)
+    assert "Presentation set (* rows): 0 of 11 runs done   ETA ~" in text and "(+ waiting for the pick)" in text
+    assert any(line.startswith("2d*  moe") for line in text.splitlines())
+    assert any(line.startswith("9b   moe") for line in text.splitlines())

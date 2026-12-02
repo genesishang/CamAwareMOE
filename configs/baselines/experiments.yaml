@@ -2,8 +2,9 @@
 # python -m baselines.progress draws its progress; python -m baselines.table prints a readable overview.
 #
 # Every trained run has 3 seeds (0, 1, 2) unless its experiment sets seeds. Paths are under the data root. A run's
-# defaults come from its experiment; a run can override trains_on, damage and extra_damage. The MoE rows (2d, 3d,
-# 4d, 8, 9) come once the MoE is built.
+# defaults come from its experiment; a run can override trains_on, damage and extra_damage. The MoE (model: moe,
+# EXPERIMENT_CHOICES.md 13) runs next to the baselines on the same data (2d, 3d, 4d, 14d, 15d, 16d); its ablations
+# 8 and 9a-c train on the data of the best of 2d / 3d / 4d (data_from), picked once those are finished.
 
 # ---------------------------------------------------------------------------------------------------------
 # Real datasets: what generators and classifiers train on, and what generators take as input.
@@ -127,19 +128,19 @@ experiments:
   - id: 2
     question: "What does real data alone give?"
     trains_on: [tiny_train, es_train_scenes]
-    runs: {2a: resnet50, 2b: resnet152, 2c: mobilenet_v3}
+    runs: {2a: resnet50, 2b: resnet152, 2c: mobilenet_v3, 2d: moe}
 
   - id: 3
     question: "Do GAN images help, across model sizes?"
     trains_on: [tiny_train, es_train_scenes, gan1_es_manual, gan1_es_auto, gan2_vizwiz]
     compare_with: [2]
-    runs: {3a: resnet50, 3b: resnet152, 3c: mobilenet_v3}
+    runs: {3a: resnet50, 3b: resnet152, 3c: mobilenet_v3, 3d: moe}
 
   - id: 4
     question: "Do diffusion images help? Against 3: GAN vs diffusion."
     trains_on: [tiny_train, es_train_scenes, diff_es_manual, diff_es_auto, diff_vizwiz]
     compare_with: [2, 3]
-    runs: {4a: resnet50, 4b: resnet152, 4c: mobilenet_v3}
+    runs: {4a: resnet50, 4b: resnet152, 4c: mobilenet_v3, 4d: moe}
 
   - id: 5
     question: "Is it the generator, or just 90k more images?"
@@ -203,7 +204,7 @@ experiments:
     seeds: [0]
     wave: 2
     compare_with: [2]
-    runs: {14a: resnet50, 14b: resnet152, 14c: mobilenet_v3}
+    runs: {14a: resnet50, 14b: resnet152, 14c: mobilenet_v3, 14d: moe}
 
   - id: 15
     question: "Clean Tiny + the GAN set: do GAN images help without our damage?"
@@ -212,7 +213,7 @@ experiments:
     seeds: [0]
     wave: 2
     compare_with: [3, 14]
-    runs: {15a: resnet50, 15b: resnet152, 15c: mobilenet_v3}
+    runs: {15a: resnet50, 15b: resnet152, 15c: mobilenet_v3, 15d: moe}
 
   - id: 16
     question: "Clean Tiny + the diffusion set. Against 15: GAN vs diffusion, without our damage."
@@ -221,7 +222,7 @@ experiments:
     seeds: [0]
     wave: 2
     compare_with: [4, 14, 15]
-    runs: {16a: resnet50, 16b: resnet152, 16c: mobilenet_v3}
+    runs: {16a: resnet50, 16b: resnet152, 16c: mobilenet_v3, 16d: moe}
 
   - id: 17
     question: "Clean Tiny + the GAN set with geometric damage"
@@ -263,11 +264,42 @@ experiments:
     compare_with: [2, 5, 14]
     runs: {20a: resnet50, 20b: resnet152, 20c: mobilenet_v3}
 
+  # The MoE's ablations (EXPERIMENT_CHOICES.md 13): on the data of the best of 2d / 3d / 4d by mean ES-tune auto,
+  # picked by python -m baselines.pick_best once all their seeds are done (runs/baselines/moe_pick.json says which
+  # and why). Wave 3: after the rows they wait for.
+  - id: 8
+    question: "Does the router matter? The MoE with all 4 experts at a fixed 1/4 each, no settings"
+    data_from: {best_of: [2d, 3d, 4d], by: es_tune_auto}
+    wave: 3
+    compare_with: [2d, 3d, 4d]
+    runs:
+      8: {model: moe, moe: {gates: fixed}}
+
+  - id: 9
+    question: "What do the camera settings and the hand flaw labels add? (a: no settings; b: settings dropout, no KL; c: + flaw labels)"
+    data_from: {best_of: [2d, 3d, 4d], by: es_tune_auto}
+    wave: 3
+    compare_with: [2d, 3d, 4d]
+    runs:
+      9a: {model: moe, moe: {settings: none}}
+      9b: {model: moe, moe: {settings: dropout}}
+      9c: {model: moe, moe: {flaw_labels: true}}
+
 # ---------------------------------------------------------------------------------------------------------
-# GPU memory on the 5090: one ResNet-152 at a time, never next to a ResNet-50; MobileNets fit next to anything.
+# The presentation set (EXPERIMENT_CHOICES.md 13.10): these runs go before every other run in the plan, seed by seed in
+# the order given (2d / 3d / 4d seed 0, then seed 1, then 2; then 8 and 9a seed 0 once the pick is made). Their ES-test
+# manual tests (and upper bounds) wait until all of them have trained and been tested. Every other run (8 / 9a seeds 1-2,
+# 9b, 9c, 14d-16d) follows in the usual order.
+first:
+  about: "for the presentation: the MoE against the baselines on real / GAN / diffusion data, and the two ablations that back the claim (router, camera settings)"
+  runs: {2d: [0, 1, 2], 3d: [0, 1, 2], 4d: [0, 1, 2], 8: [0], 9a: [0]}
+
+# ---------------------------------------------------------------------------------------------------------
+# GPU memory on the 5090: one ResNet-152 at a time, never next to a ResNet-50 or the MoE; two MoEs at a time (4 experts
+# and a teacher pass each; a run that still runs out of memory is retried alone); MobileNets fit next to anything.
 # Within each seed, runs go model by model in this order; JOBS caps the total. The models under last run after
 # every other run in the plan (all rows, waves and seeds; required, then optional), still within these limits.
 gpu:
-  limits: {resnet152: 1, resnet50: 2, mobilenet_v3: 4}
-  apart: [[resnet152, resnet50]]
+  limits: {resnet152: 1, resnet50: 2, moe: 2, mobilenet_v3: 4}
+  apart: [[resnet152, resnet50], [resnet152, moe]]
   last: [resnet152]

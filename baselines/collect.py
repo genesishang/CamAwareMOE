@@ -9,6 +9,8 @@ Reads, for every run folder in <data root>/runs/baselines/:
     history.json       Tiny held-out accuracy per epoch (baselines.train)
     test_summary.json  ES-test auto and VizWiz accuracy (baselines.test)
     test_summary_manual.json  ES-test manual accuracy (baselines.test --tag manual)
+    test_summary_manual_settings.json  MoE only: ES-test manual with the router reading the real settings
+                       (--tag manual_settings): the upper bound column, never a result (EXPERIMENT_CHOICES.md 13)
 and writes (to --out, default the same folder):
     baseline_runs.csv      one line per run (seed)
     baseline_results.csv   one line per model (seeds averaged)
@@ -34,6 +36,7 @@ METRICS = [  # (column, key in the per-run record)
     ("ES-test auto % (10,000)", "es_test_auto"),
     ("VizWiz % (55 classes)", "vizwiz"),
     ("ES-test manual % (54,000)", "es_test_manual"),
+    ("ES-test manual, with settings % (upper bound, MoE)", "es_test_manual_settings"),
 ]
 MODE_ORDER = ["clean", "mixed", "flaws", "camera", "geometric", "augmix", "augmix+mixed"]
 # pretrained_only* folders (baselines.test --pretrained-only): the model, and its experiment-table row.
@@ -58,6 +61,20 @@ def extra_label(config):
     return f"{names} ({sum(used.values()):,})" + (" geometric" if config.get("extra_mode") == "geometric" else "")
 
 
+def model_label(config):
+    """The model, and for the MoE which variant (EXPERIMENT_CHOICES.md 13): 'moe' is the default MoE."""
+    model = config.get("model", "mobilenet_v3")
+    if model != "moe":
+        return model
+    if config.get("moe_gates") == "fixed":
+        return "moe (fixed gates)"
+    extra = {"none": "no settings", "dropout": "settings dropout"}.get(config.get("moe_settings", "kl"))
+    parts = [extra] if extra else []
+    if config.get("moe_flaw_labels"):
+        parts.append("+ flaw labels")
+    return f"moe ({', '.join(parts)})" if parts else "moe"
+
+
 def data_label(config):
     """The training data, saying which ES photos: runs from before --es-captures had manual only."""
     data = config["train_data"]
@@ -77,6 +94,7 @@ def run_record(folder, results):
     config = read_json(folder / "config.json")
     tests = read_json(folder / "test_summary.json") or {}
     tests.update(read_json(folder / "test_summary_manual.json") or {})
+    tests.update(read_json(folder / "test_summary_manual_settings.json") or {})
     if folder.name in PRETRAINED:
         model, exp = PRETRAINED[folder.name]
         rec = {"experiment": exp, "model": model, "train_data": "none (pretrained only)", "mode": "-", "extra": "",
@@ -84,7 +102,7 @@ def run_record(folder, results):
     elif config is None or "train_data" not in config:
         return None
     else:
-        rec = {"experiment": config.get("experiment") or "", "model": config.get("model", "mobilenet_v3"),
+        rec = {"experiment": config.get("experiment") or "", "model": model_label(config),
                "train_data": data_label(config), "mode": config.get("mode", "?"), "extra": extra_label(config),
                "seed": config.get("seed", 0)}
     rec["run"] = str(folder.relative_to(results))
@@ -98,7 +116,7 @@ def run_record(folder, results):
     rec["holdout_damaged"] = row.get("holdout_damaged")
     full = summary.get("es_tune_full") or {}
     rec["es_tune_auto"] = full.get("auto", row.get("es_tune_auto"))
-    for key in ["es_tune", "es_test_auto", "vizwiz", "es_test_manual"]:
+    for key in ["es_tune", "es_test_auto", "vizwiz", "es_test_manual", "es_test_manual_settings"]:
         if key in tests:
             rec[key] = tests[key]["overall"]
             rec[f"n_{key}"] = tests[key]["n_images"]
@@ -178,7 +196,10 @@ def write(runs, table, out):
         f"ES-test manual settings {sizes.get('es_test_manual', 54000):,} photos (same 1,000 test scenes, "
         "54 camera settings each, never trained on). "
         "ES-tune: 200 validation scenes (2,000 auto photos), used to pick the best epoch. "
-        "Tiny held-out: 10,000 images (50 per class), clean and with fixed damage.",
+        "Tiny held-out: 10,000 images (50 per class), clean and with fixed damage. "
+        "ES-test manual, with settings: the MoE with its router reading each photo's real camera settings (the "
+        "teacher pass): an upper bound, not a result, and never used to pick an epoch or data; every other column "
+        "is scored without settings (EXPERIMENT_CHOICES.md 13).",
         "Experiment: the row of the experiment table (EXPERIMENT_CHOICES.md 12); - = a run made outside it. "
         "Values are mean ± standard deviation over seeds when there are several. "
         "Tiny held-out and ES-tune use the best epoch (best ES-tune auto). "

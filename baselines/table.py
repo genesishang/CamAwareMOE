@@ -10,6 +10,14 @@ into the trainer's modes: [] -> clean, [ours] -> mixed, [augmix] -> augmix, [our
 damage [] -> none, [geometric] -> geometric. An experiment's seeds (default 0, 1, 2) and wave (default 1: the plan runs
 wave 1, every seed, before wave 2) come from defaults unless it sets them; gpu: last names the models the plan runs
 after everything else.
+
+MoE runs (model: moe, EXPERIMENT_CHOICES.md 13) may set moe: {gates, settings, flaw_labels} (the defaults are the
+default MoE: router, kl, false). An experiment with data_from: {best_of: [rows], by: es_tune_auto} gives no trains_on:
+its runs train on the data of whichever of those rows scored best (python -m baselines.pick_best, which the plan runs
+once they're all finished), so its data is only known then.
+
+first: {runs: {row: [seeds]}} names the presentation set (EXPERIMENT_CHOICES.md 13.10): the plan runs those before every
+other run, and their ES-test manual tests after all of them.
 """
 import argparse
 from dataclasses import dataclass, field
@@ -23,6 +31,9 @@ TABLE = REPO_ROOT / "configs" / "baselines" / "experiments.yaml"
 REAL = ("tiny_train", "es_train_scenes")   # baselines.train loads both for every trained run
 MODES = {(): "clean", ("ours",): "mixed", ("augmix",): "augmix", ("ours", "augmix"): "augmix+mixed"}
 EXTRA_MODES = {(): "none", ("geometric",): "geometric"}
+MOE_OPTIONS = {"gates": ("router", "fixed"), "settings": ("kl", "dropout", "none"), "flaw_labels": (False, True)}
+MOE_DEFAULTS = {"gates": "router", "settings": "kl", "flaw_labels": False}
+PICK_BY = ("es_tune_auto",)
 
 
 @dataclass
@@ -41,6 +52,17 @@ class Row:
     extra_damage: list = field(default_factory=list)
     seeds: tuple = (0, 1, 2)
     wave: int = 1
+    moe: dict = field(default_factory=dict)      # the MoE options that differ from the default MoE
+    pick_from: tuple = ()                        # data_from: best_of rows (data known only after the pick)
+    pick_by: str = ""
+
+    @property
+    def train_args(self):
+        """The baselines.train options for this run's MoE options."""
+        out = []
+        for k, v in self.moe.items():
+            out.append("--moe-flaw-labels" if k == "flaw_labels" else f"--moe-{k}={v}")
+        return out
 
 
 def load(path=TABLE):
@@ -78,6 +100,19 @@ def read_table(path=TABLE):
             wave = int(e.get("wave", defaults.get("wave", 1)))
             if not seeds or len(set(seeds)) != len(seeds) or min(seeds) < 0:
                 raise ValueError(f"{path}: {where}: seeds must be distinct whole numbers from 0, not {list(seeds)}")
+            moe = dict(r.get("moe") or {})
+            for k, v in moe.items():
+                if k not in MOE_OPTIONS or v not in MOE_OPTIONS[k]:
+                    raise ValueError(f"{path}: {where}: moe option {k}: {v!r} isn't one the trainer has "
+                                     f"({ {k: list(v) for k, v in MOE_OPTIONS.items()} })")
+            if moe and r["model"] != "moe":
+                raise ValueError(f"{path}: {where}: moe options need model: moe")
+            if moe.get("gates") == "fixed" and (moe.get("flaw_labels") or "settings" in moe):
+                raise ValueError(f"{path}: {where}: fixed gates have no router, so no settings or flaw labels")
+            moe = {k: v for k, v in moe.items() if MOE_DEFAULTS[k] != v}
+            if "data_from" in e:
+                trained.append(_picked_row(path, e, str(row), r, moe, seeds, wave))
+                continue
             if not trains_on:
                 pretrained.append(Row(str(row), r["model"], pretrained=True, experiment=e))
                 continue
@@ -102,8 +137,51 @@ def read_table(path=TABLE):
                                [p for n in extra for p in data[n]["sets"]], EXTRA_MODES[tuple(extra_damage)],
                                optional=bool(e.get("optional")), extra_names=extra, experiment=e,
                                trains_on=trains_on, damage=damage, extra_damage=extra_damage, seeds=seeds,
-                               wave=wave))
+                               wave=wave, moe=moe))
+    known = {r.row: r for r in trained}
+    for r in trained:
+        for src in r.pick_from:
+            if src not in known or known[src].pick_from:
+                raise ValueError(f"{path}: run {r.row}: data_from row {src!r} isn't a trained run with its own data")
+            if known[src].wave >= r.wave:
+                raise ValueError(f"{path}: run {r.row}: must be in a later wave than {src} (it waits for its score)")
+    _first(t, known, path)
     return pretrained + trained
+
+
+def _first(t, runs, path):
+    """The table's first: as [(row, seed)] in run order, checked against the trained runs."""
+    out = []
+    for row, seeds in ((t.get("first") or {}).get("runs") or {}).items():
+        row = str(row)
+        if row not in runs:
+            raise ValueError(f"{path}: first: {row!r} isn't a trained run")
+        for s in seeds:
+            if int(s) not in runs[row].seeds:
+                raise ValueError(f"{path}: first: run {row} has no seed {s} (its seeds: {list(runs[row].seeds)})")
+            out.append((row, int(s)))
+    # run order: wave, then seed, then as listed (2d / 3d / 4d seed 0, then seed 1, ...; 8 and 9a after, wave 3)
+    order = {row: i for i, (row, _) in enumerate(out)}
+    return sorted(out, key=lambda rs: (runs[rs[0]].wave, rs[1], order[rs[0]]))
+
+
+def _picked_row(path, e, row, r, moe, seeds, wave):
+    """A run whose data is the best of other rows' (data_from)."""
+    where = f"run {row}"
+    src = e["data_from"]
+    for k in ("trains_on", "damage", "extra_damage"):
+        if k in e or k in r:
+            raise ValueError(f"{path}: {where}: data_from takes its data from the picked row, so no {k}")
+    best_of, by = [str(x) for x in src.get("best_of", [])], src.get("by", "es_tune_auto")
+    if len(best_of) < 2 or by not in PICK_BY:
+        raise ValueError(f"{path}: {where}: data_from needs best_of (2 or more rows) and by: one of {list(PICK_BY)}")
+    return Row(row, r["model"], "@pick", optional=bool(e.get("optional")), experiment=e, seeds=seeds, wave=wave,
+               moe=moe, pick_from=tuple(best_of), pick_by=by)
+
+
+def read_first(path=TABLE):
+    """The presentation set: [(row, seed)] in the order the plan runs them (checked: trained rows, their own seeds)."""
+    return _first(load(path), {r.row: r for r in read_table(path) if not r.pretrained}, path)
 
 
 def read_rules(path=TABLE):
@@ -120,10 +198,12 @@ def read_last(path=TABLE):
 def plan_lines(path=TABLE):
     """What scripts/baselines_plan.sh reads, one item per line:
         set <name> <paths joined by commas> [made_by_plan]
-        limit <model> <n> / apart <model> <model> / last <model>
+        limit <model> <n> / apart <model> <model> / last <model> / first <row> <seed>
         pretrained <row> <model>
         row <row> <model> <mode> <extra set names joined by commas, or -> <extra mode> <seeds joined by commas>
-            <wave> [optional]"""
+            <wave> <baselines.train options joined by commas, or -> [optional]
+    A data_from run's mode, sets and extra mode are @pick, @pick:<rows joined by +> and @pick: the plan fills them
+    in from python -m baselines.pick_best."""
     t, rows = load(path), read_table(path)
     out = []
     for name, d in t["data"].items():
@@ -132,12 +212,15 @@ def plan_lines(path=TABLE):
     out += [f"limit {m} {n}" for m, n in limits.items()]
     out += [f"apart {a} {b}" for a, b in apart]
     out += [f"last {m}" for m in read_last(path)]
+    out += [f"first {row} {seed}" for row, seed in read_first(path)]
     for r in rows:
         if r.pretrained:
             out.append(f"pretrained {r.row} {r.model}")
         else:
-            out.append(f"row {r.row} {r.model} {r.mode} {','.join(r.extra_names) or '-'} {r.extra_mode}"
-                       f" {','.join(map(str, r.seeds))} {r.wave}{' optional' if r.optional else ''}")
+            extra = f"@pick:{'+'.join(r.pick_from)}" if r.pick_from else (",".join(r.extra_names) or "-")
+            extra_mode = "@pick" if r.pick_from else r.extra_mode
+            out.append(f"row {r.row} {r.model} {r.mode} {extra} {extra_mode} {','.join(map(str, r.seeds))} {r.wave}"
+                       f" {','.join(r.train_args) or '-'}{' optional' if r.optional else ''}")
     return out
 
 
@@ -151,6 +234,16 @@ def overview(path=TABLE):
     def describe(r, pad):
         if r.pretrained:
             lines.append(f"{pad}trains on   nothing: ImageNet weights, tested as they are")
+            return
+        if r.model == "moe":
+            opts = {**MOE_DEFAULTS, **r.moe}
+            if opts["gates"] == "fixed":
+                opts["settings"] = "none"   # no router to read them
+            lines.append(f"{pad}MoE         gates {opts['gates']}, settings {opts['settings']}, flaw labels "
+                         f"{'on' if opts['flaw_labels'] else 'off'}")
+        if r.pick_from:
+            lines.append(f"{pad}trains on   the data of the best of {', '.join(r.pick_from)} (by {r.pick_by}; "
+                         "python -m baselines.pick_best)")
             return
         lines.append(f"{pad}damage      {' then '.join(r.damage) or 'none (clean)'} on Tiny; "
                      f"{' then '.join(r.extra_damage) or 'none'} on the extra sets")

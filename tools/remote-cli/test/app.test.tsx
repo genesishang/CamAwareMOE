@@ -1258,7 +1258,7 @@ test("Baselines → Run the plan: Everything + optional rows adds OPTIONAL=1", a
   assert.ok(launched()[0]?.remote.includes("env STEPS=train,manual OPTIONAL=1 JOBS=1 bash scripts/remote_baselines.sh"));
 });
 
-test("Experiments → MoE benchmarks says they're coming soon and runs nothing", async (t) => {
+test("Experiments → MoE benchmarks says they run with the baselines plan and runs nothing", async (t) => {
   const { runner, calls } = fakeRunner(true, baseRemote());
   const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);
   await tick();
@@ -1268,7 +1268,7 @@ test("Experiments → MoE benchmarks says they're coming soon and runs nothing",
   const before = calls.length;
   ui.stdin.write("7"); // MoE benchmarks
   await tick(200);
-  assert.match(ui.lastFrame()!, /coming soon/);
+  assert.match(ui.lastFrame()!, /run inside the baselines plan/);
   assert.ok(calls.slice(before).every((c) => !c.remote.includes("tmux new-session")));
 });
 
@@ -1323,6 +1323,7 @@ test("Baselines → Results rebuilds the table, copies it and lists failed steps
   await tick(300);
   const copy = calls.find((c) => c.cmd === "rsync");
   assert.ok(copy && copy.remote.includes("--include /baseline_results.md") && copy.remote.includes("data/runs/baselines/"));
+  assert.ok(copy.remote.includes("--include /moe_pick.json") && copy.remote.includes("--include /moe_pick.md"));
   assert.match(ui.lastFrame()!, /FAIL {2}train_flaws_s1/);
 });
 

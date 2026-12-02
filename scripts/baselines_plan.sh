@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# The experiment table (EXPERIMENT_CHOICES.md 12), everything but the MoE rows (2d, 3d, 4d, 8, 9: the MoE isn't built
-# yet). Each step logs to <data root>/runs/baselines/logs/<name>.log; if a step fails the next one still runs; the
+# The experiment table (EXPERIMENT_CHOICES.md 12, the MoE's rows 13). Each step logs to <data root>/runs/baselines/logs/<name>.log; if a step fails the next one still runs; the
 # table is rebuilt at the end. Needs the index: uv run python -m baselines.index (once). The remote UI's
 # Experiments → Tiny ImageNet baselines → Run the plan starts it in tmux (scripts/remote_baselines.sh).
 #
@@ -29,12 +28,22 @@
 #      7a-c   + the diffusion set, the same
 #      11     AugMix in place of our damage                              ResNet-50
 #      12     our damage, then AugMix
+#      2d-4d  the MoE (EXPERIMENT_CHOICES.md 13) on 2-4's data; also ES-test manual with the router reading the real
+#             settings (test_summary_manual_settings.json: an upper bound, never a result)
 #    Wave 2, clean mode (no damage on Tiny), seed 0 only:
 #      14a-c  real only                                                 ResNet-50 / ResNet-152 / MobileNetV3
 #      15a-c  + the GAN set
 #      16a-c  + the diffusion set
 #      19a-c  + the same 90k Tiny photos again, clean (a check: should match 14)
 #      20a-c  + row 5's 90k hand-damaged copies
+#      14d-16d  the MoE on 14-16's data
+#    The presentation set (the table's first: 2d / 3d / 4d seed by seed, then 8 and 9a seed 0; EXPERIMENT_CHOICES.md
+#    13.10) goes before all of the above and below; its ES-test manual tests come right after it.
+#    Wave 3, the MoE's ablations, 3 seeds, on the data of the best of 2d / 3d / 4d (mean ES-tune auto): once every
+#    seed of those is done, python -m baselines.pick_best picks it and writes why (runs/baselines/moe_pick.json, and
+#    moe_pick.md to paste into EXPERIMENT_CHOICES.md 13.8); until then they wait (and are listed at the end).
+#      8      fixed equal gates, no settings
+#      9a-c   no settings / settings dropout without KL / + hand flaw labels
 #    OPTIONAL=1 adds:
 #      10a-f  + one 30k part (a-c: GAN manual / auto / VizWiz look; d-f: the same from diffusion)   ResNet-50
 #      13b-c  AugMix in place of our damage                              ResNet-152 / MobileNetV3
@@ -45,7 +54,7 @@
 #    not counted as a failure; run the plan again once they're made.
 # 4. The table (python -m baselines.collect).
 # Runs at once: up to JOBS (default 4) in total, within the table's limit and apart lines (GPU memory): one
-# ResNet-152 at a time and never next to a ResNet-50, up to 2 ResNet-50s, up to 4 MobileNets. Runs are independent
+# ResNet-152 at a time and never next to a ResNet-50 or an MoE, up to 2 ResNet-50s, 2 MoEs, up to 4 MobileNets. Runs are independent
 # (own seed, own folder), so the results are the same as one at a time. Within each seed the runs go model by model
 # (the order of the limit lines); the models on the table's last line (ResNet-152) go after all the others, required
 # rows then optional ones (it then runs one at a time, next to nothing). Whatever fits starts; a run that has to wait holds back later runs of its model
@@ -83,17 +92,19 @@ command -v caffeinate > /dev/null && AWAKE=(caffeinate -i -s)
 # Failed and waiting steps, one per line: files, because parallel models run in subshells.
 FAILED="$LOGS/.failed.$$"
 WAITING="$LOGS/.waiting.$$"
+WAIT_PICK="$LOGS/.wait_pick.$$"
 : > "$FAILED"
 : > "$WAITING"
-trap 'rm -f "$FAILED" "$WAITING"' EXIT
+: > "$WAIT_PICK"
+trap 'rm -f "$FAILED" "$WAITING" "$WAIT_PICK"' EXIT
 
 # The rows and the sets they train on: configs/baselines/experiments.yaml, read through python -m baselines.table
 # --plan (python -m baselines.progress reads it too; python -m baselines.table alone prints a readable overview).
 TABLE="${TABLE:-configs/baselines/experiments.yaml}"
 PLAN_LINES=$("${PY[@]}" -m baselines.table --plan --table "$TABLE") || { echo "Couldn't read $TABLE"; exit 2; }
 PRETRAINED=()   # "row model"
-REQUIRED=()     # "row model mode extra-sets extra-damage", the sets as paths under the data root (seeds: SEEDS_<row>,
-                # wave: WAVE_<row>)
+REQUIRED=()     # "row model mode extra-sets extra-damage train-options", the sets as paths under the data root (seeds:
+                # SEEDS_<row>, wave: WAVE_<row>); a data_from row has @pick fields until baselines.pick_best fills them
 OPTIONAL_ROWS=()
 HAND_ROWS=()    # rows that train on the set the plan makes itself (made_by_plan: the hand-damaged copies)
 HAND=""         # its path
@@ -101,6 +112,7 @@ HAND_SET=""     # its name
 LIMIT_ORDER=()  # models with a limit line, in order: the order the runs go in within each seed
 APART=()        # "model model" pairs never run together
 LAST=()         # models run after every other run
+FIRST=()        # "row seed": the presentation set (EXPERIMENT_CHOICES.md 13.10), run before everything else
 set_paths() {  # set names joined by commas (or -) -> their paths joined by commas
     [ "$1" = "-" ] && { echo "-"; return; }
     local name var out=""
@@ -112,19 +124,20 @@ set_paths() {  # set names joined by commas (or -) -> their paths joined by comm
     done
     echo "$out"
 }
-while read -r kind a b c d e f g h _; do
+while read -r kind a b c d e f g h i _; do
     case "$kind" in
         set) printf -v "SET_$a" '%s' "$b"; [ "${c:-}" = made_by_plan ] && { HAND="$b"; HAND_SET="$a"; } ;;
         pretrained) PRETRAINED+=("$a $b") ;;
         limit) printf -v "LIMIT_$a" '%s' "$b"; LIMIT_ORDER+=("$a") ;;
         apart) APART+=("$a $b") ;;
         last) LAST+=("$a") ;;
+        first) FIRST+=("$a $b") ;;
         row)
-            extra=$(set_paths "$d") || exit 2
+            case "$d" in @pick:*) extra="$d" ;; *) extra=$(set_paths "$d") || exit 2 ;; esac
             printf -v "SEEDS_$a" '%s' "${f//,/ }"
             printf -v "WAVE_$a" '%s' "$g"
             [ -n "$HAND_SET" ] && case ",$d," in *",$HAND_SET,"*) HAND_ROWS+=("$a") ;; esac
-            if [ "${h:-}" = optional ]; then OPTIONAL_ROWS+=("$a $b $c $extra $e"); else REQUIRED+=("$a $b $c $extra $e"); fi ;;
+            if [ "${i:-}" = optional ]; then OPTIONAL_ROWS+=("$a $b $c $extra $e $h"); else REQUIRED+=("$a $b $c $extra $e $h"); fi ;;
         '') ;;
         *) echo "$TABLE: unknown line '$kind $a ...'"; exit 2 ;;
     esac
@@ -188,11 +201,23 @@ missing_sets() {  # comma-separated sets: those not finished yet
     echo "${out[*]+"${out[*]}"}"
 }
 
-model() {  # row model mode extra extra-mode seed: everything for one run, in order (a failed training skips its tests)
-    # Returns 75 when a step ran out of GPU memory and OOM_RETRY is set: the scheduler runs it again alone.
-    local row="$1" arch="$2" mode="$3" extra="$4" extra_mode="$5" seed="$6"
+upper_bound() {  # model train-options: does the run get the settings upper bound (an MoE whose router reads them)?
+    [ "$1" = moe ] || return 1
+    case ",$2," in *",--moe-gates=fixed,"*|*",--moe-settings=none,"*) return 1 ;; esac
+    return 0
+}
+
+model() {  # row model mode extra extra-mode train-options seed [part]: everything for one run, in order (a failed
+    # training skips its tests). part: all (default), train (training and its test only) or manual (the ES-test manual
+    # tests only: the presentation set's, run after all of it). Returns 75 when a step ran out of GPU memory and
+    # OOM_RETRY is set: the scheduler runs it again alone.
+    local row="$1" arch="$2" mode="$3" extra="$4" extra_mode="$5" opts="$6" seed="$7" part="${8:-all}"
     local run="$RUNS/exp${row}_${arch}_s${seed}" tag="${row}_s${seed}"
     local args=(--experiment "$row" --model "$arch" --mode "$mode" --seed "$seed" --workers "$WORKERS")
+    if [ "$opts" != "-" ]; then
+        IFS=, read -r -a more <<< "$opts"
+        args+=("${more[@]}")
+    fi
     if [ "$extra" != "-" ]; then
         args+=(--extra "$extra" --extra-mode "$extra_mode")
         if wants train && [ ! -f "$run/summary.json" ] && selected "train_$tag"; then
@@ -206,30 +231,76 @@ model() {  # row model mode extra extra-mode seed: everything for one run, in or
         fi
     fi
     local rc=0
-    if wants train; then
+    if wants train && [ "$part" != manual ]; then
         step "train_$tag" "$run/summary.json" "${PY[@]}" -m baselines.train "${args[@]}" || return $?
         step "test_$tag" "$run/test_summary.json" \
             "${PY[@]}" -m baselines.test --checkpoint "$run/best.pt" --tests "$TESTS" --workers "$WORKERS" || rc=$?
         [ "$rc" -eq 75 ] && return 75
     fi
-    if wants manual && [ -f "$run/best.pt" ]; then
+    if wants manual && [ "$part" != train ] && [ -f "$run/best.pt" ]; then
         step "manual_$tag" "$run/test_summary_manual.json" \
             "${PY[@]}" -m baselines.test --checkpoint "$run/best.pt" --tests es_test_manual --tag manual --workers "$WORKERS" \
             || return $?
+        if upper_bound "$arch" "$opts"; then
+            step "upper_$tag" "$run/test_summary_manual_settings.json" \
+                "${PY[@]}" -m baselines.test --checkpoint "$run/best.pt" --tests es_test_manual_settings \
+                --tag manual_settings --workers "$WORKERS" || return $?
+        fi
     fi
 }
 
-has_work() {  # row model extra seed: would model() start a step? (if not, it only prints SKIP / WAIT lines)
-    local run="$RUNS/exp${1}_${2}_s${4}" tag="${1}_s${4}" force="${FORCE:-}"
-    if wants train; then
+has_work() {  # row model extra seed train-options [part]: would model() start a step? (if not, it only prints SKIP /
+    # WAIT lines)
+    local run="$RUNS/exp${1}_${2}_s${4}" tag="${1}_s${4}" force="${FORCE:-}" part="${6:-all}"
+    if wants train && [ "$part" != manual ]; then
         if selected "train_$tag" && { [ -n "$force" ] || [ ! -f "$run/summary.json" ]; }; then
             [ "$3" != "-" ] && [ ! -f "$run/summary.json" ] && [ -n "$(missing_sets "$3")" ] && return 1
             return 0
         fi
         selected "test_$tag" && { [ -n "$force" ] || [ ! -f "$run/test_summary.json" ]; } && return 0
     fi
+    [ "$part" = train ] && return 1
     wants manual && [ -f "$run/best.pt" ] && selected "manual_$tag" &&
         { [ -n "$force" ] || [ ! -f "$run/test_summary_manual.json" ]; } && return 0
+    wants manual && [ -f "$run/best.pt" ] && upper_bound "$2" "$5" && selected "upper_$tag" &&
+        { [ -n "$force" ] || [ ! -f "$run/test_summary_manual_settings.json" ]; } && return 0
+    return 1
+}
+
+# ---- rows 8 / 9 (data_from): their data is the best of other rows', picked once those are all finished
+PICKED=()   # "candidates mode extra-paths extra-mode picked-row", or "candidates -" when there's no pick
+picked_data() {  # candidates (a+b+c): sets PICK to "mode extra-paths extra-mode row", or to "" if there's no pick
+    local entry line rc=0 mode sets emode row paths
+    PICK=""
+    for entry in ${PICKED[@]+"${PICKED[@]}"}; do
+        case "$entry" in "$1 "*) PICK="${entry#"$1 "}"; [ "$PICK" = "-" ] && PICK=""; return ;; esac
+    done
+    line=$("${PY[@]}" -m baselines.pick_best --from "${1//+/,}" --runs "$RUNS" --table "$TABLE" --plan 2>> "$LOGS/pick_moe.log" | tail -1) || rc=$?
+    if [ "$rc" -ne 0 ] || [ -z "$line" ]; then
+        PICKED+=("$1 -")
+        echo "[$(stamp)] NO PICK of ${1//+/, } yet: not all finished (see $LOGS/pick_moe.log)"
+        return
+    fi
+    read -r mode sets emode row <<< "$line"
+    paths=$(set_paths "$sets") || exit 2
+    PICK="$mode $paths $emode $row"
+    PICKED+=("$1 $PICK")
+    echo "[$(stamp)] PICK  $row's data for the rows that take the best of ${1//+/, } ($RUNS/moe_pick.json says why)"
+}
+training_ahead() {  # row seed: is that run's training still queued or running? (its deferred manual tests wait)
+    local item f
+    for item in ${PENDING[@]+"${PENDING[@]}"} ${R_ITEMS[@]+"${R_ITEMS[@]}"}; do
+        read -r -a f <<< "$item"
+        [ "${f[0]}" = "$1" ] && [ "${f[6]}" = "$2" ] && [ "${f[7]}" != manual ] && return 0
+    done
+    return 1
+}
+waits_for() {  # candidates (a+b+c): is a run of one of them still queued or running?
+    local item row
+    for item in ${PENDING[@]+"${PENDING[@]}"} ${R_ITEMS[@]+"${R_ITEMS[@]}"}; do
+        read -r row _ <<< "$item"
+        case "+$1+" in *"+$row+"*) return 0 ;; esac
+    done
     return 1
 }
 
@@ -313,8 +384,9 @@ fi
 # Wave by wave; within a wave seed 0 of every row, then seed 1, then seed 2 (each row only its own seeds); the
 # optional rows after all of those. Within a seed, model by model in the order of the table's limit lines (models
 # without one last), rows in table order. All of that first for every model but the table's last ones, then again
-# for those. A queue item is "row model mode extra extra-mode seed alone" (alone = 1: an out-of-memory retry, run
-# with nothing else).
+# for those. The presentation set (the table's first lines) goes before all of it: its training and tests, then its
+# ES-test manual tests. A queue item is "row model mode extra extra-mode train-options seed part alone" (part: all,
+# train or manual, see model(); alone = 1: an out-of-memory retry, run with nothing else).
 by_model() {  # rows...: the same rows, grouped by model
     local m e row arch seen=" "
     for m in ${LIMIT_ORDER[@]+"${LIMIT_ORDER[@]}"}; do
@@ -343,11 +415,29 @@ add_runs() {  # first|last rows...: queue the rows' runs of the models that go f
                 [ "$(wave_of "$row")" = "$wave" ] || continue
                 case " $(seeds_of "$row") " in *" $seed "*) ;; *) continue ;; esac
                 if is_last "$arch"; then [ "$part" = last ] || continue; else [ "$part" = first ] || continue; fi
-                PENDING+=("$e $seed 0")
+                in_first "$row" "$seed" && continue   # queued already, at the front
+                PENDING+=("$e $seed all 0")
             done < <(by_model "$@")
         done
     done
 }
+in_first() {  # row seed: is it in the presentation set?
+    local fs
+    for fs in ${FIRST[@]+"${FIRST[@]}"}; do [ "$fs" = "$1 $2" ] && return 0; done
+    return 1
+}
+row_entry() {  # row: its "row model mode extra extra-mode train-options" among the rows this plan runs
+    local e r
+    for e in "${EXPERIMENTS[@]}"; do read -r r _ <<< "$e"; [ "$r" = "$1" ] && { echo "$e"; return; }; done
+}
+# The presentation set first (training and test), then its ES-test manual tests, then everything else.
+for part in train manual; do
+    for fs in ${FIRST[@]+"${FIRST[@]}"}; do
+        read -r frow fseed <<< "$fs"
+        e=$(row_entry "$frow")
+        [ -n "$e" ] && PENDING+=("$e $fseed $part 0")
+    done
+done
 for part in first last; do
     add_runs "$part" "${REQUIRED[@]}"
     [ -n "${OPTIONAL:-}" ] && add_runs "$part" ${OPTIONAL_ROWS[@]+"${OPTIONAL_ROWS[@]}"}
@@ -361,18 +451,42 @@ while [ ${#PENDING[@]} -gt 0 ] || [ ${#R_PIDS[@]} -gt 0 ]; do
     reap
     STARTED=""
     held=" "      # models held back by an earlier waiting run
+    pick_held=" " # models whose slots are kept for a run waiting for its pick (its manual tests may still go)
     frozen=""     # an alone retry is waiting for the GPU to empty: nothing after it starts
     rest=()
     for item in ${PENDING[@]+"${PENDING[@]}"}; do
         # shellcheck disable=SC2086
         set -- $item
-        row="$1" arch="$2" extra="$4" seed="$6" alone="$7"
-        if ! has_work "$row" "$arch" "$extra" "$seed"; then
-            model "$1" "$2" "$3" "$4" "$5" "$6"   # only SKIP / WAIT lines
+        if [ "${4#@pick:}" != "$4" ]; then   # a data_from row: wait for its candidates, then take the pick's data
+            cands="${4#@pick:}"
+            sel=""
+            for kind in train test manual upper; do selected "${kind}_${1}_s$7" && sel=1; done
+            [ -n "$sel" ] || continue   # ONLY leaves this run out
+            if waits_for "$cands"; then rest+=("$item"); pick_held="$pick_held$2 "; continue; fi
+            picked_data "$cands"
+            if [ -z "$PICK" ]; then
+                echo "[$(stamp)] WAIT  train_${1}_s$7: no pick of ${cands//+/, } yet (they aren't all finished)"
+                echo "train_${1}_s$7" >> "$WAIT_PICK"
+                continue
+            fi
+            read -r pmode ppaths pemode prow <<< "$PICK"
+            popts="--data-from=$prow"
+            [ "$6" != "-" ] && popts="$6,$popts"
+            item="$1 $2 $pmode $ppaths $pemode $popts $7 $8 $9"
+            # shellcheck disable=SC2086
+            set -- $item
+        fi
+        row="$1" arch="$2" extra="$4" opts="$6" seed="$7" part="$8" alone="$9"
+        if [ "$part" = manual ] && training_ahead "$row" "$seed"; then
+            rest+=("$item")   # the presentation set's manual tests: once that run has trained
+        elif ! has_work "$row" "$arch" "$extra" "$seed" "$opts" "$part"; then
+            model "$1" "$2" "$3" "$4" "$5" "$6" "$7" "$8"   # only SKIP / WAIT lines
+        elif [ "$part" != manual ] && case "$pick_held" in *" $arch "*) true ;; *) false ;; esac; then
+            rest+=("$item")   # a slot kept for a presentation run waiting for its pick
         elif [ -z "$frozen" ] && fits "$arch" "$alone" "$held"; then
             retry=1
             [ "$alone" = 1 ] && retry=""
-            ( OOM_RETRY="$retry" model "$1" "$2" "$3" "$4" "$5" "$6" ) &
+            ( OOM_RETRY="$retry" model "$1" "$2" "$3" "$4" "$5" "$6" "$7" "$8" ) &
             R_PIDS+=("$!"); R_MODELS+=("$arch"); R_ALONE+=("$alone"); R_ITEMS+=("$item")
             STARTED=1
         else
@@ -390,7 +504,10 @@ wait
 
 failed=$(tr '\n' ' ' < "$FAILED")
 waiting=$(tr '\n' ' ' < "$WAITING")
+wait_pick=$(tr '\n' ' ' < "$WAIT_PICK")
 [ -n "$waiting" ] && echo "[$(stamp)] Waiting for their sets (run the plan again once they're made): $waiting"
+[ -n "$wait_pick" ] && echo "[$(stamp)] Waiting for the pick of their data (run the plan again once every seed of" \
+    "the rows they pick from is done): $wait_pick"
 if [ -z "$failed" ]; then
     echo "[$(stamp)] ALL DONE, no failures. Table: $RUNS/baseline_results.md"
 else

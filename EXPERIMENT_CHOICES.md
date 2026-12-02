@@ -46,6 +46,7 @@ Status values: **done** (in the code), **approved, in progress** (agreed, being 
   the baseline fair.
 - **Status:** planned. Not implemented.
 - **Where:** `src/camawaremoe/models/__init__.py` (Planned section).
+- **Superseded (2026-12-02) by 13:** 4 experts with a top-2 blend, built in `baselines/`.
 
 ### 1.4 Camera settings are predicted, never read
 - **Decision:** At test time, the router gets camera settings (ISO, shutter, exposure) only as
@@ -53,6 +54,8 @@ Status values: **done** (in the code), **approved, in progress** (agreed, being 
   supervision during training only.
 - **Why:** VizWiz images have no EXIF data (confirmed 2026-11-27), so test photos carry no metadata.
 - **Status:** decided (2026-11-27).
+- **Extended (2026-12-02) by 13.4:** settings may be read during training as the MoE router's input; every test
+  score still uses none (f = 0). The one exception is a labelled upper-bound column, never a result.
 
 ---
 
@@ -884,19 +887,21 @@ photos as its twin. `scripts/baselines_plan.sh` runs every row but the MoE ones;
 
 **The rows are in `configs/baselines/experiments.yaml`** (12.7): each experiment's question, its runs, what they train
 on (by dataset name), the damage, and what to compare with; `python -m baselines.table` prints them with every
-synthetic set traced to its generator and what that was trained on. The MoE rows aren't in it until the MoE is built:
+synthetic set traced to its generator and what that was trained on. The MoE rows are in it since 2026-12-02 (13.6):
 
 | # | Model | Trained on | Question |
 |---|---|---|---|
 | 2d / 3d / 4d | MoE | the same as 2a / 3a / 4a | MoE scores 1-3: against the a / b / c models trained on the same data |
+| 14d / 15d / 16d | MoE | the same as 14 / 15 / 16 (clean) | Does the MoE help without our damage? |
 | 8 | MoE, fixed equal gates | data of the best of 2d / 3d / 4d | Does the router matter? |
-| 9 | MoE without quality labels | the same, flaw and camera labels removed | Do the camera metadata matter? |
+| 9a / 9b / 9c | MoE without settings / with settings dropout / + hand flaw labels | the same | What do the settings and hand labels add? |
 
 ### 12.1 The MoE trains next to the baselines on the same data
 - **Decision:** the MoE runs are 2d, 3d and 4d, in the baselines' rows, not rows of their own: each MoE score
   compares with the a / b / c models trained on exactly the same data. Rows 8 and 9 use the best of the three.
 - **Status:** coming soon. The MoE isn't built; the remote UI has **Experiments → MoE benchmarks** as a
   placeholder, and the plan leaves those rows out.
+- **Update (2026-12-02):** built and in the plan (section 13). Row 9 became 9a-c, and 14d-16d were added.
 
 ### 12.2 The ES training photos are manual and auto
 - **Decision:** `baselines.train` now trains on the ES training scenes' auto-exposure photos too (`--es-captures
@@ -1011,3 +1016,167 @@ synthetic set traced to its generator and what that was trained on. The MoE rows
 - **Where:** `configs/baselines/experiments.yaml`, `baselines/table.py` (`seeds`, `wave`, `read_last`, `[] -> clean`),
   `scripts/baselines_plan.sh` (`add_runs`, `SEEDS_<row>`, `WAVE_<row>`, `LAST`), `baselines/progress.py` (each row's own
   seeds, `eta_seconds(..., last)`), `tools/remote-cli/src/actions.ts`, `README.md`, `tests/test_baselines.py`.
+
+---
+
+## 13. MoE architecture and decisions (2026-12-02)
+
+The camera-aware mixture of experts, as agreed on 2026-12-01 and 2026-12-02. It supersedes 1.3 (shape and where
+it lives) and extends 1.4 (settings may be read during training). Code: `baselines/moe.py`.
+
+### 13.1 Where it lives: in `baselines/`, next to the baselines
+- **Decision:** the MoE is built in `baselines/` (Tiny ImageNet's 200 classes, VizWiz scored on the 55 shared), with
+  the baselines' trainer, data, splits, epochs, schedule and best-epoch rule (ES-tune auto). It runs in the experiment
+  table's rows (12.1), not in `src/camawaremoe/models/` as 1.3 planned.
+- **Why:** each MoE score must compare with the a / b / c models trained on exactly the same data, in the same label
+  space. The `camawaremoe` package predicts the 200 VizWiz classes, so its numbers wouldn't line up.
+- **Supersedes:** 1.3's "Where" (`src/camawaremoe/models/`).
+
+### 13.2 Shape: shared trunk, 4 experts, top-2 blend
+- **Decision:**
+  - **Trunk:** ResNet-50 stem to layer3, ImageNet weights, shared.
+  - **Experts:** 4, each a copy of ResNet-50's layer4 plus a new 2048 → 200 layer.
+  - **Router:** [pooled layer3 features (1024) ; settings embedding (64)] → MLP (256) → softmax over the 4 experts.
+  - **Blend:** keep the top 2, rescale their weights to sum to 1. Final logits = w1 · logits1 + w2 · logits2. Each
+    image runs only its 2 experts.
+  - **Size:** 70.3M parameters; per image the trunk plus 2 of the 4 layer4s run, about 4.9 GFLOPs (ResNet-50 4.1,
+    ResNet-152 11.5). The b runs (ResNet-152, 60M) stay the size check.
+- **Why 4, not one per flaw (7):** 7 full layer4s would be about 113M parameters, far beyond ResNet-152, and the
+  "close to one ResNet-50" argument of 1.3 would fail.
+- **Rejected:** a weighted sum over all experts at test (dense compute); combining probabilities instead of logits;
+  hard top-1 at test (training and test use the same top-2 rule).
+
+### 13.3 The experts start apart: a small random nudge
+- **Decision:** every expert's layer4 starts from ImageNet's, plus seeded Gaussian noise scaled to each weight
+  tensor's own spread (σ = 0.01, `--moe-nudge`). BatchNorm statistics are left alone.
+- **Why:** identical starting experts give the router no reason to tell them apart, so they can stay copies.
+- **Rejected:** noisy gating (noise on the router's scores during training).
+
+### 13.4 Camera settings: a gated embedding with a learned "missing" vector
+- **Decision:** e = f · MLP(s) + (1 − f) · m.
+  - s = (log2 ISO, log2 shutter in s, log2 f-number), standardised with ImageNet-ES's own settings grid (fixed numbers).
+  - f = 1 when the photo's settings are known and used, else 0.
+  - m is a trainable vector.
+  - NaN settings are zeroed before the MLP, so nothing leaks when f = 0.
+- **Photos with settings:** ImageNet-ES manual photos; Tiny photos that got the camera sim; the synthetic ES-style parts
+  (p0, `mode: param_control` in their `metadata.jsonl`, now read by `extra_table`). Auto-exposure photos, the
+  VizWiz-look parts and everything else: f = 0.
+- **Test time (1.4 still holds):** every reported score is f = 0 (`model(x)`): VizWiz has no EXIF, so the router never
+  sees settings at test.
+- **Upper bound:** for MoEs whose router reads settings, ES-test manual is also scored with f = 1 and the real settings
+  (`test_summary_manual_settings.json`, the collect table's "ES-test manual, with settings (upper bound, MoE)" column).
+  It is labelled as the teacher pass, an upper bound, never a result, and never used to pick an epoch or data.
+- **The 2026-11-29 note in 3.9** ("Dropped from the branch: `meta.with_dropout` ... conflicts with 1.4") was a record of
+  a branch feature left out of the GAN merge, not a ruling on the MoE. Settings as a router input are brought in here on
+  purpose, for training only. That note is left as it is.
+
+### 13.5 Training: teacher and student passes with KL
+- **Decision:** the default MoE (`--moe-settings kl`):
+  - **Student (f = 0):** every image; CE (label smoothing 0.1, like the baselines).
+  - **Teacher (f = 1):** only photos with settings; CE as well.
+  - **KL:** KL(teacher ‖ student) on the class outputs + λ · KL on the gates (λ = 1, `--moe-kl-gate-weight`), the
+    teacher detached. The gate KL is measured on the full 4-way softmax, before the top-2 cut (zeros after the cut
+    would make it unstable).
+  - **Load balancing:** Switch Transformer style, weight 0.01 (`--moe-balance-weight`).
+  - **No flaw labels:** the experts learn on their own.
+  - **Learning rates:** trunk and the experts' layer4 2e-4; new parts (expert heads, router, settings MLP, m) 1e-3.
+  - The teacher reuses the trunk's features, so its extra cost is the router and 2 experts on that subset.
+- **Why two passes:** the f = 0 path, the one every test uses, trains on 100% of the photos with settings, and learns
+  to route like the teacher that sees them.
+- **Rejected:** 50% settings dropout as the default: the f = 0 path would see only half of them, with nothing telling
+  it what the settings would have changed. It stays as ablation 9b.
+- **Logged per epoch** (`history.json`): the loss terms, each expert's share of the top-2 slots, and for each group of
+  training images (each flaw, ES manual / auto, synthetic) how often each expert was the top choice. That shows whether
+  the experts specialised without using any flaw label.
+
+### 13.6 The rows
+| Row | MoE | Trains on | Seeds | Question |
+|---|---|---|---|---|
+| 2d / 3d / 4d | default | the same as 2a / 3a / 4a | 3 | MoE scores 1-3: against the a / b / c models on the same data |
+| 14d / 15d / 16d | default | the same as 14 / 15 / 16 (clean mode) | 0 (wave 2) | Does the MoE help without our damage? |
+| 8 | fixed gates: all 4 experts at 1/4, no router, no settings | best of 2d / 3d / 4d | 3 (wave 3) | Does the router matter, or is it averaging 4 heads? |
+| 9a | no settings: f = 0 always, one pass, no KL | the same | 3 (wave 3) | Do camera settings help the router? |
+| 9b | 50% settings dropout, one pass, no KL | the same | 3 (wave 3) | Does the two-pass KL beat the simple trick? |
+| 9c | default + hand flaw labels | the same | 3 (wave 3) | Do hand labels for the router help? |
+
+- **9c's hand labels:** a router CE (weight 0.1, `--moe-flaw-weight`) to a fixed expert per named flaw: clean → e0,
+  dark / bright → e1 (light), blur → e2, framing / rotation / obscured → e3 (geometry). Only images with a named flaw of
+  ours: Tiny's damage, and the geometric flaws added to synthetic images. ES photos, camera-sim shots and plain synthetic
+  images get no label (their settings reach the router through e).
+- **Why 9c adds labels instead of removing them:** the default MoE learns its experts on its own (decided 2026-12-01),
+  so the hand-labelled run is the separate experiment. It also keeps the default meaning the same in the clean rows
+  14d-16d, where Tiny has no flaws to label.
+- **Earlier row 9** ("MoE without quality labels", 12) is replaced by 9a-c.
+
+### 13.7 Picking the data for rows 8 and 9
+- **Decision:** once every seed of 2d, 3d and 4d is done, `python -m baselines.pick_best` reads each run's full
+  ES-tune auto score (`summary.json`, with best.pt) and picks the row with the best mean over its seeds. A tie goes to
+  the row named first. Rows 8 and 9a-c then train on that row's data. The plan runs it itself (wave 3).
+- **Why ES-tune auto:** it's the validation set every run already uses to pick its epoch. The test sets are never
+  looked at.
+- **Traceability:**
+  - `runs/baselines/moe_pick.json`: every seed's score, the means, the pick, the reason, the data and when.
+  - `runs/baselines/moe_pick.md`: the same as a dated entry for the pick log (13.8). The remote UI's **Tiny ImageNet
+    baselines → Results** copies both files back to the Mac with the results table and shows the entry.
+  - Each run of rows 8 / 9 has `data_from` in its `config.json`.
+  - A pick that changes (e.g. a re-run changes a score) keeps the old one under `previous` and warns that runs
+    trained on it need redoing.
+  - The progress board shows the pick and its reason.
+- **Until then:** rows 8 / 9 wait and are listed at the end of the plan ("Waiting for the pick of their data").
+
+### 13.8 Pick log
+The pick for rows 8 / 9a-c, from `moe_pick.md` (copied to the Mac by **Baselines → Results**) once
+`baselines.pick_best` has made it:
+
+- *Not picked yet: 2d / 3d / 4d haven't run.*
+
+### 13.9 Defaults and where they live
+- **Defaults:** nudge σ 0.01; settings embedding 64; router hidden 256; λ (gate KL) 1; KL temperature 1; load balancing
+  0.01; flaw-label weight 0.1 (9c); two MoEs on the GPU at a time, never next to a ResNet-152 (`gpu:` in the table;
+  one at a time until 13.10).
+- **Status:** done in code (2026-12-02), tested on fake data, not run yet.
+- **Where:**
+  - `baselines/moe.py` (model, `moe_loss`, routing statistics), `baselines/models.py` (`build_model("moe")`).
+  - `baselines/train.py` (`--model moe`, `--moe-*`, `--data-from`), `baselines/data.py` (`camera_columns`; settings of
+    the synthetic sets into `info`), `baselines/evaluate.py` (`with_settings`), `baselines/test.py`
+    (`es_test_manual_settings`), `baselines/collect.py` (MoE variants, the upper-bound column).
+  - `baselines/pick_best.py`, `baselines/table.py` (`moe:` options, `data_from`), `configs/baselines/experiments.yaml`.
+  - `scripts/baselines_plan.sh` (MoE options, wave 3 and the pick, the `upper_` step), `baselines/progress.py`.
+  - `tools/remote-cli/src/actions.ts` (Experiments → MoE benchmarks; Baselines → Results copies the pick back),
+    `tests/test_baselines.py`.
+
+### 13.10 Run order: the presentation set first (2026-12-02)
+- **Decision:** with the baselines done, only the 24 MoE runs are left. The table's `first:` list names the 11 runs
+  the presentation needs. The plan runs them before everything else, in this order:
+  1. **2d / 3d / 4d, seed by seed:** seed 0 of all three (a full 3-way comparison as early as possible), then seed 1,
+     then seed 2. These complete the headline and make the pick (13.7) possible.
+  2. **8 and 9a, seed 0,** once the pick is made.
+  3. **Their ES-test manual tests** (and upper bounds, 2d / 3d / 4d only).
+  4. **Everything else** (below).
+- **Why these 11:** the presentation's claim is "a camera-aware MoE beats the same-size baselines trained on the same
+  data, and its camera-aware parts are why".
+  - 2d / 3d / 4d are the MoE scores 1-3 against the a / b / c baselines on real, GAN and diffusion data.
+  - 8 (fixed gates) answers "is it just an ensemble of 4 heads?".
+  - 9a (no settings) shows the settings router + KL helps: without it "camera-aware" is only a name.
+  - The upper bound on 2d / 3d / 4d shows how much more real settings would give.
+  - One seed is enough for a presentation's ablations.
+- **Later, after the presentation** (they run in the same plan, after the 11):
+  - seeds 1 and 2 of 8 and 9a: spread over seeds for the write-up
+  - 9b (settings dropout, no KL): a method detail, KL against a simpler trick
+  - 9c (+ hand flaw labels): a follow-up question
+  - 14d / 15d / 16d (clean mode): a side question, whether the MoE helps without our damage
+  - ES-test manual for 8 / 9a seed 0: the ablations are judged on ES-test auto and VizWiz
+- **How:**
+  - **Pick kept by the full rule:** 8 and 9a still wait for the 3-seed pick. Picking on seed 0 alone was rejected:
+    a pick that changed later would mean redoing the ablation runs and undercut the slide.
+  - **The MoE slots are held** while 8 s0 / 9a s0 wait for the pick, so a later run can't take them. Deferred manual
+    tests may still use an idle slot meanwhile.
+  - **Manual tests deferred:** a presentation run trains and runs its test (ES-test auto, VizWiz); its ES-test manual
+    tests (54,000 photos each) and upper bound come after all 11.
+  - **Two MoEs at a time** (`moe: 2`), since nothing else needs the GPU now. A run that still runs out of memory is
+    retried alone.
+- **Board:** presentation rows are marked `*`; the header gives their own count and ETA.
+- **Status:** done in code (2026-12-02), not run yet.
+- **Where:** `configs/baselines/experiments.yaml` (`first:`, `gpu: limits`), `baselines/table.py` (`read_first`),
+  `scripts/baselines_plan.sh` (`FIRST`, the queue's `part`, `pick_held`, `training_ahead`), `baselines/progress.py`,
+  `tests/test_baselines.py`.

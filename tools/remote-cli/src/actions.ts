@@ -1012,10 +1012,12 @@ export const BASELINE_PARTS: Choice[] = [
   { label: "ES-test manual only", value: "STEPS=manual", hint: "for the models already trained" },
 ];
 
-/** Experiments → MoE benchmarks, until the MoE is built. */
-export const MOE_COMING_SOON = "MoE benchmarks: coming soon. The MoE trains next to the baselines on the same data: " +
-  "2d (real only), 3d (+ GAN set), 4d (+ diffusion set), then 8 (fixed equal gates) and 9 (no quality labels) on the " +
-  "best of those. Nothing to run yet: the MoE model isn't built.";
+/** Experiments → MoE benchmarks: where the MoE's rows run (EXPERIMENT_CHOICES.md 13). */
+export const MOE_INFO = "MoE benchmarks run inside the baselines plan (Tiny ImageNet baselines → Run the plan), next to " +
+  "the baselines on the same data: 2d (real only), 3d (+ GAN set), 4d (+ diffusion set), and 14d-16d in clean mode. " +
+  "Once every seed of 2d / 3d / 4d is done, the plan picks the best of them by mean ES-tune auto " +
+  "(runs/baselines/moe_pick.json says which and why) and trains the ablations on that data: 8 (fixed equal gates), " +
+  "9a (no settings), 9b (settings dropout, no KL), 9c (+ hand flaw labels). Tiny ImageNet baselines → Progress shows them.";
 
 /** Baselines → Run the plan: scripts/remote_baselines.sh (the plan, resumable) in tmux 'baselines', then attach. */
 async function startBaselines(ctx: Ctx, j: Jobs): Promise<void> {
@@ -1065,10 +1067,13 @@ async function startBaselines(ctx: Ctx, j: Jobs): Promise<void> {
   await attachWindow(ctx, BASE_SESSION, "the baselines plan");
 }
 
-/** Where Baselines → Results copies these from <data root>/runs/baselines/ on the remote. */
-export const BASELINE_RESULT_FILES = ["/baseline_results.md", "/baseline_results.csv", "/baseline_runs.csv"];
+/** Where Baselines → Results copies these from <data root>/runs/baselines/ on the remote: the table, and the MoE's
+ * pick of rows 8 / 9's data once baselines.pick_best has made it (EXPERIMENT_CHOICES.md 13.7). */
+export const BASELINE_RESULT_FILES = ["/baseline_results.md", "/baseline_results.csv", "/baseline_runs.csv",
+  "/moe_pick.json", "/moe_pick.md"];
 
-/** Baselines → Results: rebuild the table on the remote, copy it here, show it and any failed steps. */
+/** Baselines → Results: rebuild the table on the remote, copy it (and the MoE pick) here, show them and any failed
+ * steps. */
 async function baselineResults(ctx: Ctx): Promise<void> {
   const st = await baselinesState(ctx);
   if (!st) return;
@@ -1096,6 +1101,12 @@ async function baselineResults(ctx: Ctx): Promise<void> {
     // nothing copied: rsync printed why
   }
   ctx.print("To update the copy in git: uv run python -m baselines.collect --runs <that folder> --out results/mobilenet_baselines", "info");
+  const pick = path.join(local, "moe_pick.md");
+  if (fs.existsSync(pick)) {
+    ctx.print("MoE pick (rows 8 / 9a-c):", "ok");
+    for (const line of fs.readFileSync(pick, "utf8").split("\n").filter((l) => l.trim())) ctx.print(line, "out");
+    ctx.print(`Copied to ${displayPath(pick)}: the entry for EXPERIMENT_CHOICES.md 13.8 (the pick log).`, "info");
+  }
 }
 
 export const ACTIONS: Action[] = [
@@ -1529,7 +1540,7 @@ export const ACTIONS: Action[] = [
         { label: "Stop", value: "stop", hint: j.expActive ? "end the batch; finished runs are kept" : j.expSession ? "close the finished batch's window" : "nothing running" },
         { label: "Report only", value: "report", hint: "rebuild results/summary.csv and copy it to your Mac" },
         { label: "Tiny ImageNet baselines", value: "tiny", hint: `experiment table rows 1-7, 10-20: build index, run, stop, results (plan: ${j.baseActive ? "running" : j.baseSession ? "finished" : "not running"})` },
-        { label: "MoE benchmarks", value: "moe", hint: "coming soon: rows 2d, 3d, 4d, 8, 9" },
+        { label: "MoE benchmarks", value: "moe", hint: "rows 2d-4d, 14d-16d, 8, 9a-c: run with the baselines plan" },
       ]);
       if (choice === null) return;
       if (choice === "check") {
@@ -1553,7 +1564,7 @@ export const ACTIONS: Action[] = [
       } else if (choice === "tiny") {
         await baselinesMenu(ctx, j);
       } else if (choice === "moe") {
-        ctx.print(MOE_COMING_SOON, "info");
+        ctx.print(MOE_INFO, "info");
       } else {
         if (j.expActive) {
           ctx.print("A batch is already running. Watch it with Attach (a), or Stop (4) it first.", "warn");

@@ -11,7 +11,8 @@ baseline with a shared ResNet backbone, expert heads specialised for image-quali
 Status: **synthetic data generation** (FLUX img2img from real VizWiz photos, and two GANs) and the **training/evaluation
 framework** (any torchvision model, as-is or fine-tuned, scored on VizWiz-Classification and
 ImageNet-ES) are implemented. The Tiny ImageNet baselines (`baselines/`) damage their training images
-on the fly (`baselines/augment.py`). The MoE is next.
+on the fly (`baselines/augment.py`). The MoE (`baselines/moe.py`, EXPERIMENT_CHOICES.md 13) is built and in the
+baselines plan, not run yet.
 
 ## Repository layout
 
@@ -28,7 +29,7 @@ src/camawaremoe/          the package (installed by `uv sync`)
   classes.py              the 200-class label space shared by every dataset
   class_descriptions.json   per-class ImageNet index, WordNet id, category, prompt detail and settings
   data/                   datasets (synthetic, VizWiz-Classification, ImageNet-ES, Tiny ImageNet), transforms
-  models/                 build_model(cfg): torchvision models + 200-class head (MoE planned)
+  models/                 build_model(cfg): torchvision models + 200-class head (the MoE is baselines/moe.py)
   train/                  python -m camawaremoe.train --config <experiment>: fine-tune + evaluate;
                           python -m camawaremoe.train.run_all: every experiment, then the report
   eval/                   the shared evaluation; report.py collects results into results/summary.csv
@@ -313,7 +314,7 @@ and **Report only** copies the report back to your Mac.
 
 For now `configs/experiments/` holds only the as-is baselines (`r50_asis`, `r152_asis`,
 `mobilenet_asis`): the FLUX img2img experiments were removed (`EXPERIMENT_CHOICES.md` 3.17) and the
-MoE experiments are to be rebuilt. The experiment table's baselines run from `baselines/` instead
+MoE experiments run in `baselines/` (EXPERIMENT_CHOICES.md 13). The experiment table's baselines run from `baselines/` instead
 (below). `kind: mix` data configs stack datasets; ImageNet-ES photos are never damaged. Trained alone on ImageNet-ES (55 of our classes), the loss
 covers only those classes (`loss_classes: covered`).
 
@@ -340,6 +341,8 @@ uv run python -m baselines.test --checkpoint <run>/best.pt    # ES-test auto + V
 uv run python -m baselines.collect                     # one table over every run
 sbatch scripts/slurm_cls.sh --extra synthetic/gan_es_v2,synthetic/cyclegan_vizwiz_v1 --extra-n 90000
 uv run python -m baselines.wise_ft --ckpt <run>/best.pt       # blend with the pretrained weights
+uv run python -m baselines.train --experiment 2d --model moe --mode mixed --seed 0   # the MoE (EXPERIMENT_CHOICES.md 13)
+uv run python -m baselines.pick_best                   # rows 8 / 9: the best of 2d / 3d / 4d, and why
 ```
 
 The plan runs the experiment table (EXPERIMENT_CHOICES.md 12): rows 1 (pretrained ResNet-50 / ResNet-152 /
@@ -352,16 +355,27 @@ or diffusion sets aren't finished waits (listed at the end, not a failure). In t
 plan's output: a bar per run (done with its ES-test auto score, running with its epoch and time left, queued,
 waiting for sets, failed) and the ETA for the whole table. Up to `JOBS` (default 4) runs share the GPU, within the
 table's `gpu:` rules: one ResNet-152 at a time and never next to a ResNet-50, up to 2 ResNet-50s, up to 4
-MobileNets; a run that still runs out of GPU memory is retried once with nothing else running. The MoE rows (2d, 3d, 4d, 8, 9) come once the MoE is built.
+MobileNets; a run that still runs out of GPU memory is retried once with nothing else running.
+
+The MoE (EXPERIMENT_CHOICES.md 13: a shared ResNet-50 trunk, 4 experts, a router that blends the top 2 and reads camera
+settings in training only) runs in the same plan: 2d / 3d / 4d on rows 2-4's data (3 seeds), 14d-16d on rows 14-16's
+(seed 0), two at a time on the GPU and never next to a ResNet-152. The presentation set (the table's `first:`:
+2d / 3d / 4d, then 8 and 9a seed 0; EXPERIMENT_CHOICES.md 13.10) runs before every other run, marked `*` on the board. Its ablations, 8 (fixed equal gates) and 9a-c (no
+settings / settings dropout without KL / + hand flaw labels), are wave 3. Once every seed of 2d / 3d / 4d is done,
+`baselines.pick_best` picks the best of them by mean ES-tune auto, writes which and why to
+`runs/baselines/moe_pick.json` (and `moe_pick.md`, for the pick log in EXPERIMENT_CHOICES.md 13.8; **Results** in the
+remote UI copies both to the Mac with the table), and the ablations train on that data. MoEs whose router reads settings also score ES-test manual with the real settings
+(`test_summary_manual_settings.json`): an upper bound, never a result.
 
 In the remote UI: **Experiments** (`p`) → **Tiny ImageNet baselines** builds the index, runs the plan in tmux (`scripts/remote_baselines.sh`) and
-copies the table back. **Experiments** → **MoE benchmarks** is a placeholder for the MoE rows (coming soon).
+copies the table back. **Experiments** → **MoE benchmarks** explains where the MoE rows run (in that plan).
 
 | Module | What it does |
 |---|---|
 | `index` | `<data root>/baselines/index/`: Tiny ImageNet 450 train / 50 tune per class; ImageNet-ES es-val 4 train / 1 tune scene per class, es-test test; `vizwiz_test.csv`. The team's splits, minus es-val photos of scenes es-test also has. `--es-root imagenet_es_256` for the 256 px copies. |
-| `train` | MobileNetV3, ResNet-50 or ResNet-152 (`--model`) on Tiny ImageNet with hand-coded damage (`--mode clean/flaws/camera/mixed/geometric`, or AugMix: `augmix`, `augmix+mixed`) plus real ES photos in every batch (manual and auto; `--es-captures manual` for manual only); best epoch by ES-tune auto. `--experiment 3a` names the run after its table row. |
+| `train` | MobileNetV3, ResNet-50, ResNet-152 or the MoE (`--model`; `--moe-gates/--moe-settings/--moe-flaw-labels` for its ablations) on Tiny ImageNet with hand-coded damage (`--mode clean/flaws/camera/mixed/geometric`, or AugMix: `augmix`, `augmix+mixed`) plus real ES photos in every batch (manual and auto; `--es-captures manual` for manual only); best epoch by ES-tune auto. `--experiment 3a` names the run after its table row. |
 | `test` | `--pretrained-only --model resnet50` for an untouched model (row 1). ES-test auto (10,000), VizWiz (2,397, guesses limited to the 55 shared classes, right if any label), ES-test manual and ES-tune on request; per light, setting and quality flag. |
+| `moe`, `pick_best` | The MoE (model, losses, routing statistics); the pick of rows 8 / 9's data. |
 | `collect` | `baseline_results.md/.csv`: mean ± std over seeds, one row per experiment-table row (then per model, data, mode and extra set for runs outside the table). |
 | `classifier`, `wise_ft` | ResNet-50 / MobileNet on real data plus synthetic sets, tested on ES-test, clean Tiny and VizWiz; WiSE-FT blends it with the ImageNet weights at several alphas. |
 | `calibrate` | Fits the camera simulation to real ES photos (`configs/baselines/camera_model.json`); needs `uv sync --extra calibrate`. |

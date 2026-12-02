@@ -17,6 +17,11 @@ that kind of step (train / test / manual) took for that model in this plan, or a
 finished (then the ETA is marked ~?). It allows for how many run at once: JOBS in total, the table's limit per model
 (one ResNet-152 at a time, ...), its apart pairs (models that never run together) and its last models (run after all
 the others). Rows waiting for their GAN or diffusion sets aren't in it. Each row shows only its own seeds.
+The MoE's ablations (rows 8, 9a-c) wait for the pick of their data (python -m baselines.pick_best, once 2d / 3d / 4d are
+done); the board says which data was picked and why (runs/baselines/moe_pick.json). An MoE whose router reads settings
+has one more step, upper (ES-test manual with the real settings: the upper bound).
+Rows of the presentation set (the table's first:, EXPERIMENT_CHOICES.md 13.10) are marked *, with their own count and
+ETA in the header: the plan runs them before everything else.
 """
 import argparse
 import json
@@ -32,13 +37,13 @@ from pathlib import Path
 from camawaremoe.utils.paths import data_root
 
 from .common import runs_dir
-from .table import TABLE, Row, read_last, read_rules, read_table  # noqa: F401  (Row: for callers)
+from .table import TABLE, Row, read_first, read_last, read_rules, read_table  # noqa: F401  (Row: for callers)
 
 # Rough minutes per step on the 5090, until a step of that kind and model has finished in this plan.
 GUESS_MIN = {
-    "train": {"mobilenet_v3": 40, "resnet50": 70, "resnet152": 150},
-    "test": {"mobilenet_v3": 4, "resnet50": 5, "resnet152": 8},
-    "manual": {"mobilenet_v3": 15, "resnet50": 20, "resnet152": 35},
+    "train": {"mobilenet_v3": 40, "resnet50": 70, "resnet152": 150, "moe": 130},
+    "test": {"mobilenet_v3": 4, "resnet50": 5, "resnet152": 8, "moe": 6},
+    "manual": {"mobilenet_v3": 15, "resnet50": 20, "resnet152": 35, "moe": 25},
 }
 STEP_LINE = re.compile(r"epoch (\d+) step (\d+)/(\d+)")
 
@@ -142,12 +147,18 @@ class Run:
     guessed: bool = False   # left uses a rough guess
     detail: str = ""
     score: float | None = None
+    first: bool = False     # in the presentation set
 
 
 def run_folder(runs, row, seed):
     if row.pretrained:
         return runs / ("pretrained_only" if row.model == "mobilenet_v3" else f"pretrained_only_{row.model}")
     return runs / f"exp{row.row}_{row.model}_s{seed}"
+
+
+def has_upper_bound(row):
+    """An MoE whose router reads camera settings also gets ES-test manual with them (the plan's upper_ step)."""
+    return row.model == "moe" and row.moe.get("gates") != "fixed" and row.moe.get("settings") != "none"
 
 
 def make_runs(rows, runs, logs, wanted):
@@ -164,6 +175,9 @@ def make_runs(rows, runs, logs, wanted):
             if "manual" in wanted:
                 steps.append(Step(f"manual_{tag}", "manual", folder / "test_summary_manual.json",
                                   logs / f"manual_{tag}.log"))
+                if has_upper_bound(row):
+                    steps.append(Step(f"upper_{tag}", "manual", folder / "test_summary_manual_settings.json",
+                                      logs / f"upper_{tag}.log"))
             out.append(Run(row, seed, folder, steps))
     return out
 
@@ -200,7 +214,7 @@ def train_progress(log, folder):
     return min(1.0, ((epoch - 1) * n + step) / (epochs * n)), f"ep {epoch}/{epochs}"
 
 
-def assess(run, logs, data, typical, alive, now):
+def assess(run, logs, data, typical, alive, now, pick=None):
     """Fill in a run's state, fraction, time left and detail."""
     total = done_t = left = 0.0
     running = failed = None
@@ -246,6 +260,9 @@ def assess(run, logs, data, typical, alive, now):
         run.state = "running"
     elif failed:
         run.state, run.detail = "failed", failed.name
+    elif run.row.pick_from and not run.steps[0].done_file.exists() and \
+            not (pick and pick.get("candidates") == list(run.row.pick_from)):
+        run.state, run.detail = "waiting", "pick of " + " / ".join(run.row.pick_from)
     elif run.row.extra and not run.steps[0].done_file.exists() and \
             not all(set_ready(data, p) for p in run.row.extra):
         run.state = "waiting"
@@ -294,7 +311,7 @@ def cell(run, paint, width):
     elif run.state == "failed":
         label = "✗ failed"
     elif run.state == "waiting":
-        label = "waiting for sets"
+        label = "waiting for pick" if run.row.pick_from else "waiting for sets"
     else:
         label = f"queued ~{duration(run.left)}" + ("?" if run.guessed else "")
     text = f"{b} {label}"[:width]
@@ -328,6 +345,14 @@ def render(runs, state, color=False, now=None, width=None):
     lines.append(f"{paint(bar(frac, big), CYAN)} {frac:4.0%}   {n['done']} of {len(runs)} runs done   {eta_text}")
     lines.append("  ·  ".join(paint(f"{n[s]} {s}" + (" (for sets)" if s == "waiting" else ""), STATE_COLOR[s])
                               for s in ("running", "done", "queued", "waiting", "failed") if n[s]))
+    pres = [r for r in runs if r.first]
+    if pres:
+        done = sum(r.state == "done" for r in pres)
+        left = eta_seconds(pres, jobs, limits, apart)
+        lines.append(paint(f"Presentation set (* rows): {done} of {len(pres)} runs done", BOLD) +
+                     ("" if done == len(pres) else
+                      f"   ETA {'~' if any(r.guessed for r in pres) else ''}{duration(left)}"
+                      + (" (+ waiting for the pick)" if any(r.state == "waiting" for r in pres) else "")))
     lines.append("")
     cw = 30
     seeds = sorted({r.seed for r in runs if r.seed is not None}) or [0]
@@ -338,13 +363,22 @@ def render(runs, state, color=False, now=None, width=None):
     for row, rs in by_row.items():
         first = next(iter(rs.values()))
         cols = [rs[None]] if None in rs else [rs.get(s) for s in seeds]   # a row without a seed: blank
-        lines.append(f"{row:5}{first.row.model:14}" +
+        mark = "*" if any(r.first for r in rs.values()) else ""
+        lines.append(f"{row + mark:5}{first.row.model:14}" +
                      "".join(cell(r, paint, cw) if r else " " * cw for r in cols).rstrip())
 
-    waiting = sorted({d for r in runs if r.state == "waiting" for d in r.detail.split(", ")})
+    waiting = sorted({d for r in runs if r.state == "waiting" and not r.row.pick_from for d in r.detail.split(", ")})
+    picks = sorted({r.detail for r in runs if r.state == "waiting" and r.row.pick_from})
     failed = [r.detail for r in runs if r.state == "failed"]
-    if waiting or failed:
+    pick = state.get("pick")
+    if waiting or failed or picks or pick:
         lines.append("")
+    if pick:
+        lines.append(paint(f"MoE pick: {pick['picked']}'s data for the rows that take the best of "
+                           f"{', '.join(pick['candidates'])}. ", BOLD) + pick["reason"])
+    for p in picks:
+        lines.append(paint(f"Waiting for the {p} (python -m baselines.pick_best, once every seed of them is done)",
+                           YELLOW))
     if waiting:
         lines.append(paint("Waiting for these sets to be made: ", YELLOW) + ", ".join(waiting))
     if failed:
@@ -367,8 +401,14 @@ def collect_runs(table=TABLE, runs=None, data=None, now=None):
     all_runs = make_runs(rows, runs, logs, wanted)
     typical = typical_times(all_runs, logs)
     now = now or time.time()
+    try:
+        state["pick"] = json.loads((runs / "moe_pick.json").read_text())
+    except (FileNotFoundError, ValueError):
+        state["pick"] = None
+    first = set(read_first(table))
     for run in all_runs:
-        assess(run, logs, data, typical, state.get("alive", False), now)
+        run.first = (run.row.row, run.seed) in first
+        assess(run, logs, data, typical, state.get("alive", False), now, state["pick"])
     return all_runs, state
 
 

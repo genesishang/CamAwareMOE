@@ -1,7 +1,7 @@
 """Baseline models for the camera-aware MoE project.
 
 Every model here outputs one score per class (200 Tiny-ImageNet classes).
-The MoE models will be added to this file later.
+"moe" is the camera-aware mixture of experts (baselines/moe.py, EXPERIMENT_CHOICES.md 13).
 """
 import torch.nn as nn
 from torchvision import models
@@ -9,12 +9,21 @@ from torchvision import models
 NUM_CLASSES = 200
 
 
-def build_model(name, num_classes=NUM_CLASSES, pretrained=True):
+MODELS = ("mobilenet_v3", "resnet50", "resnet152", "moe")
+
+
+def build_model(name, num_classes=NUM_CLASSES, pretrained=True, **moe_kwargs):
     """Return a model by name, with its last layer resized to num_classes.
 
     pretrained=True starts from weights trained on ImageNet-1K, which
-    torchvision downloads automatically the first time.
+    torchvision downloads automatically the first time. moe_kwargs (gates,
+    nudge, seed) only for "moe".
     """
+    if name == "moe":
+        from .moe import MoE
+        return MoE(num_classes, pretrained=pretrained, **moe_kwargs)
+    if moe_kwargs:
+        raise ValueError(f"{name} takes no MoE options ({sorted(moe_kwargs)})")
     if name == "resnet50":
         weights = models.ResNet50_Weights.DEFAULT if pretrained else None
         model = models.resnet50(weights=weights)
@@ -50,7 +59,7 @@ if __name__ == "__main__":
     import torch
 
     fake_images = torch.randn(2, 3, 224, 224)  # 2 images, 3 colors, 224x224
-    for name in ["mobilenet_v3", "resnet50", "resnet152"]:
+    for name in MODELS:
         model = build_model(name)
         model.eval()  # evaluation mode: turns off training-only behavior
         with torch.no_grad():  # no learning here, so skip gradient tracking

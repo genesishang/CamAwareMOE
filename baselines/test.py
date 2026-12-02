@@ -15,6 +15,9 @@ Tests (rows from the index, python -m baselines.index):
                     matches any of the photo's labels. Also per quality flag.
     es_test_manual  ES-test, manual settings (54,000 photos; optional)
     es_tune         ES-tune scenes, manual + auto (validation; optional)
+    es_test_manual_settings  MoE only: ES-test manual with the router reading the real
+                    settings (f = 1, the teacher pass). An upper bound, never a result
+                    (EXPERIMENT_CHOICES.md 13); the plan saves it with --tag manual_settings.
 Pick with --tests es_test_auto,vizwiz (the default). --limit N tests only N
 random photos per test (for quick checks).
 
@@ -47,7 +50,11 @@ from .data import ESIndexed, VizWizCls, collate, es_rows, make_transform, read_i
 from .evaluate import predict, summarize
 from .models import build_model
 
-TESTS = {"es_test_auto": ("test", "auto"), "es_test_manual": ("test", "manual"), "es_tune": ("tune", None)}
+TESTS = {"es_test_auto": ("test", "auto"), "es_test_manual": ("test", "manual"), "es_tune": ("tune", None),
+         "es_test_manual_settings": ("test", "manual")}
+# The upper bound (EXPERIMENT_CHOICES.md 13): ES-test manual with the MoE's router reading the real settings (f = 1).
+# A "with settings" reference for the teacher pass, never a result and never used to pick anything.
+UPPER_BOUND = "es_test_manual_settings"
 FLAGS = ["BLR", "DRK", "BRT", "FRM", "OBS", "ROT", "OTH", "none", "unknown"]
 
 
@@ -130,9 +137,12 @@ def run_tests(args, model, device, tf, out, suffix):
             if args.limit:
                 rows = rows.sample(n=min(args.limit, len(rows)), random_state=0)
             ds = ESIndexed(rows, tf, args.downsample)
-            df = predict(model, DataLoader(ds, **kw), device)
+            df = predict(model, DataLoader(ds, **kw), device, with_settings=test == UPPER_BOUND)
             summary[test] = {"overall": float(summarize(df)["overall"]), "n_images": len(df),
                              "by_light": groups(df, "light"), "by_setting": groups(df, "param")}
+            if test == UPPER_BOUND:
+                summary[test]["note"] = ("upper bound: the router read the real camera settings (f = 1, the teacher "
+                                         "pass); not a result, never used for selection")
             if test == "es_tune":
                 summary[test]["by_capture"] = groups(df, "capture")
         else:
@@ -153,7 +163,8 @@ def main(argv=None):
     p.add_argument("--model", default="mobilenet_v3", choices=sorted(PRETRAINED),
                    help="with --pretrained-only: which model (a checkpoint knows its own)")
     p.add_argument("--tests", default="es_test_auto,vizwiz",
-                   help="comma-separated: es_test_auto, vizwiz, es_test_manual, es_tune")
+                   help="comma-separated: es_test_auto, vizwiz, es_test_manual, es_tune, and for an MoE whose "
+                        "router reads settings es_test_manual_settings (the upper bound, f = 1)")
     p.add_argument("--limit", type=int, default=None, help="quick checks: N random photos per test")
     p.add_argument("--index", help="index folder (default: <data root>/baselines/index)")
     p.add_argument("--out-dir", default=None, help="where to save (default: next to the checkpoint)")
@@ -174,8 +185,12 @@ def main(argv=None):
         model, out = PretrainedTo200(not args.no_download, args.model), pretrained_dir(args.model)
     else:
         ckpt = torch.load(args.checkpoint, map_location="cpu")
-        model = build_model(ckpt["model"], pretrained=False)
+        model = build_model(ckpt["model"], pretrained=False, **ckpt.get("model_kwargs", {}))
         model.load_state_dict(ckpt["state_dict"])
+        if UPPER_BOUND in args.tests.split(","):
+            cfg = ckpt.get("config", {})
+            if ckpt["model"] != "moe" or cfg.get("moe_gates") == "fixed" or cfg.get("moe_settings") == "none":
+                raise SystemExit(f"{UPPER_BOUND} needs an MoE whose router reads camera settings")
         out = Path(args.checkpoint).parent
     out = Path(args.out_dir) if args.out_dir else out
     out.mkdir(parents=True, exist_ok=True)
@@ -187,6 +202,8 @@ def main(argv=None):
         print(f"Downsampling every photo to {args.downsample}x{args.downsample} first")
     if args.tag:
         suffix += f"_{args.tag}"
+    if args.pretrained_only and UPPER_BOUND in args.tests.split(","):
+        raise SystemExit(f"{UPPER_BOUND} needs an MoE checkpoint")
     run_tests(args, model, device, tf, out, suffix)
 
 

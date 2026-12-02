@@ -1,4 +1,4 @@
-"""Fine-tune a plain MobileNetV3 (no experts, no settings) on Tiny-ImageNet (+ real ES photos).
+"""Fine-tune a classifier on Tiny-ImageNet (+ real ES photos): MobileNetV3, ResNet-50 / 152, or the MoE.
 
 Runs on a Mac (Apple GPU, "mps"), an NVIDIA GPU or the CPU. Needs the index (python -m baselines.index).
 
@@ -12,6 +12,9 @@ Runs on a Mac (Apple GPU, "mps"), an NVIDIA GPU or the CPU. Needs the index (pyt
     python -m baselines.train --mode clean --train-data tiny
     # a row of the experiment table (EXPERIMENT_CHOICES.md 12): run folder exp3a_resnet50_s0
     python -m baselines.train --experiment 3a --model resnet50 --mode mixed --seed 0 --extra <the 3 GAN sets>
+    # the MoE (EXPERIMENT_CHOICES.md 13): row 2d, and its ablations (row 8: --moe-gates fixed; 9a: --moe-settings none;
+    # 9b: --moe-settings dropout; 9c: --moe-flaw-labels)
+    python -m baselines.train --experiment 2d --model moe --mode mixed --seed 0
     # plus 20,000 pre-generated images, half from each set (CSVs or synthetic run folders)
     python -m baselines.train --mode clean --extra a.csv,synthetic/gan_es_v2/gan_es_v2_pc150_p0 --extra-n 20000
 
@@ -41,6 +44,9 @@ with --experiment, exp<experiment>_<model>_s<seed>):
     history.json   loss, held-out and ES-tune accuracy after every epoch
     summary.json   best epoch and the full ES-tune check
     config.json    the settings used, so the run can be repeated
+MoE runs also log, per epoch in history.json, the loss terms and how the router used the experts (routing): each
+expert's share of the top-2 slots, and per group of training images (flaw, ES capture, synthetic) how often each
+expert was the top choice.
 """
 import argparse
 import json
@@ -68,7 +74,8 @@ from .data import (
     tiny_from_index,
 )
 from .evaluate import predict, summarize
-from .models import build_model, count_parameters
+from .models import MODELS, build_model, count_parameters
+from .moe import GATES, SETTINGS, RoutingStats, moe_loss
 
 
 def es_accuracy(model, loader, device):
@@ -88,9 +95,25 @@ def main(argv=None):
                    help="ES training photos: manual settings and auto exposure (all), or manual only (the old runs)")
     p.add_argument("--experiment", default=None,
                    help="the experiment table's row (e.g. 3a): kept in config.json; run exp<row>_<model>_s<seed>")
+    p.add_argument("--data-from", default=None,
+                   help="the row whose data this run trains on (rows 8 / 9: baselines.pick_best's pick); "
+                        "kept in config.json for traceability")
     p.add_argument("--es-share", type=float, default=0.5, help="share of each batch from real ES photos")
     p.add_argument("--index", help="index folder (default: <data root>/baselines/index)")
-    p.add_argument("--model", default="mobilenet_v3", choices=["mobilenet_v3", "resnet50", "resnet152"])
+    p.add_argument("--model", default="mobilenet_v3", choices=MODELS)
+    moe = p.add_argument_group("MoE (--model moe; EXPERIMENT_CHOICES.md 13)")
+    moe.add_argument("--moe-gates", default="router", choices=GATES,
+                     help="router: top 2 of 4 experts by the router; fixed: all 4 at 1/4 each, no settings (row 8)")
+    moe.add_argument("--moe-settings", default="kl", choices=SETTINGS,
+                     help="kl: teacher (f = 1) and student (f = 0) passes with KL (default); dropout: one pass, "
+                          "settings used for half the photos that have them, no KL (9b); none: never (9a)")
+    moe.add_argument("--moe-flaw-labels", action="store_true",
+                     help="also train the router on the hand-assigned expert of each named flaw (9c)")
+    moe.add_argument("--moe-kl-gate-weight", type=float, default=1.0, help="weight of the gate KL (lambda)")
+    moe.add_argument("--moe-balance-weight", type=float, default=0.01, help="weight of the load-balancing loss")
+    moe.add_argument("--moe-flaw-weight", type=float, default=0.1, help="weight of the flaw-label loss (9c)")
+    moe.add_argument("--moe-nudge", type=float, default=0.01,
+                     help="random nudge to each expert's starting layer4 (x each weight tensor's spread)")
     p.add_argument("--per-class", type=int, default=450, help="Tiny training images per class (max 450)")
     p.add_argument("--es-limit", type=int, default=None,
                    help="small tests: use only this many ES train photos and ES-tune photos")
@@ -118,6 +141,14 @@ def main(argv=None):
     p.add_argument("--run-name", default=None)
     p.add_argument("--out-root", help="where run folders go (default: <data root>/runs/baselines)")
     args = p.parse_args(argv)
+    is_moe = args.model == "moe"
+    moe_defaults = {a.dest: a.default for a in moe._group_actions}
+    if not is_moe and any(getattr(args, k) != v for k, v in moe_defaults.items()):
+        p.error("the --moe-* options are for --model moe")
+    if is_moe and args.moe_gates == "fixed":
+        if args.moe_flaw_labels:
+            p.error("--moe-gates fixed has no router to train on flaw labels")
+        args.moe_settings = "none"   # no router, so nothing reads the settings
 
     roots = []
     for r in args.extra_root:
@@ -208,30 +239,48 @@ def main(argv=None):
           + f". Steps per epoch: {len(train_loader)}", flush=True)
 
     # ---- model ----
-    model = build_model(args.model, pretrained=not args.no_pretrained).to(device)
+    model_kwargs = dict(gates=args.moe_gates, nudge=args.moe_nudge, seed=args.seed) if is_moe else {}
+    model = build_model(args.model, pretrained=not args.no_pretrained, **model_kwargs).to(device)
     print(f"{args.model}: {count_parameters(model) / 1e6:.1f}M parameters", flush=True)
-    head = model.classifier[-1] if hasattr(model, "classifier") else model.fc
-    head_ids = {id(q) for q in head.parameters()}
-    backbone = [q for q in model.parameters() if id(q) not in head_ids]
+    if is_moe:
+        print(f"MoE: gates {args.moe_gates}, settings {args.moe_settings}, flaw labels "
+              f"{'on' if args.moe_flaw_labels else 'off'}", flush=True)
+        new = list(model.new_parameters())
+    else:
+        new = list((model.classifier[-1] if hasattr(model, "classifier") else model.fc).parameters())
+    new_ids = {id(q) for q in new}
+    backbone = [q for q in model.parameters() if id(q) not in new_ids]
     opt = torch.optim.AdamW([{"params": backbone, "lr": args.backbone_lr},
-                             {"params": head.parameters(), "lr": args.lr}], weight_decay=0.05)
+                             {"params": new, "lr": args.lr}], weight_decay=0.05)
     steps = args.epochs * len(train_loader)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=[args.backbone_lr, args.lr],
                                                 total_steps=steps, pct_start=0.1)
     loss_fn = nn.CrossEntropyLoss(label_smoothing=0.1)
 
     def save(path):
-        torch.save({"model": args.model, "state_dict": model.state_dict(), "config": vars(args)}, path)
+        torch.save({"model": args.model, "model_kwargs": model_kwargs, "state_dict": model.state_dict(),
+                    "config": vars(args)}, path)
 
     # ---- training ----
     history, best = [], None
     for epoch in range(1, args.epochs + 1):
         model.train()
         t0, total, correct, loss_sum = time.time(), 0, 0, 0.0
-        for i, (images, labels, _) in enumerate(train_loader, 1):
+        routing, terms = RoutingStats(), {}
+        for i, (images, labels, info) in enumerate(train_loader, 1):
             images, labels = images.to(device), labels.to(device)
-            scores = model(images)
-            loss = loss_fn(scores, labels)
+            if is_moe:
+                loss, res, parts = moe_loss(
+                    model, images, labels, info, loss_fn, settings=args.moe_settings,
+                    flaw_labels=args.moe_flaw_labels, kl_gate_weight=args.moe_kl_gate_weight,
+                    balance_weight=args.moe_balance_weight, flaw_weight=args.moe_flaw_weight)
+                scores = res["logits"]
+                routing.add(res, info)
+                for k, v in parts.items():
+                    terms.setdefault(k, []).append(v)
+            else:
+                scores = model(images)
+                loss = loss_fn(scores, labels)
             opt.zero_grad()
             loss.backward()
             opt.step()
@@ -246,6 +295,9 @@ def main(argv=None):
 
         row = {"epoch": epoch, "train_loss": loss_sum / total, "train_acc": 100 * correct / total,
                "seconds": round(time.time() - t0)}
+        if is_moe:
+            row["loss_terms"] = {k: sum(v) / len(v) for k, v in terms.items()}
+            row["routing"] = routing.summary()
         for name, loader in hold_loaders.items():
             row[name] = summarize(predict(model, loader, device))["overall"]
         msg = f"epoch {epoch}: held-out clean {row['holdout_clean']:.1f}%, damaged {row['holdout_damaged']:.1f}%"

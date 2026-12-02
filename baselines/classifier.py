@@ -84,7 +84,7 @@ def load_training_data(args, es, tiny):
         except (ValueError, FileNotFoundError) as e:
             raise SystemExit(str(e)) from None
         for src, items in sets:
-            parts.append(pd.DataFrame({"path": [str(p) for p, _ in items], "label": [lab for _, lab in items],
+            parts.append(pd.DataFrame({"path": [str(it[0]) for it in items], "label": [it[1] for it in items],
                                        "source": Path(src.rstrip("/")).stem}))
     if not parts:
         raise SystemExit("No training data: --real needs tiny and/or es, or give --extra.")
