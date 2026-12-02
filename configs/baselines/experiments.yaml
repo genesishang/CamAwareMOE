@@ -1,0 +1,273 @@
+# The baselines' experiment table (EXPERIMENT_CHOICES.md 12). scripts/baselines_plan.sh runs it and
+# python -m baselines.progress draws its progress; python -m baselines.table prints a readable overview.
+#
+# Every trained run has 3 seeds (0, 1, 2) unless its experiment sets seeds. Paths are under the data root. A run's
+# defaults come from its experiment; a run can override trains_on, damage and extra_damage. The MoE rows (2d, 3d,
+# 4d, 8, 9) come once the MoE is built.
+
+# ---------------------------------------------------------------------------------------------------------
+# Real datasets: what generators and classifiers train on, and what generators take as input.
+sources:
+  tiny_train:
+    about: "Tiny ImageNet train, 200 classes, 450 per class (90k)"
+    ref: baselines/index/tiny_imagenet.csv          # rows with role = train
+  es_train_scenes:
+    about: "ImageNet-ES train scenes: 800 scenes, clean original + camera photos, manual settings and auto exposure"
+    ref: baselines/index/imagenet_es.csv            # rows with split = train
+  vizwiz_pool:
+    about: "VizWiz train/val/test, minus every VizWiz-Classification photo (by name and dHash <= 6), minus 5% tune"
+    ref: [vizwiz/images/train, vizwiz/images/val, vizwiz/images/test]
+    excludes: vizwiz/classification/annotations.json
+
+# ---------------------------------------------------------------------------------------------------------
+# The models that made the synthetic sets.
+generators:
+  gan1:
+    about: "GAN 1: pix2pix-style, clean photo -> camera photo, conditioned on ISO / shutter / aperture / light (or auto)"
+    config: configs/generate/gan_es_v2.yaml
+    trained_on:
+      about: "pairs of (clean original, its camera photo), 12 epochs, best snapshot by its checks"
+      data: [es_train_scenes]
+    made_by: Genesis                                # his images are imported (3.16)
+  gan2:
+    about: "GAN 2: CycleGAN, learns the VizWiz look from unpaired images, no camera settings"
+    config: configs/generate/cyclegan_vizwiz.yaml
+    trained_on:
+      about: "unpaired: clean Tiny photos on one side, VizWiz photos on the other"
+      data: [tiny_train, vizwiz_pool]
+      unconfirmed: true                             # our copy's config; Genesis's own run to be confirmed
+    made_by: Genesis
+  diff_es:
+    about: "twin of GAN 1: pixel-space U-Net (~74M, 128 px), SR3-style, the same 6-number condition, DDIM 50 steps"
+    config: configs/generate/diff_es.yaml
+    trained_on:
+      about: "the same pairs as GAN 1, 30 epochs"
+      data: [es_train_scenes]
+    made_by: us
+  diff_vizwiz:
+    about: "twin of GAN 2: LoRA (rank 16) on Stable Diffusion 1.5, then img2img at strength 0.45"
+    config: configs/generate/diff_vizwiz.yaml
+    trained_on:
+      about: "the same VizWiz pool as GAN 2, one caption ('a vizwiz-style photo')"
+      data: [vizwiz_pool]
+    made_by: us
+
+# ---------------------------------------------------------------------------------------------------------
+# Synthetic sets: one entry per 30k part. Parts 0 / 1 / 2 are disjoint Tiny photos (Genesis's part rule);
+# a GAN part and its diffusion twin are made from the same photos.
+data:
+  gan1_es_manual:
+    generator: gan1
+    inputs: {about: "part 0: 150 Tiny train photos per class x 200", data: [tiny_train]}
+    settings: "a random ImageNet-ES manual setting per image (recorded)"
+    images: 30000
+    sets: [synthetic/gan_es_v2/gan_es_v2_pc150_p0]
+  gan1_es_auto:
+    generator: gan1
+    inputs: {about: "part 1: 150 Tiny train photos per class x 200", data: [tiny_train]}
+    settings: "auto exposure"
+    images: 30000
+    sets: [synthetic/gan_es_v2/gan_es_v2_pc150_p1]
+  gan2_vizwiz:
+    generator: gan2
+    inputs: {about: "part 2: 150 Tiny train photos per class x 200", data: [tiny_train]}
+    settings: "VizWiz look"
+    images: 30000
+    sets: [synthetic/cyclegan_vizwiz_v1/cyclegan_vizwiz_v1_pc150_p2]
+  diff_es_manual:
+    generator: diff_es
+    inputs: {about: "part 0: the same photos as gan1_es_manual", data: [tiny_train]}
+    settings: "a random ImageNet-ES manual setting per image (recorded)"
+    images: 30000
+    sets: [synthetic/diff_es/diff_es_pc150_p0]
+  diff_es_auto:
+    generator: diff_es
+    inputs: {about: "part 1: the same photos as gan1_es_auto", data: [tiny_train]}
+    settings: "auto exposure"
+    images: 30000
+    sets: [synthetic/diff_es/diff_es_pc150_p1]
+  diff_vizwiz:
+    generator: diff_vizwiz
+    inputs: {about: "part 2: the same photos as gan2_vizwiz", data: [tiny_train]}
+    settings: "VizWiz look"
+    images: 30000
+    sets: [synthetic/diff_vizwiz/diff_vizwiz_pc150_p2]
+  tiny_hand_damaged:
+    generator: none
+    inputs: {about: "all 90k Tiny train photos, our damage applied once (baselines.export --modes mixed)", data: [tiny_train]}
+    images: 90000
+    sets: [synthetic/systematic_mixed/index_train.csv]
+    made_by_plan: true      # the plan makes it before the runs (baselines.export --modes mixed --roles train)
+  tiny_clean_copy:
+    generator: none
+    inputs: {about: "all 90k Tiny train photos again, as they are (the Tiny index's train rows)", data: [tiny_train]}
+    images: 90000
+    sets: [baselines/index/tiny_imagenet.csv]     # baselines.train keeps its role = train rows
+
+# ---------------------------------------------------------------------------------------------------------
+# Damage applied on the fly during training.
+damage_kinds:
+  ours:      "our camera sim + corruptions (--mode mixed); on Tiny photos only, ImageNet-ES is never damaged"
+  augmix:    "torchvision AugMix at its defaults (severity 3, 3 chains, alpha 1)"
+  geometric: "framing / rotation / occlusion on the fly (--extra-mode geometric)"
+
+defaults:
+  damage: [ours]          # on tiny_train; [] = none (--mode clean)
+  extra_damage: []        # on the synthetic sets
+  seeds: [0, 1, 2]
+  wave: 1                 # the plan runs wave 1 (every seed) before wave 2
+
+# ---------------------------------------------------------------------------------------------------------
+experiments:
+  - id: 1
+    question: "Where does each model start? Does size alone help?"
+    trains_on: []                                   # ImageNet weights, tested as they are
+    runs: {1a: resnet50, 1b: resnet152, 1c: mobilenet_v3}
+
+  - id: 2
+    question: "What does real data alone give?"
+    trains_on: [tiny_train, es_train_scenes]
+    runs: {2a: resnet50, 2b: resnet152, 2c: mobilenet_v3}
+
+  - id: 3
+    question: "Do GAN images help, across model sizes?"
+    trains_on: [tiny_train, es_train_scenes, gan1_es_manual, gan1_es_auto, gan2_vizwiz]
+    compare_with: [2]
+    runs: {3a: resnet50, 3b: resnet152, 3c: mobilenet_v3}
+
+  - id: 4
+    question: "Do diffusion images help? Against 3: GAN vs diffusion."
+    trains_on: [tiny_train, es_train_scenes, diff_es_manual, diff_es_auto, diff_vizwiz]
+    compare_with: [2, 3]
+    runs: {4a: resnet50, 4b: resnet152, 4c: mobilenet_v3}
+
+  - id: 5
+    question: "Is it the generator, or just 90k more images?"
+    trains_on: [tiny_train, es_train_scenes, tiny_hand_damaged]
+    compare_with: [3a, 4a]
+    runs: {5: resnet50}
+
+  - id: 6
+    question: "Do GAN images and geometric damage complement each other? (may be double-degraded)"
+    trains_on: [tiny_train, es_train_scenes, gan1_es_manual, gan1_es_auto, gan2_vizwiz]
+    extra_damage: [geometric]
+    compare_with: [3]
+    runs: {6a: resnet50, 6b: resnet152, 6c: mobilenet_v3}
+
+  - id: 7
+    question: "The same for diffusion"
+    trains_on: [tiny_train, es_train_scenes, diff_es_manual, diff_es_auto, diff_vizwiz]
+    extra_damage: [geometric]
+    compare_with: [4]
+    runs: {7a: resnet50, 7b: resnet152, 7c: mobilenet_v3}
+
+  - id: 10
+    question: "Which single synthetic part helps most?"
+    optional: true
+    compare_with: [2a, 3a, 4a]
+    runs:
+      10a: {model: resnet50, trains_on: [tiny_train, es_train_scenes, gan1_es_manual]}
+      10b: {model: resnet50, trains_on: [tiny_train, es_train_scenes, gan1_es_auto]}
+      10c: {model: resnet50, trains_on: [tiny_train, es_train_scenes, gan2_vizwiz]}
+      10d: {model: resnet50, trains_on: [tiny_train, es_train_scenes, diff_es_manual]}
+      10e: {model: resnet50, trains_on: [tiny_train, es_train_scenes, diff_es_auto]}
+      10f: {model: resnet50, trains_on: [tiny_train, es_train_scenes, diff_vizwiz]}
+
+  - id: 11
+    question: "Does a standard robustness method (AugMix) do as well as our damage?"
+    trains_on: [tiny_train, es_train_scenes]
+    damage: [augmix]
+    compare_with: [2a, 3a, 4a, 6a, 7a]
+    runs: {11: resnet50}
+
+  - id: 12
+    question: "Are our damage and AugMix complementary, or overlapping?"
+    trains_on: [tiny_train, es_train_scenes]
+    damage: [ours, augmix]                          # in this order
+    compare_with: [2a, 11]
+    runs: {12: resnet50}
+
+  - id: 13
+    question: "Does the AugMix result hold for other sizes?"
+    optional: true
+    trains_on: [tiny_train, es_train_scenes]
+    damage: [augmix]
+    compare_with: [11, 2b, 2c]
+    runs: {13b: resnet152, 13c: mobilenet_v3}
+
+  # Clean mode (2026-12-02, EXPERIMENT_CHOICES.md 12.8): no damage on Tiny. One seed, after rows 2-12 (wave 2).
+  - id: 14
+    question: "Real data, clean: what does our damage add to row 2?"
+    trains_on: [tiny_train, es_train_scenes]
+    damage: []
+    seeds: [0]
+    wave: 2
+    compare_with: [2]
+    runs: {14a: resnet50, 14b: resnet152, 14c: mobilenet_v3}
+
+  - id: 15
+    question: "Clean Tiny + the GAN set: do GAN images help without our damage?"
+    trains_on: [tiny_train, es_train_scenes, gan1_es_manual, gan1_es_auto, gan2_vizwiz]
+    damage: []
+    seeds: [0]
+    wave: 2
+    compare_with: [3, 14]
+    runs: {15a: resnet50, 15b: resnet152, 15c: mobilenet_v3}
+
+  - id: 16
+    question: "Clean Tiny + the diffusion set. Against 15: GAN vs diffusion, without our damage."
+    trains_on: [tiny_train, es_train_scenes, diff_es_manual, diff_es_auto, diff_vizwiz]
+    damage: []
+    seeds: [0]
+    wave: 2
+    compare_with: [4, 14, 15]
+    runs: {16a: resnet50, 16b: resnet152, 16c: mobilenet_v3}
+
+  - id: 17
+    question: "Clean Tiny + the GAN set with geometric damage"
+    optional: true
+    trains_on: [tiny_train, es_train_scenes, gan1_es_manual, gan1_es_auto, gan2_vizwiz]
+    damage: []
+    extra_damage: [geometric]
+    seeds: [0]
+    wave: 2
+    compare_with: [6, 15]
+    runs: {17a: resnet50, 17b: resnet152, 17c: mobilenet_v3}
+
+  - id: 18
+    question: "Clean Tiny + the diffusion set with geometric damage"
+    optional: true
+    trains_on: [tiny_train, es_train_scenes, diff_es_manual, diff_es_auto, diff_vizwiz]
+    damage: []
+    extra_damage: [geometric]
+    seeds: [0]
+    wave: 2
+    compare_with: [7, 16, 17]
+    runs: {18a: resnet50, 18b: resnet152, 18c: mobilenet_v3}
+
+  - id: 19
+    question: "Clean, with 90k more Tiny images (the same photos again): a check that should match 14"
+    trains_on: [tiny_train, es_train_scenes, tiny_clean_copy]
+    damage: []
+    seeds: [0]
+    wave: 2
+    compare_with: [14]
+    runs: {19a: resnet50, 19b: resnet152, 19c: mobilenet_v3}
+
+  - id: 20
+    question: "Clean Tiny + 90k copies with our damage made once: systematic corruptions, fixed instead of on the fly"
+    trains_on: [tiny_train, es_train_scenes, tiny_hand_damaged]
+    damage: []
+    seeds: [0]
+    wave: 2
+    compare_with: [2, 5, 14]
+    runs: {20a: resnet50, 20b: resnet152, 20c: mobilenet_v3}
+
+# ---------------------------------------------------------------------------------------------------------
+# GPU memory on the 5090: one ResNet-152 at a time, never next to a ResNet-50; MobileNets fit next to anything.
+# Within each seed, runs go model by model in this order; JOBS caps the total. The models under last run after
+# every other run in the plan (all rows, waves and seeds; required, then optional), still within these limits.
+gpu:
+  limits: {resnet152: 1, resnet50: 2, mobilenet_v3: 4}
+  apart: [[resnet152, resnet50]]
+  last: [resnet152]

@@ -1006,8 +1006,8 @@ export function packedBaselineJobs(cores: number): number {
 
 /** What Run the plan runs: env settings for scripts/baselines_plan.sh (the experiment table, EXPERIMENT_CHOICES.md 12). */
 export const BASELINE_PARTS: Choice[] = [
-  { label: "Everything", value: "STEPS=train,manual", hint: "rows 1-7, 11, 12 (x 3 seeds): train + test, then ES-test manual, the table" },
-  { label: "Everything + optional rows", value: "STEPS=train,manual OPTIONAL=1", hint: "also rows 10 (one synthetic part each) and 13 (AugMix, ResNet-152 / MobileNet)" },
+  { label: "Everything", value: "STEPS=train,manual", hint: "rows 1-7, 11, 12 (x 3 seeds), then 14-16, 19, 20 (clean, seed 0); ResNet-152s last: train + test, ES-test manual, the table" },
+  { label: "Everything + optional rows", value: "STEPS=train,manual OPTIONAL=1", hint: "also rows 10 (one synthetic part each), 13 (AugMix, ResNet-152 / MobileNet) and 17-18 (clean + geometric)" },
   { label: "Train + test only", value: "STEPS=train", hint: "skips the ES-test manual tests (54,000 photos per model)" },
   { label: "ES-test manual only", value: "STEPS=manual", hint: "for the models already trained" },
 ];
@@ -1514,7 +1514,7 @@ export const ACTIONS: Action[] = [
       "Attach (a) shows the batch, or a finished batch's outcome (detach: ←, or Ctrl+b then d). Stop ends it",
       "(progress is kept) or closes a finished batch's window. Report only rebuilds the report from",
       "the runs so far and copies results/summary.csv to your Mac. The numbers never change meaning.",
-      "Tiny ImageNet baselines: the experiment table's rows 1-7 and 10-13 (baselines/; EXPERIMENT_CHOICES.md 12): Build",
+      "Tiny ImageNet baselines: the experiment table's rows 1-7 and 10-20 (baselines/; EXPERIMENT_CHOICES.md 12): Build",
       `index (the splits the Tiny-class sets need too), Run the plan (tmux session '${BASE_SESSION}'; resumable; a row`,
       "whose GAN / diffusion sets aren't made yet waits), Stop, Results (table to your Mac).",
       "MoE benchmarks: the table's MoE rows (2d, 3d, 4d, 8, 9). Coming soon: the MoE isn't built yet.",
@@ -1528,7 +1528,7 @@ export const ACTIONS: Action[] = [
         { label: "Run what's ready", value: "ready", hint: j.expActive ? "a batch is already running" : "the same, skipping experiments missing data" },
         { label: "Stop", value: "stop", hint: j.expActive ? "end the batch; finished runs are kept" : j.expSession ? "close the finished batch's window" : "nothing running" },
         { label: "Report only", value: "report", hint: "rebuild results/summary.csv and copy it to your Mac" },
-        { label: "Tiny ImageNet baselines", value: "tiny", hint: `experiment table rows 1-7, 10-13: build index, run, stop, results (plan: ${j.baseActive ? "running" : j.baseSession ? "finished" : "not running"})` },
+        { label: "Tiny ImageNet baselines", value: "tiny", hint: `experiment table rows 1-7, 10-20: build index, run, stop, results (plan: ${j.baseActive ? "running" : j.baseSession ? "finished" : "not running"})` },
         { label: "MoE benchmarks", value: "moe", hint: "coming soon: rows 2d, 3d, 4d, 8, 9" },
       ]);
       if (choice === null) return;

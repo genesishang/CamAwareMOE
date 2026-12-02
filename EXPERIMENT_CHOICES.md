@@ -872,23 +872,15 @@ Genesis's three 30k parts (3.16), the diffusion set our three (11); each part is
 photos as its twin. `scripts/baselines_plan.sh` runs every row but the MoE ones; run folders are
 `exp<row>_<model>_s<seed>`.
 
-| # | Model | Trained on | Images | Question |
-|---|---|---|---|---|
-| 1a / 1b / 1c | ResNet-50 / ResNet-152 / MobileNetV3, as-is | nothing: ImageNet weights | 0 | Where does each start? Does size alone help? |
-| 2a / 2b / 2c / 2d | ResNet-50 / ResNet-152 / MobileNetV3 / MoE | real | ~190k | What does real data alone give? MoE score 1: 2d vs 2a (same trunk), 2b (same size), 2c |
-| 3a / 3b / 3c / 3d | the same four | real + GAN set (90k) | ~280k | Do GAN images help, across sizes? MoE score 2 |
-| 4a / 4b / 4c / 4d | the same four | real + diffusion set (90k) | ~280k | Do diffusion images help? 3 vs 4: GAN vs diffusion. MoE score 3 |
-| 5 | ResNet-50 | real + the same 90k photos with our hand-coded damage (no generator) | ~280k | Is it the generator, or 90k more images? |
-| 6a / 6b / 6c | ResNet-50 / ResNet-152 / MobileNetV3 | real + GAN set with framing / rotation / occlusion on the fly (`--extra-mode geometric`) | ~280k | Do GAN and geometric damage complement each other? (may be double-degraded) |
-| 7a / 7b / 7c | the same three | real + diffusion set, the same | ~280k | The same for diffusion |
-| 8 | MoE, fixed equal gates | data of the best of 2d / 3d / 4d | ~190k or ~280k | Does the router matter? |
-| 9 | MoE without quality labels | the same, flaw and camera labels removed | ~190k or ~280k | Do the camera metadata matter? |
-| 10a-f* | ResNet-50 | real + one 30k part (a-c GAN manual / auto / VizWiz look; d-f diffusion) | ~220k | Which synthetic part helps? |
-| 11 | ResNet-50 | Tiny with AugMix instead of our damage + ES | ~190k | Does a standard robustness method do as well? vs 2a, 3a, 4a, 6a, 7a |
-| 12 | ResNet-50 | Tiny with our damage, then AugMix + ES | ~190k | Complementary, or overlapping? |
-| 13b / 13c* | ResNet-152 / MobileNetV3 | as row 11 | ~190k | Does it hold for other sizes? |
+**The rows are in `configs/baselines/experiments.yaml`** (12.7): each experiment's question, its runs, what they train
+on (by dataset name), the damage, and what to compare with; `python -m baselines.table` prints them with every
+synthetic set traced to its generator and what that was trained on. The MoE rows aren't in it until the MoE is built:
 
-\* Optional (`OPTIONAL=1`).
+| # | Model | Trained on | Question |
+|---|---|---|---|
+| 2d / 3d / 4d | MoE | the same as 2a / 3a / 4a | MoE scores 1-3: against the a / b / c models trained on the same data |
+| 8 | MoE, fixed equal gates | data of the best of 2d / 3d / 4d | Does the router matter? |
+| 9 | MoE without quality labels | the same, flaw and camera labels removed | Do the camera metadata matter? |
 
 ### 12.1 The MoE trains next to the baselines on the same data
 - **Decision:** the MoE runs are 2d, 3d and 4d, in the baselines' rows, not rows of their own: each MoE score
@@ -930,17 +922,17 @@ photos as its twin. `scripts/baselines_plan.sh` runs every row but the MoE ones;
   else from the average time that kind of step (train / test / manual) took for that model in this plan, or a rough
   guess per model until one has (marked `~` / `?`). Divided by how many models run at once; rows waiting for sets
   aren't counted.
-- **One list of rows:** `configs/baselines/experiment_table.txt` holds the rows and their sets; the plan and the
-  board both read it. Every step writes `logs/status/<step>` (running / ok / fail with times), and the plan writes
+- **One list of rows:** `configs/baselines/experiment_table.txt` (since 12.7 `experiments.yaml`) holds the rows and
+  their sets; the plan and the board both read it. Every step writes `logs/status/<step>` (running / ok / fail with times), and the plan writes
   `logs/plan_state` (its pid, runs at a time, steps, optional rows, GPU rules). A run counts as done from its result files, so
   runs from before the board count too; a step marked running whose plan has stopped counts as queued.
-- **Where:** `baselines/progress.py`, `configs/baselines/experiment_table.txt`, `scripts/baselines_plan.sh`,
+- **Where:** `baselines/progress.py`, `configs/baselines/experiments.yaml`, `scripts/baselines_plan.sh`,
   `scripts/remote_baselines.sh`, `tools/remote-cli/src/actions.ts`.
 
 ### 12.6 Runs share the GPU by model size (2026-12-01)
 - **Decision:** the plan runs up to `JOBS` runs at once (default 4; the remote UI's **Packed by model** sets 2-4 by
-  CPU cores), within rules in `configs/baselines/experiment_table.txt`: `limit resnet152 1`, `limit resnet50 2`,
-  `limit mobilenet_v3 4` and `apart resnet152 resnet50` (never at the same time). MobileNets run next to anything.
+  CPU cores), within the `gpu:` rules in `configs/baselines/experiments.yaml` (12.7): at most 1 ResNet-152, 2 ResNet-50s and
+  4 MobileNets at once, and ResNet-152 apart from ResNet-50 (never at the same time). MobileNets run next to anything.
 - **Why:** two ResNet-152s, or a ResNet-152 next to a ResNet-50, risk running out of GPU memory on the 5090, while
   MobileNets are small. A fixed `JOBS=N` either wasted the GPU on MobileNets or risked the big models.
 - **Order:** still seed 0 of every row, then 1, then 2; within a seed, model by model in the order of the limit lines
@@ -951,6 +943,61 @@ photos as its twin. `scripts/baselines_plan.sh` runs every row but the MoE ones;
   and runs again with nothing else running; a second one counts as a failure. A run holds its slot from training to
   its last test.
 - **Board:** the ETA allows for the limits and the apart pair, and the header shows what's running by model.
-- **Where:** `scripts/baselines_plan.sh` (`fits`, `reap`, `has_work`, the queue), `configs/baselines/experiment_table.txt`,
+- **Where:** `scripts/baselines_plan.sh` (`fits`, `reap`, `has_work`, the queue), `configs/baselines/experiments.yaml`,
   `baselines/progress.py` (`read_rules`, `eta_seconds`), `tools/remote-cli/src/actions.ts` (`packedBaselineJobs`),
   `tests/test_baselines.py`.
+
+### 12.7 The table is a YAML file that says what each row trains on (2026-12-01)
+- **Decision:** `configs/baselines/experiments.yaml` replaces `experiment_table.txt`. It names, each once with a
+  description and its path: the real datasets (`sources`: `tiny_train`, `es_train_scenes`, `vizwiz_pool`), the
+  generators (`generators`: what each is, its config, who made it, and `trained_on` as a description plus the sources),
+  the synthetic sets (`data`: one per 30k part, with its generator, its input photos, settings, size and folder) and
+  the damage kinds. Each experiment then gives its question, `trains_on` as a list of those names, `damage` /
+  `extra_damage` as lists of damage kinds, `compare_with`, and its runs (a model name, or a run that overrides
+  `trains_on` / `damage`, as row 10 does).
+- **Why:** the text table was written for the parsers (`row 3a resnet50 mixed GAN_P0,GAN_P1,GAN_P2 none`): it didn't
+  say which GAN, what it was trained on, or which question a row answers, and the questions lived only in this file.
+- **Checks:** `baselines/table.py` is its one reader. Loading fails on a name that isn't defined, a trained run without
+  both `tiny_train` and `es_train_scenes` (`baselines.train` always loads both), or a damage list the trainer doesn't
+  have (`[ours]` -> `mixed`, `[augmix]`, `[ours, augmix]` -> `augmix+mixed`; extra `[]` / `[geometric]`). The runs,
+  set paths and GPU rules it gives were checked to be exactly the old table's (29 runs).
+- **Readers:** `python -m baselines.table` prints the overview; `--plan` prints the flat lines
+  `scripts/baselines_plan.sh` reads (the set marked `made_by_plan`, the hand-damaged copies, is the one the plan
+  exports itself); `baselines.progress` imports `read_table` / `read_rules` from it.
+- **Unconfirmed:** GAN 2's `trained_on` describes our copy's config; what Genesis's own run trained on is to be
+  confirmed (`unconfirmed: true`, shown in the overview). The `compare_with` lists of rows 3, 6, 7, 10, 12 and 13 were
+  filled in from the questions; the old table named only row 11's and 3 vs 4.
+- **Where:** `configs/baselines/experiments.yaml`, `baselines/table.py`, `baselines/progress.py`,
+  `scripts/baselines_plan.sh`, `tests/test_baselines.py`, `README.md`.
+
+### 12.8 Clean-mode rows 14-20, one seed, ResNet-152 last (2026-12-02)
+- **Decision:** seven new experiments, all with **no damage on the Tiny photos** (`--mode clean`, `damage: []` in the
+  table), tiny+es (manual + auto) as always, **seed 0 only**, each for ResNet-50 / ResNet-152 / MobileNetV3 (a / b / c):
+
+  | # | Trains on, beyond tiny+es | Damage on the extra images | Compare with |
+  |---|---|---|---|
+  | 14 | nothing | - | 2 (the same with our damage) |
+  | 15 | the GAN set (all 3 parts, 90k) | none | 3, 14 |
+  | 16 | the diffusion set (all 3 parts, 90k) | none | 4, 14, 15 |
+  | 17 (optional) | the GAN set | geometric (framing / rotation / obscured) | 6, 15 |
+  | 18 (optional) | the diffusion set | geometric | 7, 16, 17 |
+  | 19 | the same 90k Tiny photos again (`tiny_clean_copy`: the Tiny index's train rows) | none | 14 |
+  | 20 | row 5's 90k copies with our damage made once (`tiny_hand_damaged`) | none | 2, 5, 14 |
+
+- **Why:** rows 2-7 all damage Tiny on the fly (`--mode mixed`); 14-18 are the same data without it, so each pair shows
+  what our damage adds. "Systematic corruptions" (20) is the damage as a fixed, pre-made set next to clean Tiny instead
+  of on the fly. 17 and 18 use the same geometric damage as 6 / 7, so GAN vs diffusion stays a fair pair.
+- **Row 19 is a sanity check:** extra images join the Tiny side of each batch and an epoch stays one pass of Tiny alone
+  (`baselines/train.py`), so in clean mode a second copy of the same photos gives the same pool in the same proportions
+  for the same number of steps. It should score like 14; a gap would point at a bug or seed noise. Kept on purpose.
+- **Order:** the table now has `seeds` (default `[0, 1, 2]`) and `wave` (default 1) per experiment. The plan runs wave 1
+  (rows 2-13, every seed) before wave 2 (rows 14-20), and `gpu: last: [resnet152]` puts every ResNet-152 run, the old
+  rows' too, after all the others: required ResNet-50 / MobileNet runs, optional ones, required ResNet-152s, then
+  optional ResNet-152s. It is queue order, not a barrier: a ResNet-152 starts once no ResNet-50 is left to start and a
+  slot is free, so it can run next to the last MobileNets. Most of the 20 ResNet-152 runs (2b-7b x 3 seeds, plus 14b,
+  15b, 16b, 19b, 20b; with `OPTIONAL=1` also 13b x 3, 17b, 18b) then run one at a time; the board's ETA counts them
+  after the others.
+- **Status:** done in code (2026-12-02), not run yet.
+- **Where:** `configs/baselines/experiments.yaml`, `baselines/table.py` (`seeds`, `wave`, `read_last`, `[] -> clean`),
+  `scripts/baselines_plan.sh` (`add_runs`, `SEEDS_<row>`, `WAVE_<row>`, `LAST`), `baselines/progress.py` (each row's own
+  seeds, `eta_seconds(..., last)`), `tools/remote-cli/src/actions.ts`, `README.md`, `tests/test_baselines.py`.

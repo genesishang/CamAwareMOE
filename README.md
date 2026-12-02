@@ -358,12 +358,14 @@ uv run python -m baselines.wise_ft --ckpt <run>/best.pt       # blend with the p
 
 The plan runs the experiment table (EXPERIMENT_CHOICES.md 12): rows 1 (pretrained ResNet-50 / ResNet-152 /
 MobileNetV3), 2-7 (real data, + GAN set, + diffusion set, the hand-damage control, + geometric damage on the
-synthetic sets), 11-12 (AugMix), and with `OPTIONAL=1` rows 10 and 13, each trained row with 3 seeds, in run
-folders `exp<row>_<model>_s<seed>`. The rows are listed in `configs/baselines/experiment_table.txt`. A row whose GAN
+synthetic sets), 11-12 (AugMix), each with 3 seeds; then rows 14-16, 19, 20 (clean mode: no damage on Tiny; seed 0
+only); with `OPTIONAL=1` also rows 10, 13 and 17-18; in run folders `exp<row>_<model>_s<seed>`. ResNet-152 runs go
+after every other run. The rows are in `configs/baselines/experiments.yaml` (each question, its runs, and what they train on, down to
+which generator and what it was trained on; `python -m baselines.table` prints them). A row whose GAN
 or diffusion sets aren't finished waits (listed at the end, not a failure). In tmux, a progress board sits above the
 plan's output: a bar per run (done with its ES-test auto score, running with its epoch and time left, queued,
 waiting for sets, failed) and the ETA for the whole table. Up to `JOBS` (default 4) runs share the GPU, within the
-table's `limit` / `apart` lines: one ResNet-152 at a time and never next to a ResNet-50, up to 2 ResNet-50s, up to 4
+table's `gpu:` rules: one ResNet-152 at a time and never next to a ResNet-50, up to 2 ResNet-50s, up to 4
 MobileNets; a run that still runs out of GPU memory is retried once with nothing else running. The MoE rows (2d, 3d, 4d, 8, 9) come once the MoE is built.
 
 In the remote UI: **Experiments** (`p`) → **Tiny ImageNet baselines** builds the index, runs the plan in tmux (`scripts/remote_baselines.sh`) and

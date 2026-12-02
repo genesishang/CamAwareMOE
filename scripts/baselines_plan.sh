@@ -16,10 +16,11 @@
 #    ES-tune (and ES-test manual).
 # 2. Row 5's hand-damaged copies of the 90k Tiny training photos (baselines.export --modes mixed: the same damage
 #    as training), once.
-# 3. Every trained row, seed 0 for all of them, then seed 1, then seed 2 (partial results stay balanced). Each run:
-#    train, test (ES-test auto + VizWiz), then ES-test manual (test_summary_manual.json).
+# 3. Every trained row: wave 1 (rows 2-13) seed 0 for all of them, then seed 1, then seed 2 (partial results stay
+#    balanced); then wave 2 (rows 14-20, seed 0 only). ResNet-152 runs go after every other run (the table's
+#    gpu: last). Each run: train, test (ES-test auto + VizWiz), then ES-test manual (test_summary_manual.json).
 #    All train on Tiny ImageNet train (90k, damaged by the mode) + the ES training scenes (manual and auto photos,
-#    never damaged); "our damage" is --mode mixed. Run folders: exp<row>_<model>_s<seed>.
+#    never damaged); "our damage" is --mode mixed, "clean" is --mode clean. Run folders: exp<row>_<model>_s<seed>.
 #      2a-c   real only                                                 ResNet-50 / ResNet-152 / MobileNetV3
 #      3a-c   + the GAN set (Genesis's 3 parts x 30k)
 #      4a-c   + the diffusion set (3 parts x 30k)
@@ -28,17 +29,26 @@
 #      7a-c   + the diffusion set, the same
 #      11     AugMix in place of our damage                              ResNet-50
 #      12     our damage, then AugMix
+#    Wave 2, clean mode (no damage on Tiny), seed 0 only:
+#      14a-c  real only                                                 ResNet-50 / ResNet-152 / MobileNetV3
+#      15a-c  + the GAN set
+#      16a-c  + the diffusion set
+#      19a-c  + the same 90k Tiny photos again, clean (a check: should match 14)
+#      20a-c  + row 5's 90k hand-damaged copies
 #    OPTIONAL=1 adds:
 #      10a-f  + one 30k part (a-c: GAN manual / auto / VizWiz look; d-f: the same from diffusion)   ResNet-50
 #      13b-c  AugMix in place of our damage                              ResNet-152 / MobileNetV3
-#    The rows and their sets are in configs/baselines/experiment_table.txt.
+#      17a-c  clean, + the GAN set with geometric damage (seed 0)
+#      18a-c  clean, + the diffusion set with geometric damage (seed 0)
+#    The rows and their sets are in configs/baselines/experiments.yaml (python -m baselines.table shows them).
 #    A row whose sets aren't finished yet (no index_train.csv in the set's folder) waits: it's listed at the end and
 #    not counted as a failure; run the plan again once they're made.
 # 4. The table (python -m baselines.collect).
 # Runs at once: up to JOBS (default 4) in total, within the table's limit and apart lines (GPU memory): one
 # ResNet-152 at a time and never next to a ResNet-50, up to 2 ResNet-50s, up to 4 MobileNets. Runs are independent
 # (own seed, own folder), so the results are the same as one at a time. Within each seed the runs go model by model
-# (the order of the limit lines), and whatever fits starts; a run that has to wait holds back later runs of its model
+# (the order of the limit lines); the models on the table's last line (ResNet-152) go after all the others, required
+# rows then optional ones (it then runs one at a time, next to nothing). Whatever fits starts; a run that has to wait holds back later runs of its model
 # and of the models kept apart from it, so it isn't skipped forever. A step that runs out of GPU memory anyway is
 # retried once with nothing else running (then it counts as failed). WORKERS (image-loading processes per step)
 # defaults to the cores / JOBS, between 2 and 8.
@@ -77,15 +87,20 @@ WAITING="$LOGS/.waiting.$$"
 : > "$WAITING"
 trap 'rm -f "$FAILED" "$WAITING"' EXIT
 
-# The rows and the sets they train on: configs/baselines/experiment_table.txt (python -m baselines.progress reads it too).
-TABLE="${TABLE:-configs/baselines/experiment_table.txt}"
+# The rows and the sets they train on: configs/baselines/experiments.yaml, read through python -m baselines.table
+# --plan (python -m baselines.progress reads it too; python -m baselines.table alone prints a readable overview).
+TABLE="${TABLE:-configs/baselines/experiments.yaml}"
+PLAN_LINES=$("${PY[@]}" -m baselines.table --plan --table "$TABLE") || { echo "Couldn't read $TABLE"; exit 2; }
 PRETRAINED=()   # "row model"
-REQUIRED=()     # "row model mode extra-sets extra-damage", the sets as paths under the data root
+REQUIRED=()     # "row model mode extra-sets extra-damage", the sets as paths under the data root (seeds: SEEDS_<row>,
+                # wave: WAVE_<row>)
 OPTIONAL_ROWS=()
-HAND_ROWS=()    # rows that train on HAND, which the plan makes itself
-HAND=""
+HAND_ROWS=()    # rows that train on the set the plan makes itself (made_by_plan: the hand-damaged copies)
+HAND=""         # its path
+HAND_SET=""     # its name
 LIMIT_ORDER=()  # models with a limit line, in order: the order the runs go in within each seed
 APART=()        # "model model" pairs never run together
+LAST=()         # models run after every other run
 set_paths() {  # set names joined by commas (or -) -> their paths joined by commas
     [ "$1" = "-" ] && { echo "-"; return; }
     local name var out=""
@@ -97,20 +112,23 @@ set_paths() {  # set names joined by commas (or -) -> their paths joined by comm
     done
     echo "$out"
 }
-while read -r kind a b c d e f _; do
+while read -r kind a b c d e f g h _; do
     case "$kind" in
-        set) printf -v "SET_$a" '%s' "$b"; [ "$a" = HAND ] && HAND="$b" ;;
+        set) printf -v "SET_$a" '%s' "$b"; [ "${c:-}" = made_by_plan ] && { HAND="$b"; HAND_SET="$a"; } ;;
         pretrained) PRETRAINED+=("$a $b") ;;
         limit) printf -v "LIMIT_$a" '%s' "$b"; LIMIT_ORDER+=("$a") ;;
         apart) APART+=("$a $b") ;;
+        last) LAST+=("$a") ;;
         row)
             extra=$(set_paths "$d") || exit 2
-            case ",$d," in *,HAND,*) HAND_ROWS+=("$a") ;; esac
-            if [ "${f:-}" = optional ]; then OPTIONAL_ROWS+=("$a $b $c $extra $e"); else REQUIRED+=("$a $b $c $extra $e"); fi ;;
-        ''|'#'*) ;;
+            printf -v "SEEDS_$a" '%s' "${f//,/ }"
+            printf -v "WAVE_$a" '%s' "$g"
+            [ -n "$HAND_SET" ] && case ",$d," in *",$HAND_SET,"*) HAND_ROWS+=("$a") ;; esac
+            if [ "${h:-}" = optional ]; then OPTIONAL_ROWS+=("$a $b $c $extra $e"); else REQUIRED+=("$a $b $c $extra $e"); fi ;;
+        '') ;;
         *) echo "$TABLE: unknown line '$kind $a ...'"; exit 2 ;;
     esac
-done < <(sed 's/#.*//' "$TABLE")
+done <<< "$PLAN_LINES"
 EXPERIMENTS=("${REQUIRED[@]}")
 [ -n "${OPTIONAL:-}" ] && EXPERIMENTS+=(${OPTIONAL_ROWS[@]+"${OPTIONAL_ROWS[@]}"})
 
@@ -122,8 +140,9 @@ limits=""
 for m in ${LIMIT_ORDER[@]+"${LIMIT_ORDER[@]}"}; do v="LIMIT_$m"; limits="${limits:+$limits,}$m:${!v}"; done
 apart=""
 for pair in ${APART[@]+"${APART[@]}"}; do apart="${apart:+$apart,}${pair/ /+}"; done
-printf 'pid=%s\nstarted=%s\njobs=%s\nsteps=%s\noptional=%s\nlimits=%s\napart=%s\n' "$$" "$(date +%s)" "$JOBS" \
-    "$STEPS" "${OPTIONAL:-}" "$limits" "$apart" > "$LOGS/plan_state"
+last=$(IFS=,; echo "${LAST[*]-}")
+printf 'pid=%s\nstarted=%s\njobs=%s\nsteps=%s\noptional=%s\nlimits=%s\napart=%s\nlast=%s\n' "$$" "$(date +%s)" "$JOBS" \
+    "$STEPS" "${OPTIONAL:-}" "$limits" "$apart" "$last" > "$LOGS/plan_state"
 
 stamp() { date '+%Y-%m-%d %H:%M:%S'; }
 wants() { case ",$STEPS," in *",$1,"*) return 0 ;; esac; return 1; }
@@ -261,7 +280,12 @@ reap() {  # drop the runs that have finished; one that ran out of GPU memory goe
 rules=""
 for m in ${LIMIT_ORDER[@]+"${LIMIT_ORDER[@]}"}; do rules="${rules:+$rules, }$m $(limit_of "$m")"; done
 for pair in ${APART[@]+"${APART[@]}"}; do rules="${rules:+$rules; }${pair/ / never with }"; done
-echo "[$(stamp)] plan: STEPS=$STEPS, ${#EXPERIMENTS[@]} rows x 3 seeds, up to $JOBS run(s) at a time${rules:+ ($rules)}," \
+[ ${#LAST[@]} -gt 0 ] && rules="${rules:+$rules; }${LAST[*]} last"
+seeds_of() { local v="SEEDS_$1"; echo "${!v}"; }
+wave_of() { local v="WAVE_$1"; echo "${!v}"; }
+n_runs=0
+for e in "${EXPERIMENTS[@]}"; do read -r row _ <<< "$e"; for s in $(seeds_of "$row"); do n_runs=$(( n_runs + 1 )); done; done
+echo "[$(stamp)] plan: STEPS=$STEPS, ${#EXPERIMENTS[@]} rows ($n_runs runs), up to $JOBS run(s) at a time${rules:+ ($rules)}," \
      "$WORKERS image-loading workers each ($CORES cores)"
 for pre in "${PRETRAINED[@]}"; do
     read -r row arch <<< "$pre"
@@ -280,15 +304,17 @@ done
 # HAND, the hand-damaged copies (CPU only), whenever a training on it is picked (ONLY=_s0 too).
 need_hand=""
 for row in ${HAND_ROWS[@]+"${HAND_ROWS[@]}"}; do
-    for seed in 0 1 2; do selected "train_${row}_s$seed" && need_hand=1; done
+    for seed in $(seeds_of "$row"); do selected "train_${row}_s$seed" && need_hand=1; done
 done
 if wants train && [ -n "$need_hand" ]; then
     ONLY="" step export_hand "$DATA/$HAND" "${PY[@]}" -m baselines.export --modes mixed --roles train
 fi
 
-# Seed 0 of every row, then seed 1, then seed 2; the optional rows after all of those. Within a seed, model by model
-# in the order of the table's limit lines (models without one last), rows in table order. A queue item is
-# "row model mode extra extra-mode seed alone" (alone = 1: an out-of-memory retry, run with nothing else).
+# Wave by wave; within a wave seed 0 of every row, then seed 1, then seed 2 (each row only its own seeds); the
+# optional rows after all of those. Within a seed, model by model in the order of the table's limit lines (models
+# without one last), rows in table order. All of that first for every model but the table's last ones, then again
+# for those. A queue item is "row model mode extra extra-mode seed alone" (alone = 1: an out-of-memory retry, run
+# with nothing else).
 by_model() {  # rows...: the same rows, grouped by model
     local m e row arch seen=" "
     for m in ${LIMIT_ORDER[@]+"${LIMIT_ORDER[@]}"}; do
@@ -300,15 +326,32 @@ by_model() {  # rows...: the same rows, grouped by model
         case "$seen" in *" $arch "*) ;; *) echo "$e" ;; esac
     done
 }
+is_last() { case " ${LAST[*]-} " in *" $1 "*) return 0 ;; esac; return 1; }
 PENDING=()
-add_seeds() {
-    local seed e
-    for seed in 0 1 2; do
-        while read -r e; do [ -n "$e" ] && PENDING+=("$e $seed 0"); done < <(by_model "$@")
+add_runs() {  # first|last rows...: queue the rows' runs of the models that go first (or last)
+    local part="$1" wave seed e row arch waves seeds
+    shift
+    waves=$(for e in "$@"; do read -r row _ <<< "$e"; wave_of "$row"; done | sort -n -u)
+    for wave in $waves; do
+        seeds=$(for e in "$@"; do
+            read -r row _ <<< "$e"; [ "$(wave_of "$row")" = "$wave" ] && seeds_of "$row" | tr ' ' '\n'
+        done | sort -n -u)
+        for seed in $seeds; do
+            while read -r e; do
+                [ -n "$e" ] || continue
+                read -r row arch _ <<< "$e"
+                [ "$(wave_of "$row")" = "$wave" ] || continue
+                case " $(seeds_of "$row") " in *" $seed "*) ;; *) continue ;; esac
+                if is_last "$arch"; then [ "$part" = last ] || continue; else [ "$part" = first ] || continue; fi
+                PENDING+=("$e $seed 0")
+            done < <(by_model "$@")
+        done
     done
 }
-add_seeds "${REQUIRED[@]}"
-[ -n "${OPTIONAL:-}" ] && add_seeds ${OPTIONAL_ROWS[@]+"${OPTIONAL_ROWS[@]}"}
+for part in first last; do
+    add_runs "$part" "${REQUIRED[@]}"
+    [ -n "${OPTIONAL:-}" ] && add_runs "$part" ${OPTIONAL_ROWS[@]+"${OPTIONAL_ROWS[@]}"}
+done
 
 # Each pass starts every queued run that fits, in queue order. A run that has to wait holds back the later runs of
 # its model and of the models kept apart from it (an alone retry holds back everything), so a ResNet-152 waiting

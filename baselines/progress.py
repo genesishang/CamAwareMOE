@@ -4,7 +4,8 @@
     python -m baselines.progress --watch    # redraw every 30 s (Ctrl+C to stop); remote_baselines.sh shows it
                                             # above the plan in its tmux window
 
-Reads the rows from configs/baselines/experiment_table.txt (the plan's own list) and, under <data root>/runs/baselines/:
+Reads the rows from configs/baselines/experiments.yaml (via baselines.table: the plan's own list) and, under
+<data root>/runs/baselines/:
     logs/plan_state      how the plan runs (its pid, how many models at a time, which steps, optional rows)
     logs/status/<step>   each step's state: running / ok / fail, with start and end times
     logs/<step>.log      a running training's epoch and step (its progress)
@@ -14,8 +15,8 @@ A run is done once its wanted steps' done-files are there, so runs finished befo
 The ETA adds up what's left: a running training from its own speed so far; a queued step from the average time
 that kind of step (train / test / manual) took for that model in this plan, or a rough guess until one has
 finished (then the ETA is marked ~?). It allows for how many run at once: JOBS in total, the table's limit per model
-(one ResNet-152 at a time, ...) and its apart pairs (models that never run together). Rows waiting for their GAN or
-diffusion sets aren't in it.
+(one ResNet-152 at a time, ...), its apart pairs (models that never run together) and its last models (run after all
+the others). Rows waiting for their GAN or diffusion sets aren't in it. Each row shows only its own seeds.
 """
 import argparse
 import json
@@ -24,16 +25,15 @@ import re
 import shutil
 import sys
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from camawaremoe.utils.paths import REPO_ROOT, data_root
+from camawaremoe.utils.paths import data_root
 
 from .common import runs_dir
+from .table import TABLE, Row, read_last, read_rules, read_table  # noqa: F401  (Row: for callers)
 
-TABLE = REPO_ROOT / "configs" / "baselines" / "experiment_table.txt"
-SEEDS = (0, 1, 2)
 # Rough minutes per step on the 5090, until a step of that kind and model has finished in this plan.
 GUESS_MIN = {
     "train": {"mobilenet_v3": 40, "resnet50": 70, "resnet152": 150},
@@ -43,60 +43,23 @@ GUESS_MIN = {
 STEP_LINE = re.compile(r"epoch (\d+) step (\d+)/(\d+)")
 
 
-@dataclass
-class Row:
-    row: str
-    model: str
-    mode: str = ""
-    extra: list = field(default_factory=list)   # set paths under the data root
-    extra_mode: str = "none"
-    optional: bool = False
-    pretrained: bool = False
-
-
-def read_table(path=TABLE):
-    """The rows in plan order (pretrained first), as Row objects."""
-    sets, rows = {}, []
-    for raw in Path(path).read_text().splitlines():
-        words = raw.split("#", 1)[0].split()
-        if not words:
-            continue
-        kind, rest = words[0], words[1:]
-        if kind == "set":
-            sets[rest[0]] = rest[1]
-        elif kind == "pretrained":
-            rows.append(Row(rest[0], rest[1], pretrained=True))
-        elif kind == "row":
-            row, model, mode, extra, extra_mode = rest[:5]
-            paths = [] if extra == "-" else [p for name in extra.split(",") for p in sets[name].split(",")]
-            rows.append(Row(row, model, mode, paths, extra_mode, optional="optional" in rest[5:]))
-        elif kind not in ("limit", "apart"):
-            raise ValueError(f"{path}: unknown line {raw!r}")
-    return rows
-
-
-def read_rules(path=TABLE):
-    """The table's limit and apart lines: ({model: most at once}, [(model, model) never together])."""
-    limits, apart = {}, []
-    for raw in Path(path).read_text().splitlines():
-        words = raw.split("#", 1)[0].split()
-        if words and words[0] == "limit":
-            limits[words[1]] = int(words[2])
-        elif words and words[0] == "apart":
-            apart.append((words[1], words[2]))
-    return limits, apart
-
-
 def rules_from_state(state, table=TABLE):
-    """The rules the running plan wrote to plan_state (limits=a:1,b:2, apart=a+b), else the table's."""
+    """The rules the running plan wrote to plan_state (limits=a:1,b:2, apart=a+b, last=a), else the table's:
+    (limits, apart, last)."""
     if "limits" not in state:
-        return read_rules(table)
+        return (*read_rules(table), read_last(table))
     limits = {m: int(n) for m, n in (x.split(":") for x in state["limits"].split(",") if x)}
-    return limits, [tuple(x.split("+")) for x in state.get("apart", "").split(",") if x]
+    return (limits, [tuple(x.split("+")) for x in state.get("apart", "").split(",") if x],
+            [x for x in state.get("last", "").split(",") if x])
 
 
-def eta_seconds(runs, jobs, limits, apart):
-    """Time left for the runs still to go, at most `jobs` at once and within each model's limit and the apart pairs."""
+def eta_seconds(runs, jobs, limits, apart, last=()):
+    """Time left for the runs still to go, at most `jobs` at once and within each model's limit and the apart pairs;
+    the last models' runs only start once the others are done."""
+    if last:
+        first = [r for r in runs if r.row.model not in last]
+        later = [r for r in runs if r.row.model in last]
+        return eta_seconds(first, jobs, limits, apart) + eta_seconds(later, jobs, limits, apart)
     left = {}
     for r in runs:
         if r.state in ("running", "queued", "failed"):
@@ -190,7 +153,7 @@ def run_folder(runs, row, seed):
 def make_runs(rows, runs, logs, wanted):
     out = []
     for row in rows:
-        for seed in ([None] if row.pretrained else SEEDS):
+        for seed in ([None] if row.pretrained else row.seeds):
             folder = run_folder(runs, row, seed)
             tag = row.row if row.pretrained else f"{row.row}_s{seed}"
             steps = []
@@ -347,8 +310,8 @@ def render(runs, state, color=False, now=None, width=None):
     n = {s: sum(r.state == s for r in runs) for s in STATE_COLOR}
     total = sum(1 for _ in counted) or 1
     frac = sum(r.frac for r in counted) / total
-    limits, apart = state.get("rules") or ({}, [])
-    eta = eta_seconds(runs, jobs, limits, apart)
+    limits, apart, last = state.get("rules") or ({}, [], [])
+    eta = eta_seconds(runs, jobs, limits, apart, last)
     guessed = any(r.guessed for r in runs if r.state in ("running", "queued"))
     now_running = {}
     for r in runs:
@@ -367,12 +330,16 @@ def render(runs, state, color=False, now=None, width=None):
                               for s in ("running", "done", "queued", "waiting", "failed") if n[s]))
     lines.append("")
     cw = 30
-    lines.append(paint((f"{'row':5}{'model':14}" + "".join(f"{'seed ' + str(s):{cw}}" for s in SEEDS)).rstrip(), DIM))
+    seeds = sorted({r.seed for r in runs if r.seed is not None}) or [0]
+    lines.append(paint((f"{'row':5}{'model':14}" + "".join(f"{'seed ' + str(s):{cw}}" for s in seeds)).rstrip(), DIM))
     by_row = {}
     for r in runs:
-        by_row.setdefault(r.row.row, []).append(r)
+        by_row.setdefault(r.row.row, {})[r.seed] = r
     for row, rs in by_row.items():
-        lines.append(f"{row:5}{rs[0].row.model:14}" + "".join(cell(r, paint, cw) for r in rs).rstrip())
+        first = next(iter(rs.values()))
+        cols = [rs[None]] if None in rs else [rs.get(s) for s in seeds]   # a row without a seed: blank
+        lines.append(f"{row:5}{first.row.model:14}" +
+                     "".join(cell(r, paint, cw) if r else " " * cw for r in cols).rstrip())
 
     waiting = sorted({d for r in runs if r.state == "waiting" for d in r.detail.split(", ")})
     failed = [r.detail for r in runs if r.state == "failed"]
@@ -396,7 +363,7 @@ def collect_runs(table=TABLE, runs=None, data=None, now=None):
     state["rules"] = rules_from_state(state, table)
     wanted = state.get("steps", "train,manual").split(",")
     rows = [r for r in read_table(table) if not r.optional or state.get("optional")
-            or any(run_folder(runs, r, s).exists() for s in SEEDS)]
+            or any(run_folder(runs, r, s).exists() for s in r.seeds)]
     all_runs = make_runs(rows, runs, logs, wanted)
     typical = typical_times(all_runs, logs)
     now = now or time.time()
