@@ -3,7 +3,7 @@
 #
 # Every trained run has 3 seeds (0, 1, 2) unless its experiment sets seeds. Paths are under the data root. A run's
 # defaults come from its experiment; a run can override trains_on, damage and extra_damage. The MoE (model: moe,
-# EXPERIMENT_CHOICES.md 13) runs next to the baselines on the same data (2d, 3d, 4d, 5d, 14d, 15d, 16d); its ablations
+# EXPERIMENT_CHOICES.md 13) runs next to the baselines on the same data (2d, 3d, 4d, 5d, 14d, 15d, 16d, 20d); its ablations
 # 8 and 9a-c train on the data of the best of 2d / 3d / 4d (data_from), picked once those are finished.
 
 # ---------------------------------------------------------------------------------------------------------
@@ -196,33 +196,34 @@ experiments:
     compare_with: [11, 2b, 2c]
     runs: {13b: resnet152, 13c: mobilenet_v3}
 
-  # Clean mode (2026-12-02, EXPERIMENT_CHOICES.md 12.8): no damage on Tiny. One seed, after rows 2-12 (wave 2).
+  # Clean mode (2026-12-02, EXPERIMENT_CHOICES.md 12.8, 12.9): no damage on Tiny, after rows 2-13 (wave 2). Seeds 0-2;
+  # the MoE runs (14d-16d, 20d) seed 0 only.
   - id: 14
     question: "Real data, clean: what does our damage add to row 2?"
     trains_on: [tiny_train, es_train_scenes]
     damage: []
-    seeds: [0]
+    seeds: [0, 1, 2]
     wave: 2
     compare_with: [2]
-    runs: {14a: resnet50, 14b: resnet152, 14c: mobilenet_v3, 14d: moe}
+    runs: {14a: resnet50, 14b: resnet152, 14c: mobilenet_v3, 14d: {model: moe, seeds: [0]}}
 
   - id: 15
     question: "Clean Tiny + the GAN set: do GAN images help without our damage?"
     trains_on: [tiny_train, es_train_scenes, gan1_es_manual, gan1_es_auto, gan2_vizwiz]
     damage: []
-    seeds: [0]
+    seeds: [0, 1, 2]
     wave: 2
     compare_with: [3, 14]
-    runs: {15a: resnet50, 15b: resnet152, 15c: mobilenet_v3, 15d: moe}
+    runs: {15a: resnet50, 15b: resnet152, 15c: mobilenet_v3, 15d: {model: moe, seeds: [0]}}
 
   - id: 16
     question: "Clean Tiny + the diffusion set. Against 15: GAN vs diffusion, without our damage."
     trains_on: [tiny_train, es_train_scenes, diff_es_manual, diff_es_auto, diff_vizwiz]
     damage: []
-    seeds: [0]
+    seeds: [0, 1, 2]
     wave: 2
     compare_with: [4, 14, 15]
-    runs: {16a: resnet50, 16b: resnet152, 16c: mobilenet_v3, 16d: moe}
+    runs: {16a: resnet50, 16b: resnet152, 16c: mobilenet_v3, 16d: {model: moe, seeds: [0]}}
 
   - id: 17
     question: "Clean Tiny + the GAN set with geometric damage"
@@ -230,7 +231,7 @@ experiments:
     trains_on: [tiny_train, es_train_scenes, gan1_es_manual, gan1_es_auto, gan2_vizwiz]
     damage: []
     extra_damage: [geometric]
-    seeds: [0]
+    seeds: [0, 1, 2]
     wave: 2
     compare_with: [6, 15]
     runs: {17a: resnet50, 17b: resnet152, 17c: mobilenet_v3}
@@ -241,7 +242,7 @@ experiments:
     trains_on: [tiny_train, es_train_scenes, diff_es_manual, diff_es_auto, diff_vizwiz]
     damage: []
     extra_damage: [geometric]
-    seeds: [0]
+    seeds: [0, 1, 2]
     wave: 2
     compare_with: [7, 16, 17]
     runs: {18a: resnet50, 18b: resnet152, 18c: mobilenet_v3}
@@ -250,7 +251,7 @@ experiments:
     question: "Clean, with 90k more Tiny images (the same photos again): a check that should match 14"
     trains_on: [tiny_train, es_train_scenes, tiny_clean_copy]
     damage: []
-    seeds: [0]
+    seeds: [0, 1, 2]
     wave: 2
     compare_with: [14]
     runs: {19a: resnet50, 19b: resnet152, 19c: mobilenet_v3}
@@ -259,10 +260,10 @@ experiments:
     question: "Clean Tiny + 90k copies with our damage made once: systematic corruptions, fixed instead of on the fly"
     trains_on: [tiny_train, es_train_scenes, tiny_hand_damaged]
     damage: []
-    seeds: [0]
+    seeds: [0, 1, 2]
     wave: 2
     compare_with: [2, 5, 14]
-    runs: {20a: resnet50, 20b: resnet152, 20c: mobilenet_v3}
+    runs: {20a: resnet50, 20b: resnet152, 20c: mobilenet_v3, 20d: {model: moe, seeds: [0]}}
 
   # The MoE's ablations (EXPERIMENT_CHOICES.md 13): on the data of the best of 2d / 3d / 4d by mean ES-tune auto,
   # picked by python -m baselines.pick_best once all their seeds are done (runs/baselines/moe_pick.json says which
@@ -289,7 +290,7 @@ experiments:
 # The presentation set (EXPERIMENT_CHOICES.md 13.10): these runs go before every other run in the plan, seed by seed in
 # the order given (2d / 3d / 4d / 5d seed 0, then seed 1, then 2; then 8 and 9a seed 0 once the pick is made). Their ES-test
 # manual tests (and upper bounds) wait until all of them have trained and been tested. Every other run (8 / 9a seeds 1-2,
-# 9b, 9c, 14d-16d) follows in the usual order.
+# 9b, 9c, 14d-16d, 20d) follows in the usual order.
 first:
   about: "for the presentation: the MoE against the baselines on real / GAN / diffusion / hand-damaged data, and the two ablations that back the claim (router, camera settings)"
   runs: {2d: [0, 1, 2], 3d: [0, 1, 2], 4d: [0, 1, 2], 5d: [0, 1, 2], 8: [0], 9a: [0]}

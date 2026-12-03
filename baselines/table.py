@@ -8,8 +8,8 @@ The YAML names its real datasets (sources), the generators that made the synthet
 train on tiny_train and es_train_scenes (baselines.train always loads both), or loading fails. Damage lists turn
 into the trainer's modes: [] -> clean, [ours] -> mixed, [augmix] -> augmix, [ours, augmix] -> augmix+mixed; extra
 damage [] -> none, [geometric] -> geometric. An experiment's seeds (default 0, 1, 2) and wave (default 1: the plan runs
-wave 1, every seed, before wave 2) come from defaults unless it sets them; gpu: last names the models the plan runs
-after everything else.
+wave 1, every seed, before wave 2) come from defaults unless it sets them; a run may set its own seeds, which win over
+its experiment's. gpu: last names the models the plan runs after everything else.
 
 MoE runs (model: moe, EXPERIMENT_CHOICES.md 13) may set moe: {gates, settings, flaw_labels} (the defaults are the
 default MoE: router, kl, false). An experiment with data_from: {best_of: [rows], by: es_tune_auto} gives no trains_on:
@@ -96,7 +96,7 @@ def read_table(path=TABLE):
             damage = list(r.get("damage", e.get("damage", defaults.get("damage", ["ours"]))))
             extra_damage = list(r.get("extra_damage", e.get("extra_damage", defaults.get("extra_damage", []))))
             where = f"run {row}"
-            seeds = tuple(int(s) for s in e.get("seeds", defaults.get("seeds", [0, 1, 2])))
+            seeds = tuple(int(s) for s in r.get("seeds", e.get("seeds", defaults.get("seeds", [0, 1, 2]))))
             wave = int(e.get("wave", defaults.get("wave", 1)))
             if not seeds or len(set(seeds)) != len(seeds) or min(seeds) < 0:
                 raise ValueError(f"{path}: {where}: seeds must be distinct whole numbers from 0, not {list(seeds)}")

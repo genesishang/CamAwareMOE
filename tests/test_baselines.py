@@ -326,7 +326,7 @@ DIFF_SETS = ["diff_es/diff_es_pc150_p0", "diff_es/diff_es_pc150_p1", "diff_vizwi
 MAIN_ROWS = ["2a", "2b", "2c", "2d", "3a", "3b", "3c", "3d", "4a", "4b", "4c", "4d", "5", "5d", "6a", "6b", "6c", "7a", "7b",
              "7c", "11", "12"]
 # wave 2: clean mode, seed 0 only
-CLEAN_ROWS = [f"{n}{m}" for n in (14, 15, 16) for m in "abcd"] + [f"{n}{m}" for n in (19, 20) for m in "abc"]
+CLEAN_ROWS = [f"{n}{m}" for n in (14, 15, 16) for m in "abcd"] + [f"{n}{m}" for n in (19, 20) for m in "abc"] + ["20d"]
 MOE_ABLATIONS = ["8", "9a", "9b", "9c"]   # wave 3: on the data of the best of 2d / 3d / 4d
 ARCH = {"a": "resnet50", "b": "resnet152", "c": "mobilenet_v3", "d": "moe"}
 
@@ -365,23 +365,23 @@ def started(stdout):
 def test_plan_runs_models_in_parallel_and_still_catches_failures(tmp_path):
     r, runs = run_plan(tmp_path, JOBS="3", STEPS="train", WORKERS="5")
     assert r.returncode == 1, r.stdout + r.stderr
-    assert ("44 rows (96 runs), up to 3 run(s) at a time (resnet152 1, resnet50 2, moe 2, mobilenet_v3 4; "
+    assert ("45 rows (127 runs), up to 3 run(s) at a time (resnet152 1, resnet50 2, moe 2, mobilenet_v3 4; "
             "resnet152 never with resnet50; resnet152 never with moe; resnet152 last), 5 image-loading workers each") \
         in r.stdout
     assert r.stdout.strip().splitlines()[-1].endswith("failed: train_2b_s1")
     assert "START test_2b_s1" not in r.stdout                          # a failed training skips its tests
     # No GAN or diffusion set made yet: rows 3, 4, 6, 7, 15 and 16 wait (not failures); 2, 5 (its export), 11, 12
-    # run with 3 seeds, the clean rows 14, 19 and 20 with seed 0 only.
+    # run with 3 seeds, and so do the clean rows 14, 19 and 20, except 14d and 20d (the MoE, seed 0 only: a run's own seeds).
     ready = ["2a", "2b", "2c", "2d", "5", "5d", "11", "12"]
-    clean = [f"{n}{m}" for n in (14, 19, 20) for m in "abc"] + ["14d"]
+    clean = [f"{n}{m}" for n in (14, 19, 20) for m in "abc"]
     trained = sorted(p.name for p in runs.iterdir() if p.name.startswith("exp"))
-    assert len(trained) == 3 * len(ready) - 1 + len(clean)
+    assert len(trained) == 3 * len(ready) - 1 + 3 * len(clean) + 2
     assert all((runs / t / "test_summary.json").exists() for t in trained)
-    assert {t.split("_")[0][3:] for t in trained} == set(ready + clean)
-    assert not any(t.startswith("exp14a_") and not t.endswith("_s0") for t in trained)
+    assert {t.split("_")[0][3:] for t in trained} == set(ready + clean + ["14d", "20d"])
+    assert "exp14a_resnet50_s2" in trained and not any(t.startswith("exp14d_") and not t.endswith("_s0") for t in trained)
     waiting = r.stdout.split("Waiting for their sets")[1].split("\n")[0]
     assert all(f"train_{row}_s{s}" in waiting for row in ("3a", "4b", "6c", "7a") for s in range(3))
-    assert "train_15a_s0" in waiting and "train_16c_s0" in waiting and "train_15a_s1" not in waiting
+    assert "train_15a_s1" in waiting and "train_16d_s0" in waiting and "train_16d_s1" not in waiting
     assert "train_2a" not in waiting
     # rows 8 / 9 wait for the pick: 3d and 4d can't train without their sets
     no_pick = r.stdout.split("Waiting for the pick of their data")[1].split("\n")[0]
@@ -419,14 +419,14 @@ def test_plan_runs_a_row_once_its_sets_are_made(tmp_path):
 
 def test_plan_optional_rows(tmp_path):
     r, runs = run_plan(tmp_path, sets=GAN_SETS + DIFF_SETS[:1], OPTIONAL="1", ONLY="train_1", STEPS="train")
-    assert "58 rows (126 runs)" in r.stdout, r.stdout + r.stderr
+    assert "59 rows (169 runs)" in r.stdout, r.stdout + r.stderr
     # ONLY=train_1 picks rows 10x-19x; of row 10's diffusion parts only 10d's is made, so 16 and 18 wait too
     assert {p.name for p in runs.iterdir() if p.name.startswith("exp") and p.name.endswith("_s0")} == \
         {"exp10a_resnet50_s0", "exp10b_resnet50_s0", "exp10c_resnet50_s0", "exp10d_resnet50_s0",
          "exp11_resnet50_s0", "exp12_resnet50_s0", "exp13b_resnet152_s0", "exp13c_mobilenet_v3_s0"} | \
         {f"exp{n}{m}_{ARCH[m]}_s0" for n in (14, 15, 17, 19) for m in "abc"} | {"exp14d_moe_s0", "exp15d_moe_s0"}
     assert "WAIT  train_10f_s0" in r.stdout and "WAIT  train_18b_s0" in r.stdout
-    assert not (runs / "exp17a_resnet50_s1").exists()                  # rows 17 and 18: seed 0 only
+    assert (runs / "exp17a_resnet50_s2").exists() and not (runs / "exp15d_moe_s1").exists()   # 15d: seed 0 only
     trains = [s for s in started(r.stdout) if s.startswith("train_")]
     # Required runs before optional ones, within the models that go first and within the ResNet-152s (last)
     pos = {s: i for i, s in enumerate(trains)}
@@ -536,12 +536,14 @@ def test_progress_table_matches_the_plan():
     assert by["5"].extra == ["synthetic/systematic_mixed/index_train.csv"] and by["12"].mode == "augmix+mixed"
     assert sorted(r.row for r in rows if r.optional) == ["10a", "10b", "10c", "10d", "10e", "10f", "13b", "13c",
                                                           "17a", "17b", "17c", "18a", "18b", "18c"]
-    assert by["2a"].seeds == (0, 1, 2) and by["2a"].wave == 1 and by["14b"].seeds == (0,) and by["14b"].wave == 2
+    assert by["2a"].seeds == (0, 1, 2) and by["2a"].wave == 1 and by["14b"].seeds == (0, 1, 2) and by["14b"].wave == 2
     assert by["14a"].mode == "clean" and by["20c"].extra == ["synthetic/systematic_mixed/index_train.csv"]
     assert by["19a"].extra == ["baselines/index/tiny_imagenet.csv"] and by["18c"].extra_mode == "geometric"
     assert by["10d"].extra == [f"synthetic/{DIFF_SETS[0]}"] and by["11"].mode == "augmix" and by["2a"].mode == "mixed"
     assert by["3d"].model == "moe" and by["3d"].extra == by["3a"].extra and by["3d"].moe == {}
     assert by["16d"].seeds == (0,) and by["16d"].wave == 2 and by["16d"].mode == "clean"
+    assert by["20d"].model == "moe" and by["20d"].seeds == (0,) and by["20d"].wave == 2 and by["20d"].mode == "clean"
+    assert by["20d"].extra == by["20a"].extra == ["synthetic/systematic_mixed/index_train.csv"]
     assert by["8"].pick_from == ("2d", "3d", "4d") and by["8"].wave == 3 and by["8"].moe == {"gates": "fixed"}
     assert by["9a"].train_args == ["--moe-settings=none"] and by["9c"].train_args == ["--moe-flaw-labels"]
 
@@ -553,8 +555,8 @@ def test_table_plan_lines_and_overview():
     assert "set tiny_hand_damaged synthetic/systematic_mixed/index_train.csv made_by_plan" in lines
     assert "row 6a resnet50 mixed gan1_es_manual,gan1_es_auto,gan2_vizwiz geometric 0,1,2 1 -" in lines
     assert "row 13c mobilenet_v3 augmix - none 0,1,2 1 - optional" in lines and "pretrained 1b resnet152" in lines
-    assert "row 14a resnet50 clean - none 0 2 -" in lines and "last resnet152" in lines
-    assert "row 18b resnet152 clean diff_es_manual,diff_es_auto,diff_vizwiz geometric 0 2 - optional" in lines
+    assert "row 14a resnet50 clean - none 0,1,2 2 -" in lines and "row 14d moe clean - none 0 2 -" in lines and "last resnet152" in lines
+    assert "row 18b resnet152 clean diff_es_manual,diff_es_auto,diff_vizwiz geometric 0,1,2 2 - optional" in lines
     assert "row 4d moe mixed diff_es_manual,diff_es_auto,diff_vizwiz none 0,1,2 1 -" in lines
     assert "row 9b moe @pick @pick:2d+3d+4d @pick 0,1,2 3 --moe-settings=dropout" in lines
     assert "row 8 moe @pick @pick:2d+3d+4d @pick 0,1,2 3 --moe-gates=fixed" in lines and "limit moe 2" in lines
@@ -562,7 +564,7 @@ def test_table_plan_lines_and_overview():
     text = overview()
     assert "Is it the generator, or just 90k more images?" in text and "compare with 3a, 4a" in text
     assert "gan2 (trained on tiny_train, vizwiz_pool, unconfirmed)" in text
-    assert "(seed 0, wave 2)" in text and "damage      none (clean) on Tiny" in text
+    assert "(seeds 0, 1, 2, wave 2)" in text and "run 14d     moe, seed 0, wave 2" in text and "damage      none (clean) on Tiny" in text
     assert "MoE         gates fixed, settings none, flaw labels off" in text
     assert "the data of the best of 2d, 3d, 4d (by es_tune_auto" in text
 
@@ -575,6 +577,8 @@ def test_table_plan_lines_and_overview():
     (lambda t: t["generators"]["gan1"]["trained_on"].update(data=["imagenet"]), "unknown name 'imagenet'"),
     (lambda t: t["data"]["gan2_vizwiz"].update(generator="gan3"), "unknown name 'gan3'"),
     (lambda t: t["experiments"][1].update(seeds=[0, 0]), "seeds must be distinct"),
+    (lambda t: t["experiments"][1]["runs"].update({"2e": {"model": "resnet50", "seeds": [1, 1]}}),
+     "seeds must be distinct"),
     (lambda t: t["experiments"][1]["runs"].update({"2e": {"model": "moe", "moe": {"gates": "soft"}}}),
      "moe option gates"),
     (lambda t: t["experiments"][1]["runs"].update({"2e": {"model": "resnet50", "moe": {"settings": "none"}}}),
@@ -661,7 +665,7 @@ def test_progress_board(tmp_path):
     assert get["11", 0].state == "failed" and get["11", 0].detail == "train_11_s0"
     assert get["2b", 0].guessed                                 # no ResNet-152 step has finished yet
     assert ("10a", 0) not in get                                # optional rows only with OPTIONAL=1
-    assert ("14a", 0) in get and ("14a", 1) not in get             # a row only has its own seeds
+    assert ("14a", 1) in get and ("14d", 0) in get and ("14d", 1) not in get   # a run only has its own seeds
 
     text = progress.render(all_runs, state, color=False, now=now, width=120)
     assert "plan running · up to 2 at a time · now 1 resnet50" in text and "ETA ~" in text
@@ -669,7 +673,9 @@ def test_progress_board(tmp_path):
     assert "diff_es_pc150_p0" in text.split("Waiting for these sets")[1] and "train_11_s0" in text
     assert "\033[" not in text and "\033[" in progress.render(all_runs, state, color=True, now=now)
     row14 = next(line for line in text.splitlines() if line.startswith("14a "))
-    assert row14.count("queued") == 1                           # one seed, the other columns blank
+    assert row14.count("queued") == 3
+    row14d = next(line for line in text.splitlines() if line.startswith("14d "))
+    assert row14d.count("queued") == 1                          # one seed, the other columns blank
 
     (logs / "plan_state").write_text("pid=999999999\njobs=2\nsteps=train,manual\n")   # the plan has stopped
     stopped = {(r.row.row, r.seed): r for r in progress.collect_runs(runs=runs, data=data, now=now)[0]}
@@ -936,7 +942,7 @@ def test_plan_runs_the_presentation_set_first(tmp_path):
     moe_trains = [s[6:] for s in steps if s.startswith("train_") and arch_of(s[6:].rsplit("_s", 1)[0]) == "moe"]
     assert moe_trains[:12] == PRESENTATION                                 # 2d / 3d / 4d / 5d, seed by seed
     assert set(moe_trains[12:14]) == {"8_s0", "9a_s0"}                     # then the two ablations
-    assert len(moe_trains) == 27                                           # and then everything else
+    assert len(moe_trains) == 28                                           # and then everything else
     # the presentation set's ES-test manual tests wait until all of it has been queued for training
     assert steps.index("manual_2d_s0") > steps.index("train_5d_s2")
     assert steps.index("upper_2d_s0") > steps.index("train_5d_s2")

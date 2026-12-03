@@ -894,6 +894,7 @@ synthetic set traced to its generator and what that was trained on. The MoE rows
 | 2d / 3d / 4d | MoE | the same as 2a / 3a / 4a | MoE scores 1-3: against the a / b / c models trained on the same data |
 | 5d | MoE | the same as 5 | Row 5's control for the MoE (added 2026-12-02) |
 | 14d / 15d / 16d | MoE | the same as 14 / 15 / 16 (clean) | Does the MoE help without our damage? |
+| 20d | MoE | the same as 20 (clean + the 90k `systematic_mixed` copies) | Does the MoE gain from damage made once? (added 2026-12-02, 12.10) |
 | 8 | MoE, fixed equal gates | data of the best of 2d / 3d / 4d | Does the router matter? |
 | 9a / 9b / 9c | MoE without settings / with settings dropout / + hand flaw labels | the same | What do the settings and hand labels add? |
 
@@ -986,7 +987,7 @@ synthetic set traced to its generator and what that was trained on. The MoE rows
 - **Where:** `configs/baselines/experiments.yaml`, `baselines/table.py`, `baselines/progress.py`,
   `scripts/baselines_plan.sh`, `tests/test_baselines.py`, `README.md`.
 
-### 12.8 Clean-mode rows 14-20, one seed, ResNet-152 last (2026-12-02)
+### 12.8 Clean-mode rows 14-20, one seed, ResNet-152 last (2026-12-02; seeds changed in 12.9)
 - **Decision:** seven new experiments, all with **no damage on the Tiny photos** (`--mode clean`, `damage: []` in the
   table), tiny+es (manual + auto) as always, **seed 0 only**, each for ResNet-50 / ResNet-152 / MobileNetV3 (a / b / c):
 
@@ -1017,6 +1018,29 @@ synthetic set traced to its generator and what that was trained on. The MoE rows
 - **Where:** `configs/baselines/experiments.yaml`, `baselines/table.py` (`seeds`, `wave`, `read_last`, `[] -> clean`),
   `scripts/baselines_plan.sh` (`add_runs`, `SEEDS_<row>`, `WAVE_<row>`, `LAST`), `baselines/progress.py` (each row's own
   seeds, `eta_seconds(..., last)`), `tools/remote-cli/src/actions.ts`, `README.md`, `tests/test_baselines.py`.
+
+### 12.9 Clean-mode rows 14-20 get seeds 1 and 2 (2026-12-02)
+- **Decision:** the 21 baseline runs of rows 14-20 (a / b / c: ResNet-50 / ResNet-152 / MobileNetV3, optional 17 and 18
+  included) now have seeds 0, 1 and 2, like rows 2-13. Seed 0 of each is already done; the plan skips finished runs, so
+  only seeds 1 and 2 are new (42 runs; 30 without `OPTIONAL=1`, of which 10 are ResNet-152). The MoE's clean runs
+  (14d / 15d / 16d) stay at seed 0.
+- **How:** a run in the table may now set its own `seeds`, which win over its experiment's. Rows 14-20 say
+  `seeds: [0, 1, 2]`, and 14d / 15d / 16d say `{model: moe, seeds: [0]}`. Still wave 2, and every ResNet-152 run still
+  goes last.
+- **Why:** with one seed, the clean rows can't be compared with rows 2-7 (mean ± std over 3 seeds), and gaps such as
+  14 against 19 (which should match) can't be told apart from seed noise.
+- **Where:** `configs/baselines/experiments.yaml`, `baselines/table.py` (a run's `seeds`), `scripts/baselines_plan.sh`
+  (comments), `tests/test_baselines.py`.
+
+### 12.10 Row 20 gets an MoE run, 20d (2026-12-02)
+- **Decision:** a new run 20d: the MoE (13, default settings) on row 20's data: tiny+es (manual + auto), clean
+  (`--mode clean`), plus the 90k hand-damaged copies saved once (`tiny_hand_damaged`,
+  `synthetic/systematic_mixed/index_train.csv`). Seed 0 only, like 14d-16d (`{model: moe, seeds: [0]}`), wave 2.
+- **Why:** against 14d (clean, no copies) it shows what damage made once adds to the MoE, and against 20a-c it is the
+  MoE's score on that data, the same way 14d-16d sit next to 14-16.
+- **Not in the presentation set:** it runs after it, with the other clean MoE runs (13.10).
+- **Where:** `configs/baselines/experiments.yaml`, `scripts/baselines_plan.sh` (comments), `README.md`,
+  `tools/remote-cli/src/actions.ts`, `tests/test_baselines.py`.
 
 ---
 
@@ -1095,7 +1119,8 @@ it lives) and extends 1.4 (settings may be read during training). Code: `baselin
 |---|---|---|---|---|
 | 2d / 3d / 4d | default | the same as 2a / 3a / 4a | 3 | MoE scores 1-3: against the a / b / c models on the same data |
 | 5d | default | the same as 5: tiny (damaged on the fly) + ES + the 90k saved hand-damaged copies | 3 | Row 5's control for the MoE: do 3d / 4d beat 90k more damaged images? (added 2026-12-02) |
-| 14d / 15d / 16d | default | the same as 14 / 15 / 16 (clean mode) | 0 (wave 2) | Does the MoE help without our damage? |
+| 14d / 15d / 16d | default | the same as 14 / 15 / 16 (clean mode) | 0 (wave 2; the run's own seeds, 12.9) | Does the MoE help without our damage? |
+| 20d | default | the same as 20: clean tiny + ES + the 90k saved hand-damaged copies | 0 (wave 2) | Against 14d: what does damage made once add to the MoE? (added 2026-12-02, 12.10) |
 | 8 | fixed gates: all 4 experts at 1/4, no router, no settings | best of 2d / 3d / 4d | 3 (wave 3) | Does the router matter, or is it averaging 4 heads? |
 | 9a | no settings: f = 0 always, one pass, no KL | the same | 3 (wave 3) | Do camera settings help the router? |
 | 9b | 50% settings dropout, one pass, no KL | the same | 3 (wave 3) | Does the two-pass KL beat the simple trick? |
@@ -1170,6 +1195,7 @@ The pick for rows 8 / 9a-c, from `moe_pick.md` (copied to the Mac by **Baselines
   - 9b (settings dropout, no KL): a method detail, KL against a simpler trick
   - 9c (+ hand flaw labels): a follow-up question
   - 14d / 15d / 16d (clean mode): a side question, whether the MoE helps without our damage
+  - 20d (clean + the 90k saved hand-damaged copies, seed 0; added 2026-12-02, 12.10): what damage made once adds
   - ES-test manual for 8 / 9a seed 0: the ablations are judged on ES-test auto and VizWiz
 - **How:**
   - **Pick kept by the full rule:** 8 and 9a still wait for the 3-seed pick. Picking on seed 0 alone was rejected:

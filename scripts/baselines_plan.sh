@@ -16,7 +16,7 @@
 # 2. Row 5's hand-damaged copies of the 90k Tiny training photos (baselines.export --modes mixed: the same damage
 #    as training), once.
 # 3. Every trained row: wave 1 (rows 2-13) seed 0 for all of them, then seed 1, then seed 2 (partial results stay
-#    balanced); then wave 2 (rows 14-20, seed 0 only). ResNet-152 runs go after every other run (the table's
+#    balanced); then wave 2 (rows 14-20) the same way. ResNet-152 runs go after every other run (the table's
 #    gpu: last). Each run: train, test (ES-test auto + VizWiz), then ES-test manual (test_summary_manual.json).
 #    All train on Tiny ImageNet train (90k, damaged by the mode) + the ES training scenes (manual and auto photos,
 #    never damaged); "our damage" is --mode mixed, "clean" is --mode clean. Run folders: exp<row>_<model>_s<seed>.
@@ -30,13 +30,14 @@
 #      12     our damage, then AugMix
 #      2d-5d  the MoE (EXPERIMENT_CHOICES.md 13) on 2-5's data; also ES-test manual with the router reading the real
 #             settings (test_summary_manual_settings.json: an upper bound, never a result)
-#    Wave 2, clean mode (no damage on Tiny), seed 0 only:
+#    Wave 2, clean mode (no damage on Tiny), seeds 0-2 (the MoE's 14d-16d and 20d seed 0 only):
 #      14a-c  real only                                                 ResNet-50 / ResNet-152 / MobileNetV3
 #      15a-c  + the GAN set
 #      16a-c  + the diffusion set
 #      19a-c  + the same 90k Tiny photos again, clean (a check: should match 14)
 #      20a-c  + row 5's 90k hand-damaged copies
 #      14d-16d  the MoE on 14-16's data
+#      20d    the MoE on 20's data
 #    The presentation set (the table's first: 2d / 3d / 4d / 5d seed by seed, then 8 and 9a seed 0; EXPERIMENT_CHOICES.md
 #    13.10) goes before all of the above and below; its ES-test manual tests come right after it.
 #    Wave 3, the MoE's ablations, 3 seeds, on the data of the best of 2d / 3d / 4d (mean ES-tune auto): once every

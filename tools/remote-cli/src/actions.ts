@@ -1014,7 +1014,7 @@ export const BASELINE_PARTS: Choice[] = [
 
 /** Experiments → MoE benchmarks: where the MoE's rows run (EXPERIMENT_CHOICES.md 13). */
 export const MOE_INFO = "MoE benchmarks run inside the baselines plan (Tiny ImageNet baselines → Run the plan), next to " +
-  "the baselines on the same data: 2d (real only), 3d (+ GAN set), 4d (+ diffusion set), and 14d-16d in clean mode. " +
+  "the baselines on the same data: 2d (real only), 3d (+ GAN set), 4d (+ diffusion set), and 14d-16d and 20d in clean mode. " +
   "Once every seed of 2d / 3d / 4d is done, the plan picks the best of them by mean ES-tune auto " +
   "(runs/baselines/moe_pick.json says which and why) and trains the ablations on that data: 8 (fixed equal gates), " +
   "9a (no settings), 9b (settings dropout, no KL), 9c (+ hand flaw labels). Tiny ImageNet baselines → Progress shows them.";
@@ -1540,7 +1540,7 @@ export const ACTIONS: Action[] = [
         { label: "Stop", value: "stop", hint: j.expActive ? "end the batch; finished runs are kept" : j.expSession ? "close the finished batch's window" : "nothing running" },
         { label: "Report only", value: "report", hint: "rebuild results/summary.csv and copy it to your Mac" },
         { label: "Tiny ImageNet baselines", value: "tiny", hint: `experiment table rows 1-7, 10-20: build index, run, stop, results (plan: ${j.baseActive ? "running" : j.baseSession ? "finished" : "not running"})` },
-        { label: "MoE benchmarks", value: "moe", hint: "rows 2d-4d, 14d-16d, 8, 9a-c: run with the baselines plan" },
+        { label: "MoE benchmarks", value: "moe", hint: "rows 2d-5d, 14d-16d, 20d, 8, 9a-c: run with the baselines plan" },
       ]);
       if (choice === null) return;
       if (choice === "check") {
