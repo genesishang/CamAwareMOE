@@ -210,6 +210,11 @@ def test_train_test_and_collect(root):
     assert "vizwiz" in json.loads((plain / "test_summary.json").read_text())  # the 55-class score is kept
     manual = json.loads((plain / "test_summary_manual.json").read_text())
     assert manual["es_test_manual"]["n_images"] == 6 and set(manual["es_tune"]["by_capture"]) == {"auto", "manual"}
+    test.main(["--checkpoint", str(plain / "best.pt"), "--tests", "vizwiz200", "--tag", "vizwiz200",
+               "--img-size", "32", "--workers", "0", "--device", "cpu"])
+    all200 = json.loads((plain / "test_summary_vizwiz200.json").read_text())["vizwiz_200"]  # the alias is saved under the canonical name
+    assert all200["n_images"] == 3 and all200["n_classes"] == 200
+    assert set(all200["by_flag"]) == {"BLR", "none", "unknown"}
 
     test.main(["--pretrained-only", "--model", "resnet50", "--no-download", "--tests", "vizwiz", "--img-size", "32",
                "--workers", "0", "--device", "cpu"])
@@ -329,10 +334,13 @@ elif mod == "baselines.collect":
 GAN_SETS = ["gan_es_v2/gan_es_v2_pc150_p0", "gan_es_v2/gan_es_v2_pc150_p1",
             "cyclegan_vizwiz_v1/cyclegan_vizwiz_v1_pc150_p2"]
 DIFF_SETS = ["diff_es/diff_es_pc150_p0", "diff_es/diff_es_pc150_p1", "diff_vizwiz/diff_vizwiz_pc150_p2"]
-MAIN_ROWS = ["2a", "2b", "2c", "2d", "3a", "3b", "3c", "3d", "4a", "4b", "4c", "4d", "5", "5d", "6a", "6b", "6c", "7a", "7b",
-             "7c", "11", "12"]
+MAIN_ROWS = ["2a", "2b", "2c", "2d", "3a", "3b", "3c", "3d", "4a", "4b", "4c", "4d", "5", "5d", "6a", "6b", "6c",
+             "7a", "7b", "7c", "11", "12"]
 # wave 2: clean mode, seed 0 only
-CLEAN_ROWS = [f"{n}{m}" for n in (14, 15, 16) for m in "abcd"] + [f"{n}{m}" for n in (19, 20) for m in "abc"] + ["20d"]
+CLEAN_ROWS = [f"{n}{m}" for n in (14, 15, 16) for m in "abcd"] + [f"{n}{m}" for n in (19, 20) for m in "abc"] + \
+    ["20d"] + [f"{n}{m}" for n in (21, 22) for m in "abcd"]
+HAND_V2 = "systematic_v2_mixed"   # row 21's set (version 2 of the flaws), made before the plan
+HAND_V3 = "systematic_v3_mixed"   # row 22's (version 3)
 MOE_ABLATIONS = ["8", "9a", "9b", "9c"]   # wave 3: on the data of the best of 2d / 3d / 4d
 ARCH = {"a": "resnet50", "b": "resnet152", "c": "mobilenet_v3", "d": "moe"}
 
@@ -371,24 +379,27 @@ def started(stdout):
 def test_plan_runs_models_in_parallel_and_still_catches_failures(tmp_path):
     r, runs = run_plan(tmp_path, JOBS="3", STEPS="train", WORKERS="5")
     assert r.returncode == 1, r.stdout + r.stderr
-    assert ("45 rows (127 runs), up to 3 run(s) at a time (resnet152 1, resnet50 2, moe 2, mobilenet_v3 4; "
+    assert ("53 rows (151 runs), up to 3 run(s) at a time (resnet152 1, resnet50 2, moe 2, mobilenet_v3 4; "
             "resnet152 never with resnet50; resnet152 never with moe; resnet152 last), 5 image-loading workers each") \
         in r.stdout
     assert r.stdout.strip().splitlines()[-1].endswith("failed: train_2b_s1")
     assert "START test_2b_s1" not in r.stdout                          # a failed training skips its tests
     # No GAN or diffusion set made yet: rows 3, 4, 6, 7, 15 and 16 wait (not failures); 2, 5 (its export), 11, 12
-    # run with 3 seeds, and so do the clean rows 14, 19 and 20, except 14d and 20d (the MoE, seed 0 only: a run's own seeds).
+    # run with 3 seeds, and so do the clean rows 14, 19 and 20, except 14d and 20d (the MoE, seed 0 only: a run's
+    # own seeds).
     ready = ["2a", "2b", "2c", "2d", "5", "5d", "11", "12"]
     clean = [f"{n}{m}" for n in (14, 19, 20) for m in "abc"]
     trained = sorted(p.name for p in runs.iterdir() if p.name.startswith("exp"))
     assert len(trained) == 3 * len(ready) - 1 + 3 * len(clean) + 2
     assert all((runs / t / "test_summary.json").exists() for t in trained)
     assert {t.split("_")[0][3:] for t in trained} == set(ready + clean + ["14d", "20d"])
-    assert "exp14a_resnet50_s2" in trained and not any(t.startswith("exp14d_") and not t.endswith("_s0") for t in trained)
+    assert "exp14a_resnet50_s2" in trained
+    assert not any(t.startswith("exp14d_") and not t.endswith("_s0") for t in trained)
     waiting = r.stdout.split("Waiting for their sets")[1].split("\n")[0]
     assert all(f"train_{row}_s{s}" in waiting for row in ("3a", "4b", "6c", "7a") for s in range(3))
     assert "train_15a_s1" in waiting and "train_16d_s0" in waiting and "train_16d_s1" not in waiting
     assert "train_2a" not in waiting
+    assert all(f"train_{n}{m}_s{s}" in waiting for n in (21, 22) for m in "abcd" for s in range(3))
     # rows 8 / 9 wait for the pick: 3d and 4d can't train without their sets
     no_pick = r.stdout.split("Waiting for the pick of their data")[1].split("\n")[0]
     assert all(f"train_{row}_s{s}" in no_pick for row in MOE_ABLATIONS for s in range(3))
@@ -410,7 +421,7 @@ def test_plan_runs_models_in_parallel_and_still_catches_failures(tmp_path):
 
 
 def test_plan_runs_a_row_once_its_sets_are_made(tmp_path):
-    r, runs = run_plan(tmp_path, sets=GAN_SETS + DIFF_SETS, ONLY="_s0", STEPS="train")
+    r, runs = run_plan(tmp_path, sets=GAN_SETS + DIFF_SETS + [HAND_V2, HAND_V3], ONLY="_s0", STEPS="train")
     assert r.returncode == 0 and "Waiting for their sets" not in r.stdout, r.stdout + r.stderr
     assert "Waiting for the pick" in r.stdout                          # only seed 0 of 2d / 3d / 4d: no pick
     assert {p.name for p in runs.iterdir() if p.name.startswith("exp")} == \
@@ -421,11 +432,15 @@ def test_plan_runs_a_row_once_its_sets_are_made(tmp_path):
     assert "diff_vizwiz_pc150_p2" in (runs / "exp7b_resnet152_s0/args.txt").read_text()
     assert "--mode clean --seed 0 --workers" in (runs / "exp15a_resnet50_s0/args.txt").read_text()
     assert f"--extra {gan} --extra-mode none" in (runs / "exp15a_resnet50_s0/args.txt").read_text()
+    args21 = (runs / "exp21d_moe_s0/args.txt").read_text()
+    assert "--mode clean --seed 0" in args21 and f"--extra synthetic/{HAND_V2}/index_train.csv" in args21
+    args22 = (runs / "exp22b_resnet152_s0/args.txt").read_text()
+    assert "--mode clean --seed 0" in args22 and f"--extra synthetic/{HAND_V3}/index_train.csv" in args22
 
 
 def test_plan_optional_rows(tmp_path):
     r, runs = run_plan(tmp_path, sets=GAN_SETS + DIFF_SETS[:1], OPTIONAL="1", ONLY="train_1", STEPS="train")
-    assert "59 rows (169 runs)" in r.stdout, r.stdout + r.stderr
+    assert "67 rows (193 runs)" in r.stdout, r.stdout + r.stderr
     # ONLY=train_1 picks rows 10x-19x; of row 10's diffusion parts only 10d's is made, so 16 and 18 wait too
     assert {p.name for p in runs.iterdir() if p.name.startswith("exp") and p.name.endswith("_s0")} == \
         {"exp10a_resnet50_s0", "exp10b_resnet50_s0", "exp10c_resnet50_s0", "exp10d_resnet50_s0",
@@ -550,6 +565,11 @@ def test_progress_table_matches_the_plan():
     assert by["16d"].seeds == (0,) and by["16d"].wave == 2 and by["16d"].mode == "clean"
     assert by["20d"].model == "moe" and by["20d"].seeds == (0,) and by["20d"].wave == 2 and by["20d"].mode == "clean"
     assert by["20d"].extra == by["20a"].extra == ["synthetic/systematic_mixed/index_train.csv"]
+    assert by["21d"].model == "moe" and by["21d"].seeds == (0, 1, 2)
+    assert by["21b"].wave == 2 and by["21c"].mode == "clean"
+    assert by["21a"].extra == by["21d"].extra == [f"synthetic/{HAND_V2}/index_train.csv"]
+    assert by["22d"].model == "moe" and by["22d"].seeds == (0, 1, 2) and by["22a"].wave == 2
+    assert by["22c"].mode == "clean" and by["22b"].extra == [f"synthetic/{HAND_V3}/index_train.csv"]
     assert by["8"].pick_from == ("2d", "3d", "4d") and by["8"].wave == 3 and by["8"].moe == {"gates": "fixed"}
     assert by["9a"].train_args == ["--moe-settings=none"] and by["9c"].train_args == ["--moe-flaw-labels"]
 
@@ -561,7 +581,8 @@ def test_table_plan_lines_and_overview():
     assert "set tiny_hand_damaged synthetic/systematic_mixed/index_train.csv made_by_plan" in lines
     assert "row 6a resnet50 mixed gan1_es_manual,gan1_es_auto,gan2_vizwiz geometric 0,1,2 1 -" in lines
     assert "row 13c mobilenet_v3 augmix - none 0,1,2 1 - optional" in lines and "pretrained 1b resnet152" in lines
-    assert "row 14a resnet50 clean - none 0,1,2 2 -" in lines and "row 14d moe clean - none 0 2 -" in lines and "last resnet152" in lines
+    assert "row 14a resnet50 clean - none 0,1,2 2 -" in lines and "row 14d moe clean - none 0 2 -" in lines
+    assert "last resnet152" in lines
     assert "row 18b resnet152 clean diff_es_manual,diff_es_auto,diff_vizwiz geometric 0,1,2 2 - optional" in lines
     assert "row 4d moe mixed diff_es_manual,diff_es_auto,diff_vizwiz none 0,1,2 1 -" in lines
     assert "row 9b moe @pick @pick:2d+3d+4d @pick 0,1,2 3 --moe-settings=dropout" in lines
@@ -570,7 +591,8 @@ def test_table_plan_lines_and_overview():
     text = overview()
     assert "Is it the generator, or just 90k more images?" in text and "compare with 3a, 4a" in text
     assert "gan2 (trained on tiny_train, vizwiz_pool, unconfirmed)" in text
-    assert "(seeds 0, 1, 2, wave 2)" in text and "run 14d     moe, seed 0, wave 2" in text and "damage      none (clean) on Tiny" in text
+    assert "(seeds 0, 1, 2, wave 2)" in text and "run 14d     moe, seed 0, wave 2" in text
+    assert "damage      none (clean) on Tiny" in text
     assert "MoE         gates fixed, settings none, flaw labels off" in text
     assert "the data of the best of 2d, 3d, 4d (by es_tune_auto" in text
 
@@ -973,3 +995,124 @@ def test_progress_board_marks_the_presentation_set(tmp_path):
     assert "Presentation set (* rows): 0 of 14 runs done   ETA ~" in text and "(+ waiting for the pick)" in text
     assert any(line.startswith("2d*  moe") for line in text.splitlines())
     assert any(line.startswith("9b   moe") for line in text.splitlines())
+
+
+def _bits(n, seed):
+    return np.random.default_rng(seed).integers(0, 2, (n, 64)).astype(bool)
+
+
+def test_flaw_split_keeps_test_photos_and_their_near_duplicates_out():
+    from baselines.flaw_split import assign_splits, check_split
+    names = [f"VizWiz_x_{i:03d}.jpg" for i in range(40)]
+    bits = _bits(40, 0)
+    test = set(names[:5])
+    bits[5] = bits[0]                       # an exact copy of a test photo
+    bits[6] = bits[1]
+    bits[6, :6] = ~bits[6, :6]              # 6 bits off: still a near-duplicate
+    bits[7] = bits[2]
+    bits[7, :20] = ~bits[7, :20]            # 20 bits off: a different photo
+    flat, ok = np.zeros(40, bool), np.ones(40, bool)
+    flat[8], bits[8] = True, bits[3]        # near-blank: its hash is noise, never matched
+    ok[9] = False
+    split, hamming, nearest = assign_splits(names, test, bits, flat, ok)
+    by = dict(zip(names, split, strict=True))
+    assert all(by[n] == "test" for n in test)
+    assert by[names[5]] == by[names[6]] == "dropped_near_duplicate" and nearest[5] == names[0] and hamming[6] == 6
+    assert by[names[7]] in ("fit", "val") and by[names[8]] in ("fit", "val") and by[names[9]] == "dropped_unreadable"
+    kept = [n for n in names if by[n] in ("fit", "val")]
+    assert sum(by[n] == "val" for n in kept) == round(0.2 * len(kept))
+    assert split == assign_splits(names, test, bits, flat, ok)[0]    # the same split every time
+    df = pd.DataFrame({"name": names, "split": split, "hamming": hamming, "flat": flat})
+    check_split(df, test)
+    leaky = df.copy()
+    leaky.loc[5, "split"] = "fit"
+    with pytest.raises(AssertionError):
+        check_split(leaky, test)
+    leaky = df.copy()
+    leaky.loc[0, "split"] = "val"
+    with pytest.raises(AssertionError):
+        check_split(leaky, test)
+
+
+def test_real_flaw_split_has_no_test_leak():
+    """The split on disk (skipped where the data isn't): no test photo or near-duplicate in fit / val."""
+    from baselines.common import index_dir
+    from baselines.flaw_split import NEAR, SPLIT_CSV, read_split
+    if not (index_dir() / SPLIT_CSV).exists() or not (index_dir() / "vizwiz_test.csv").exists():
+        pytest.skip("no VizWiz flaw split on this machine")
+    df = read_split()                                   # runs check_split
+    test = set(pd.read_csv(index_dir() / "vizwiz_test.csv").name)
+    used = df[df.split.isin(["fit", "val"])]
+    assert not set(used.name) & test and set(df[df.split == "test"].name) == test
+    assert not ((used.hamming >= 0) & (used.hamming <= NEAR) & ~used.flat).any()
+    assert not set(df[df.split == "fit"].name) & set(df[df.split == "val"].name)
+
+
+def test_flaw_check_on_test_needs_final(tmp_path, monkeypatch):
+    monkeypatch.setenv("CAMAWAREMOE_DATA_ROOT", str(tmp_path))
+    from baselines import flaw_check
+    with pytest.raises(SystemExit) as e:
+        flaw_check.main(["--split", "test", "--out", str(tmp_path / "out")])
+    assert "--final" in str(e.value.code)
+    assert not list(tmp_path.rglob("test_access.log")) and not (tmp_path / "out").exists()
+
+
+def test_flaws_stack_and_vizwiz_weights_are_refused():
+    from dataclasses import replace
+
+    from baselines.augment import FLAWS, FLAWS_MODEL, apply_flaws, random_flaw
+    with pytest.raises(ValueError):
+        random_flaw(Image.new("RGB", (32, 32)), np.random.default_rng(0), weights="vizwiz")
+    fm = replace(FLAWS_MODEL, p_second=1.0, pair_weights={"blur+framing": 1.0})
+    names = {random_flaw(Image.new("RGB", (32, 32), (90, 120, 150)), np.random.default_rng(i), p_clean=0,
+                         flaws=["blur", "framing"], fm=fm)[1] for i in range(20)}
+    assert names == {"blur+framing"}
+    names = {random_flaw(Image.new("RGB", (32, 32)), np.random.default_rng(i), p_clean=0, fm=fm)[1] for i in range(40)}
+    assert "blur+framing" in names and all(n.count("+") <= 1 and set(n.split("+")) <= set(FLAWS) for n in names)
+    out = apply_flaws(Image.new("RGB", (32, 32), (90, 120, 150)), ["blur", "framing"], np.random.default_rng(0), fm)
+    assert out.size == (32, 32)
+
+
+def test_export_refuses_to_resume_a_set_made_with_other_flaws(tmp_path):
+    from baselines.export import check_flaw_stamp
+    new = tmp_path / "systematic_v9_mixed"
+    check_flaw_stamp(new, "mixed")                       # a new set: records the FlawModel
+    check_flaw_stamp(new, "mixed")                       # the same FlawModel: resumes
+    (new / "flaw_model.json").write_text('{"version": 1}')
+    with pytest.raises(SystemExit):
+        check_flaw_stamp(new, "mixed")
+    old = tmp_path / "systematic_mixed"                  # made before the record existed
+    img(old / "n01443537" / "a_v0.jpg", 1)
+    with pytest.raises(SystemExit):
+        check_flaw_stamp(old, "mixed")
+    check_flaw_stamp(old, "camera")                      # camera copies don't use the flaws
+
+
+def test_scene_step_pastes_an_object_and_versions_1_to_3_draw_nothing_for_it():
+    from dataclasses import replace
+
+    from baselines.augment import FLAWS_MODEL, FlawModel, flawed_photo
+    from baselines.scene import in_scene, object_mask
+    photo = np.zeros((64, 64, 3), np.uint8)
+    photo[16:48, 16:48] = (200, 40, 40)                              # a red object on black
+    m = object_mask(photo.astype(np.float32) / 255)
+    assert m.shape == (64, 64) and m[32, 32] > 0.9 and m[1, 1] < 0.2
+    bg = np.full((3, 160, 160, 3), (30, 120, 30), np.uint8)          # green scenes
+    fm = replace(FLAWS_MODEL, p_scene=1.0)
+    out = np.asarray(in_scene(Image.fromarray(photo), np.random.default_rng(0), fm, bg=bg))
+    assert out.shape == (64, 64, 3) and out[2, 2, 1] > 100 and out[32, 32, 0] > out[32, 32, 1]
+    for fm in (FlawModel(version=1), FlawModel()):                   # p_scene 0: the same draws as before
+        a, b = np.random.default_rng(3), np.random.default_rng(3)
+        flawed_photo(Image.fromarray(photo), "blur", a, fm)
+        from baselines.augment import apply_flaws, with_second
+        apply_flaws(Image.fromarray(photo), with_second("blur", b, fm), b, fm)
+        assert a.random() == b.random()
+
+
+def test_set_check_on_test_needs_final(tmp_path, monkeypatch):
+    monkeypatch.setenv("CAMAWAREMOE_DATA_ROOT", str(tmp_path))
+    from baselines import set_check
+    with pytest.raises(SystemExit) as e:
+        set_check.main(["--sets", "a=x.csv", "--split", "test", "--out", str(tmp_path / "out")])
+    assert "--final" in str(e.value.code)
+    assert not list(tmp_path.rglob("test_access.log")) and not (tmp_path / "out").exists()

@@ -78,8 +78,9 @@ class TinyAugmented(Dataset):
     """
 
     def __init__(self, items, mode="clean", transform=None, p_clean=0.2,
-                 flaw_weights="uniform", grid_settings=False, fixed=False, seed=0, source="tiny"):
+                 flaw_weights="uniform", grid_settings=False, fixed=False, seed=0, source="tiny", fm=None):
         assert mode in MODES, mode
+        self.fm = fm                       # a FlawModel; None = configs/baselines/flaw_model.json
         self.items, self.mode, self.transform, self.source = items, mode, transform, source
         self.p_clean, self.flaw_weights = p_clean, flaw_weights
         self.grid_settings, self.fixed, self.seed = grid_settings, fixed, seed
@@ -111,9 +112,9 @@ class TinyAugmented(Dataset):
             p_clean = self.p_clean
 
         if kind == "flaws":
-            img, info["flaw"] = random_flaw(img, rng, p_clean, self.flaw_weights)
+            img, info["flaw"] = random_flaw(img, rng, p_clean, self.flaw_weights, fm=self.fm)
         elif kind == "geometric":
-            img, info["flaw"] = random_flaw(img, rng, p_clean, "uniform", GEOMETRIC_FLAWS)
+            img, info["flaw"] = random_flaw(img, rng, p_clean, "uniform", GEOMETRIC_FLAWS, fm=self.fm)
         elif kind == "camera" and rng.random() >= p_clean:
             img, s = random_camera(img, rng, grid=self.grid_settings)
             info.update(flaw="camera", iso=s["iso"], shutter=s["shutter"],

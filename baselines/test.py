@@ -18,6 +18,7 @@ Tests (rows from the index, python -m baselines.index):
                     if it matches any of the photo's labels. A separate, harder
                     score next to vizwiz, which stays as it is; save it with
                     --tag vizwiz200 to keep test_summary.json untouched.
+                    vizwiz200 is the same test (saved as vizwiz_200).
     es_test_manual  ES-test, manual settings (54,000 photos; optional)
     es_tune         ES-tune scenes, manual + auto (validation; optional)
     es_test_manual_settings  MoE only: ES-test manual with the router reading the real
@@ -66,6 +67,7 @@ TESTS = {"es_test_auto": ("test", "auto"), "es_test_manual": ("test", "manual"),
 UPPER_BOUND = "es_test_manual_settings"
 # VizWiz tests: name -> whether guesses are limited to the 55 classes VizWiz shares with Tiny-ImageNet.
 VIZWIZ = {"vizwiz": True, "vizwiz_200": False}
+ALIASES = {"vizwiz200": "vizwiz_200"}  # flaw-check's name for the same test
 FLAGS = ["BLR", "DRK", "BRT", "FRM", "OBS", "ROT", "OTH", "none", "unknown"]
 
 
@@ -131,6 +133,7 @@ def run_tests(args, model, device, tf, out, suffix):
     frames, summary = [], {}
     kw = dict(batch_size=args.batch_size, num_workers=args.workers, collate_fn=collate)
     for test in args.tests.split(","):
+        test = ALIASES.get(test, test)
         if test in VIZWIZ:
             check_vizwiz_not_in_training(args.index)
             rows, shared = vizwiz_rows(args.index)
