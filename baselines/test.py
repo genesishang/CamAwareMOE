@@ -13,6 +13,8 @@ Tests (rows from the index, python -m baselines.index):
                     classes shared with Tiny-ImageNet (2,397). The model may
                     only pick among those 55 classes; a guess is right if it
                     matches any of the photo's labels. Also per quality flag.
+    vizwiz200       the same photos, the model picking among all its 200 Tiny classes (a guess
+                    outside the 55 is always wrong). Also per quality flag.
     es_test_manual  ES-test, manual settings (54,000 photos; optional)
     es_tune         ES-tune scenes, manual + auto (validation; optional)
     es_test_manual_settings  MoE only: ES-test manual with the router reading the real
@@ -120,17 +122,17 @@ def run_tests(args, model, device, tf, out, suffix):
     frames, summary = [], {}
     kw = dict(batch_size=args.batch_size, num_workers=args.workers, collate_fn=collate)
     for test in args.tests.split(","):
-        if test == "vizwiz":
+        if test in ("vizwiz", "vizwiz200"):
             check_vizwiz_not_in_training(args.index)
             rows, shared = vizwiz_rows(args.index)
             if args.limit:
                 rows = pd.Series(rows).sample(n=min(args.limit, len(rows)), random_state=0).tolist()
             ds = VizWizCls(rows, tf, args.downsample)
-            df = predict(model, DataLoader(ds, **kw), device, allowed_classes=shared)
+            df = predict(model, DataLoader(ds, **kw), device, allowed_classes=shared if test == "vizwiz" else None)
             labels = df["labels"].str.split("|").apply(lambda ls: {int(x) for x in ls})
             df["correct"] = [p in ls for p, ls in zip(df["pred"], labels, strict=True)]
             summary[test] = {"overall": float(summarize(df)["overall"]), "n_images": len(df),
-                             "n_classes": len(shared), "by_flag": vizwiz_flags(df)}
+                             "n_classes": len(shared) if test == "vizwiz" else 200, "by_flag": vizwiz_flags(df)}
         elif test in TESTS:
             role, capture = TESTS[test]
             rows = es_rows(role, capture, args.index)
@@ -146,7 +148,7 @@ def run_tests(args, model, device, tf, out, suffix):
             if test == "es_tune":
                 summary[test]["by_capture"] = groups(df, "capture")
         else:
-            raise SystemExit(f"Unknown test {test!r}: use {', '.join([*TESTS, 'vizwiz'])}")
+            raise SystemExit(f"Unknown test {test!r}: use {', '.join([*TESTS, 'vizwiz', 'vizwiz200'])}")
         df["test"] = test
         frames.append(df)
         print(f"{test:16s} {summary[test]['overall']:5.1f}%  ({len(df)} photos)", flush=True)

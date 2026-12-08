@@ -123,8 +123,8 @@ def main(argv=None):
     p.add_argument("--backbone-lr", type=float, default=2e-4, help="learning rate for the pretrained layers")
     p.add_argument("--img-size", type=int, default=224)
     p.add_argument("--p-clean", type=float, default=0.2, help="share of training images left clean")
-    p.add_argument("--flaw-weights", default="uniform", choices=["uniform", "vizwiz"],
-                   help="keep uniform: the vizwiz weights were counted on the VizWiz test photos")
+    p.add_argument("--flaw-weights", default="uniform", choices=["uniform"],
+                   help="uniform only: the old 'vizwiz' weights were counted on the VizWiz test photos")
     p.add_argument("--extra", default=None,
                    help="comma-separated extra training sets: CSVs (path, label[, role, wnid]) or synthetic runs")
     p.add_argument("--extra-n", type=int, default=0,

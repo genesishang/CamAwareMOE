@@ -1,0 +1,77 @@
+{
+  "constants": {
+    "version": 2,
+    "dark_light": [
+      0.85,
+      0.08
+    ],
+    "dark_noise": [
+      0.004,
+      0.012
+    ],
+    "dark_soften": [
+      0.0033333333333333335,
+      0.01
+    ],
+    "bright_gain": [
+      0.5,
+      0.2
+    ],
+    "bright_patch": [
+      0.049999999999999996,
+      0.15
+    ],
+    "bright_glow": [
+      0.025,
+      0.1
+    ],
+    "bright_haze": [
+      0.0,
+      0.08
+    ],
+    "blur_motion": [
+      0.043333333333333335,
+      0.13
+    ],
+    "blur_defocus": [
+      0.005,
+      0.015
+    ],
+    "framing_shift": [
+      0.22,
+      0.5
+    ],
+    "framing_zoom": [
+      1.0,
+      1.2
+    ],
+    "obscured_cover": [
+      0.18,
+      0.5
+    ],
+    "rotation_tilt": [
+      15.0,
+      45.0
+    ]
+  },
+  "fit": {
+    "dark": {
+      "n_real": 209,
+      "loss_v1": 0.17049564915351226,
+      "loss_fitted": 0.055743604460746006
+    },
+    "bright": {
+      "n_real": 255,
+      "loss_v1": 0.8892615735355546,
+      "loss_fitted": 0.05365715273162897
+    },
+    "blur": {
+      "n_real": 1856,
+      "loss_v1": 0.8851279696689427,
+      "loss_fitted": 0.05623661414259808
+    }
+  },
+  "fitted_on": "VizWiz-Classification photos not in vizwiz_test.csv",
+  "res": 64,
+  "n_tiny": 300
+}
