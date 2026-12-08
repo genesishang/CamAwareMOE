@@ -366,7 +366,7 @@ settings in training only) runs in the same plan: 2d / 3d / 4d / 5d on rows 2-5'
 settings / settings dropout without KL / + hand flaw labels), are wave 3. Once every seed of 2d / 3d / 4d is done,
 `baselines.pick_best` picks the best of them by mean ES-tune auto, writes which and why to
 `runs/baselines/moe_pick.json` (and `moe_pick.md`, for the pick log in EXPERIMENT_CHOICES.md 13.8; **Results** in the
-remote UI copies both to the Mac with the table), and the ablations train on that data. MoEs whose router reads settings also score ES-test manual with the real settings
+remote UI copies both to the Mac with the table, into `~/Desktop/results_<yyyy>_<mm>_<dd>`), and the ablations train on that data. MoEs whose router reads settings also score ES-test manual with the real settings
 (`test_summary_manual_settings.json`): an upper bound, never a result.
 
 In the remote UI: **Experiments** (`p`) → **Tiny ImageNet baselines** builds the index, runs the plan in tmux (`scripts/remote_baselines.sh`) and

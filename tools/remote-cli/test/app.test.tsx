@@ -1318,6 +1318,13 @@ test("Baselines → Progress shows the board once, on the remote", async (t) => 
 });
 
 test("Baselines → Results rebuilds the table, copies it and lists failed steps", async (t) => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { baselineResultsDir } = await import("../src/actions.js");
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), "camaware-desktop-"));
+  process.env.CAMAWARE_BASELINE_RESULTS_PARENT = parent;
+  t.after(() => { delete process.env.CAMAWARE_BASELINE_RESULTS_PARENT; fs.rmSync(parent, { recursive: true, force: true }); });
   const { ui, calls } = await openBaselines(t, baseRemote());
   ui.stdin.write("5");
   await tick(300);
@@ -1327,6 +1334,10 @@ test("Baselines → Results rebuilds the table, copies it and lists failed steps
   // every MoE run's Grad-CAM folder, nothing else of the run, and no empty folders for runs without one
   assert.ok(copy.remote.includes("--include /exp*_moe_s*/gradcam/**") && copy.remote.includes(" -m "));
   assert.ok(copy.remote.indexOf("--include /exp*_moe_s*/gradcam/**") < copy.remote.indexOf("--exclude *"));
+  // into today's results_<yyyy>_<mm>_<dd> on the Desktop (here a temporary folder), not the local data folder
+  const day = path.basename(baselineResultsDir());
+  assert.match(day, /^results_\d{4}_\d{2}_\d{2}$/);
+  assert.ok(copy.remote.endsWith(`${path.join(parent, day)}/`) && fs.existsSync(path.join(parent, day)));
   assert.match(ui.lastFrame()!, /FAIL {2}train_flaws_s1/);
 });
 

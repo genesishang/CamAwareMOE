@@ -1075,8 +1075,16 @@ async function startBaselines(ctx: Ctx, j: Jobs): Promise<void> {
 export const BASELINE_RESULT_FILES = ["/baseline_results.md", "/baseline_results.csv", "/baseline_runs.csv",
   "/moe_pick.json", "/moe_pick.md", "/exp*_moe_s*/", "/exp*_moe_s*/gradcam/", "/exp*_moe_s*/gradcam/**"];
 
-/** Baselines → Results: rebuild the table on the remote, copy it (and the MoE pick) here, show them and any failed
- * steps. */
+/** Where Baselines → Results puts its copy: ~/Desktop/results_<yyyy>_<mm>_<dd> (today, local time), one folder per
+ * day; CAMAWARE_BASELINE_RESULTS_PARENT replaces ~/Desktop (tests). */
+export function baselineResultsDir(now: Date = new Date()): string {
+  const parent = process.env.CAMAWARE_BASELINE_RESULTS_PARENT || path.join(os.homedir(), "Desktop");
+  const p2 = (n: number) => String(n).padStart(2, "0");
+  return path.join(parent, `results_${now.getFullYear()}_${p2(now.getMonth() + 1)}_${p2(now.getDate())}`);
+}
+
+/** Baselines → Results: rebuild the table on the remote, copy it (with the MoE pick and the Grad-CAM) to today's
+ * results folder on the Desktop, show them and any failed steps. */
 async function baselineResults(ctx: Ctx): Promise<void> {
   const st = await baselinesState(ctx);
   if (!st) return;
@@ -1088,7 +1096,7 @@ async function baselineResults(ctx: Ctx): Promise<void> {
     ctx.print("No baseline runs yet: start them with Baselines → Run the plan.", "warn");
     return;
   }
-  const local = localRunDir(st.dataRoot, runs);
+  const local = baselineResultsDir();
   fs.mkdirSync(local, { recursive: true });
   const r = await ctx.exec(`rsync ← ${runs}`, "rsync", downloadArgs(ctx.cfg, runs, local, { include: BASELINE_RESULT_FILES, pruneEmptyDirs: true }), { quiet: true });
   if (r.code !== 0) return;
