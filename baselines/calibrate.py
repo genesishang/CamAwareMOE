@@ -55,7 +55,7 @@ from .augment import (
     simulate_camera,
     srgb_to_linear,
 )
-from .common import CAMERA_JSON, runs_dir
+from .common import CAMERA_JSON, frechet_distance, runs_dir
 from .data import es_rows
 
 SIZE = 64
@@ -271,7 +271,6 @@ def lpips_score(real, other, device):
 
 def fid_score(real, other, device):
     import torch
-    from pytorch_fid.fid_score import calculate_frechet_distance
     from pytorch_fid.inception import InceptionV3
     model = InceptionV3([InceptionV3.BLOCK_INDEX_BY_DIM[2048]]).to(device).eval()
 
@@ -284,7 +283,7 @@ def fid_score(real, other, device):
         return a.mean(0), np.cov(a, rowvar=False)
     m1, s1 = acts(real)
     m2, s2 = acts(other)
-    return float(calculate_frechet_distance(m1, s1, m2, s2))
+    return frechet_distance(m1, s1, m2, s2)
 
 
 def save_set(arr, folder):

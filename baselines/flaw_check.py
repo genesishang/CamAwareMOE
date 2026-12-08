@@ -53,7 +53,7 @@ from camawaremoe.utils.device import pick_device
 
 from .augment import FLAWS, flaw_model_of, flawed_photo, load_flaw_model, random_flaw
 from .calibrate import image_stats, to_tensor
-from .common import REPO_ROOT, runs_dir, set_seed
+from .common import REPO_ROOT, fid, runs_dir, set_seed
 from .data import IMAGENET_MEAN, IMAGENET_STD, tiny_from_index
 
 FLAW_RES = 64      # the flaws are made at the Tiny ImageNet size, as in training
@@ -256,11 +256,6 @@ def kid_table(feats, get, args, with_fid=False):
 def gap_closed(base, ours):
     """Share of the reference's distance that ours removes (1 = all, < 0 = further than the reference)."""
     return (base - ours) / base if base > 0 else None
-
-
-def fid(a, b):
-    from pytorch_fid.fid_score import calculate_frechet_distance
-    return float(calculate_frechet_distance(a.mean(0), np.cov(a, rowvar=False), b.mean(0), np.cov(b, rowvar=False)))
 
 
 def precision_recall(real, fake, k, rng):
