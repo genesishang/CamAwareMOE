@@ -1,5 +1,6 @@
 """The Tiny ImageNet baselines (baselines/) on a tiny fake data root, on the CPU, with random weights."""
 
+import argparse
 import json
 
 import numpy as np
@@ -1110,3 +1111,46 @@ def test_set_check_on_test_needs_final(tmp_path, monkeypatch):
         set_check.main(["--sets", "a=x.csv", "--split", "test", "--out", str(tmp_path / "out")])
     assert "--final" in str(e.value.code)
     assert not list(tmp_path.rglob("test_access.log")) and not (tmp_path / "out").exists()
+
+
+def test_fid_matches_pytorch_fid(monkeypatch):
+    """Our FID equals pytorch-fid's calculate_frechet_distance (run with the old sqrtm(..., disp=False) API it
+    expects), on a full-rank and a singular covariance."""
+    from scipy import linalg
+
+    from baselines.common import fid, frechet_distance
+    pf = pytest.importorskip("pytorch_fid.fid_score")
+    sqrtm = linalg.sqrtm
+
+    class OldScipy:
+        @staticmethod
+        def sqrtm(x, disp=True):
+            return (sqrtm(x), 0.0) if disp is False else sqrtm(x)
+    monkeypatch.setattr(pf, "linalg", OldScipy)
+    for seed, (n, d) in enumerate([(400, 32), (60, 128)]):
+        rng = np.random.default_rng(seed)
+        a, b = rng.normal(size=(n, d)), rng.normal(0.3, 1.5, size=(n, d))
+        stats = (a.mean(0), np.cov(a, rowvar=False), b.mean(0), np.cov(b, rowvar=False))
+        theirs = float(pf.calculate_frechet_distance(*stats))
+        assert fid(a, b) == pytest.approx(theirs, rel=1e-9)
+        assert frechet_distance(*stats) == fid(a, b)
+    x = np.random.default_rng(3).normal(size=(200, 8))
+    assert fid(x, x) == pytest.approx(0, abs=1e-6)
+
+
+def test_set_check_fid_only_with_enough_photos():
+    from baselines.set_check import combined_markdown, fids
+    rng = np.random.default_rng(0)
+    real, ours, clean = rng.normal(size=(50, 4)), rng.normal(0.1, size=(50, 4)), rng.normal(1, size=(50, 4))
+    r = fids(ours, clean, real, fid_min=50)
+    assert 0 < r["fid"] < r["fid_tiny_clean"] and 0 < r["gap_closed"] < 1
+    none = fids(ours, clean, real[:49], fid_min=50)
+    assert none["fid"] is None and none["fid_tiny_clean"] is None and none["gap_closed"] is None
+    kid = {"kid": 0.01, "kid_tiny_clean": 0.02, "gap_closed": 0.5}
+    pr = {"precision": 0.5, "recall": 0.5}
+    res = {s: {"n": 50, "probe_auc": 0.7, "per_flaw": {}, "all": {"inception_kid": kid, "clip_kid": kid,
+                                                                     "precision_recall": pr, "inception_fid": f}}
+           for s, f in (("a", r), ("b", none))}
+    md = combined_markdown(res, argparse.Namespace(ref="es", split="val", n=50, res=64, seed=0, fid_min=50))
+    assert "| FID | Tiny clean FID |" in md and f"| {r['fid']:.1f} | {r['fid_tiny_clean']:.1f} |" in md
+    assert "| b | 50 | 10.0 | +50% | n/a | n/a | n/a |" in md

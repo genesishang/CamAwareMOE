@@ -17,6 +17,8 @@ Per set (and, for --ref vizwiz, per flaw where the set has flaw labels: its imag
 photos with that flag; for --ref es, its "camera" images too):
     KID on Inception features and on CLIP image features (ViT-B-32 openai), each next to clean Tiny ImageNet's
         distance to the same real photos; gap closed = the share of that distance the set removes
+    FID on Inception features for the whole set (not per flaw) against all the real photos measured on, next to
+        clean Tiny ImageNet's FID to them; only when both sides have at least --fid-min photos (default 500)
     precision / recall (Kynkaanniemi et al. 2019, Inception features)
     real-vs-fake probe: a small CNN trained to tell the set (half of its drawn images) from real photos (fit split /
         the probe half of the ES scenes), tested on the other half against the real photos measured on. AUC 0.5 =
@@ -36,7 +38,7 @@ import pandas as pd
 from camawaremoe.utils.paths import resolve_data_path
 
 from .augment import FLAWS
-from .common import runs_dir, set_seed
+from .common import fid, runs_dir, set_seed
 
 FLAG_OF = {"dark": "DRK", "bright": "BRT", "blur": "BLR", "framing": "FRM", "rotation": "ROT", "obscured": "OBS"}
 MIN_FLAW = 20      # per-flaw rows only when both sides have at least this many photos
@@ -125,6 +127,19 @@ def distances(feats_ours, feats_clean, feats_real, seed, subsets):
     return {"kid": ours[0], "kid_std": ours[1], "kid_tiny_clean": clean[0], "gap_closed": gap_closed(clean[0], ours[0])}
 
 
+def fids(feats_ours, feats_clean, feats_real, fid_min):
+    """FID of the set and of clean Tiny ImageNet to the real photos (Inception features); None when either side
+    of a pair has fewer than fid_min photos."""
+    from .flaw_check import gap_closed
+
+    def one(a):
+        return fid(a, feats_real) if min(len(a), len(feats_real)) >= fid_min else None
+    ours, clean = one(feats_ours), one(feats_clean)
+    return {"fid": ours, "fid_tiny_clean": clean,
+            "gap_closed": gap_closed(clean, ours) if ours is not None and clean is not None else None,
+            "fid_min": fid_min}
+
+
 def check_set(name, path, args, real, clean, models, device, log):
     """All measures for one set. real: {"photos", "flags" (or None), "probe"}; clean: Tiny clean images."""
     from .flaw_check import inception_features, load_many, precision_recall
@@ -147,6 +162,7 @@ def check_set(name, path, args, real, clean, models, device, log):
         return r
     every = np.arange(len(df))
     out["all"] = measure(every, np.arange(len(real["photos"])))
+    out["all"]["inception_fid"] = fids(inc, real["clean_inception"], real["inception"], args.fid_min)
     half = len(imgs) // 2
     out["probe_auc"] = probe_auc(imgs[half:], real["probe"], imgs[:half], real["photos"], device, args.seed,
                                  args.epochs)
@@ -167,6 +183,10 @@ def check_set(name, path, args, real, clean, models, device, log):
 
 def f3(v):
     return "n/a" if v is None else f"{v:.3f}"
+
+
+def f1(v):
+    return "n/a" if v is None else f"{v:.1f}"
 
 
 def pct(v):
@@ -196,6 +216,10 @@ def set_markdown(name, r, args):
          f"{describe(args)}. KID x 1000 (lower = closer); 'Tiny clean' = clean Tiny ImageNet photos' KID to the same "
          "real photos; gap closed = share of it the set removes.", "", *HEAD, row("all", r["all"])]
     L += [row(f, v) for f, v in r["per_flaw"].items()]
+    F = r["all"]["inception_fid"]
+    L += ["", f"FID (Inception, whole set vs all {r['all']['n_real']} real photos): {f1(F['fid'])}; Tiny clean "
+          f"{f1(F['fid_tiny_clean'])}; gap closed {pct(F['gap_closed'])} (n/a when either side has fewer than "
+          f"{F['fid_min']} photos)."]
     L += ["", f"Real-vs-fake probe AUC: {f3(r['probe_auc'])} (0.5 = can't tell the set from real photos; lower is "
           "better)."]
     return "\n".join(L) + "\n"
@@ -203,14 +227,18 @@ def set_markdown(name, r, args):
 
 def combined_markdown(results, args):
     L = [f"# set_check across sets: {describe(args)}", "", f"--n {args.n}, {args.res} px, seed {args.seed}. KID x 1000 "
-         "(lower = closer); gap closed = share of clean Tiny ImageNet's distance the set removes; probe AUC 0.5 = "
-         "can't tell the set from real photos.", "",
-         "| Set | n | Inception KID | Gap closed | CLIP KID | Gap closed | Precision | Recall | Probe AUC |",
-         "|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
+         "(lower = closer); FID on Inception features, whole set vs all the real photos (n/a when either side has "
+         f"fewer than {args.fid_min}); gap closed = share of clean Tiny ImageNet's distance the set removes; probe "
+         "AUC 0.5 = can't tell the set from real photos.", "",
+         "| Set | n | Inception KID | Gap closed | FID | Tiny clean FID | Gap closed | CLIP KID | Gap closed | "
+         "Precision | Recall | Probe AUC |",
+         "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
     for name, r in results.items():
         a = r["all"]
         L.append(f"| {name} | {r['n']} | {1000 * a['inception_kid']['kid']:.1f} | "
-                 f"{pct(a['inception_kid']['gap_closed'])} | {1000 * a['clip_kid']['kid']:.1f} | "
+                 f"{pct(a['inception_kid']['gap_closed'])} | {f1(a['inception_fid']['fid'])} | "
+                 f"{f1(a['inception_fid']['fid_tiny_clean'])} | {pct(a['inception_fid']['gap_closed'])} | "
+                 f"{1000 * a['clip_kid']['kid']:.1f} | "
                  f"{pct(a['clip_kid']['gap_closed'])} | "
                  f"{f3(a['precision_recall']['precision'])} | {f3(a['precision_recall']['recall'])} | "
                  f"{f3(r['probe_auc'])} |")
@@ -244,6 +272,7 @@ def main(argv=None):
     p.add_argument("--res", type=int, default=64)
     p.add_argument("--k", type=int, default=3)
     p.add_argument("--kid-subsets", type=int, default=50)
+    p.add_argument("--fid-min", type=int, default=500, help="FID only when both sides have at least this many photos")
     p.add_argument("--epochs", type=int, default=8, help="real-vs-fake probe")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--workers", type=int, default=8)
