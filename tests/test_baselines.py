@@ -203,6 +203,11 @@ def test_train_test_and_collect(root):
     preds = pd.read_csv(plain / "test_predictions.csv")
     vz = preds[preds.test == "vizwiz"]
     assert set(vz.prediction) <= set(LABEL.values())  # only the classes VizWiz can score
+    test.main(["--checkpoint", str(plain / "best.pt"), "--tests", "vizwiz_200", "--tag", "vizwiz200",
+               "--img-size", "32", "--workers", "0", "--device", "cpu"])
+    v200 = json.loads((plain / "test_summary_vizwiz200.json").read_text())["vizwiz_200"]
+    assert v200["n_images"] == 3 and v200["n_classes"] == 200 and "overall" in v200
+    assert "vizwiz" in json.loads((plain / "test_summary.json").read_text())  # the 55-class score is kept
     manual = json.loads((plain / "test_summary_manual.json").read_text())
     assert manual["es_test_manual"]["n_images"] == 6 and set(manual["es_tune"]["by_capture"]) == {"auto", "manual"}
 
@@ -218,6 +223,7 @@ def test_train_test_and_collect(root):
         ["-", "mobilenet_v3", "tiny+es (manual + auto)", "mixed", "-"],
         ["-", "mobilenet_v3", "tiny+es (manual + auto)", "clean", "fake_gan (6)"]]
     assert table["ES-test manual % (54,000)"].notna().tolist() == [False, False, True, False]
+    assert table["VizWiz % (200 classes)"].notna().tolist() == [False, False, True, False]
 
 
 def test_classifier_and_wise_ft(root):

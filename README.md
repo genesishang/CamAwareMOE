@@ -338,6 +338,8 @@ OPTIONAL=1 ONLY=3a scripts/baselines_plan.sh           # the optional rows 10 an
 uv run python -m baselines.progress --watch            # a bar per run and the ETA (shown above the plan in tmux)
 uv run python -m baselines.train --mode mixed --seed 0 # one run: MobileNetV3 on Tiny + real ES photos (manual + auto)
 uv run python -m baselines.test --checkpoint <run>/best.pt    # ES-test auto + VizWiz (55 classes)
+uv run python -m baselines.test --checkpoint <run>/best.pt --tests vizwiz_200 --tag vizwiz200   # VizWiz, all 200 classes
+scripts/vizwiz_200.sh                                  # that for every finished run, then the table
 uv run python -m baselines.collect                     # one table over every run
 sbatch scripts/slurm_cls.sh --extra synthetic/gan_es_v2,synthetic/cyclegan_vizwiz_v1 --extra-n 90000
 uv run python -m baselines.wise_ft --ckpt <run>/best.pt       # blend with the pretrained weights
@@ -374,7 +376,7 @@ copies the table back. **Experiments** → **MoE benchmarks** explains where the
 |---|---|
 | `index` | `<data root>/baselines/index/`: Tiny ImageNet 450 train / 50 tune per class; ImageNet-ES es-val 4 train / 1 tune scene per class, es-test test; `vizwiz_test.csv`. The team's splits, minus es-val photos of scenes es-test also has. `--es-root imagenet_es_256` for the 256 px copies. |
 | `train` | MobileNetV3, ResNet-50, ResNet-152 or the MoE (`--model`; `--moe-gates/--moe-settings/--moe-flaw-labels` for its ablations) on Tiny ImageNet with hand-coded damage (`--mode clean/flaws/camera/mixed/geometric`, or AugMix: `augmix`, `augmix+mixed`) plus real ES photos in every batch (manual and auto; `--es-captures manual` for manual only); best epoch by ES-tune auto. `--experiment 3a` names the run after its table row. |
-| `test` | `--pretrained-only --model resnet50` for an untouched model (row 1). ES-test auto (10,000), VizWiz (2,397, guesses limited to the 55 shared classes, right if any label), ES-test manual and ES-tune on request; per light, setting and quality flag. |
+| `test` | `--pretrained-only --model resnet50` for an untouched model (row 1). ES-test auto (10,000), VizWiz (2,397, guesses limited to the 55 shared classes, right if any label), `vizwiz_200` (the same photos, guesses from all 200 classes), ES-test manual and ES-tune on request; per light, setting and quality flag. |
 | `moe`, `pick_best` | The MoE (model, losses, routing statistics); the pick of rows 8 / 9's data. |
 | `collect` | `baseline_results.md/.csv`: mean ± std over seeds, one row per experiment-table row (then per model, data, mode and extra set for runs outside the table). |
 | `classifier`, `wise_ft` | ResNet-50 / MobileNet on real data plus synthetic sets, tested on ES-test, clean Tiny and VizWiz; WiSE-FT blends it with the ImageNet weights at several alphas. |

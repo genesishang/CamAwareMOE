@@ -9,6 +9,7 @@ Reads, for every run folder in <data root>/runs/baselines/:
     history.json       Tiny held-out accuracy per epoch (baselines.train)
     test_summary.json  ES-test auto and VizWiz accuracy (baselines.test)
     test_summary_manual.json  ES-test manual accuracy (baselines.test --tag manual)
+    test_summary_vizwiz200.json  VizWiz over all 200 Tiny classes (baselines.test --tests vizwiz_200 --tag vizwiz200)
     test_summary_manual_settings.json  MoE only: ES-test manual with the router reading the real settings
                        (--tag manual_settings): the upper bound column, never a result (EXPERIMENT_CHOICES.md 13)
 and writes (to --out, default the same folder):
@@ -35,6 +36,7 @@ METRICS = [  # (column, key in the per-run record)
     ("ES-tune auto %", "es_tune_auto"),
     ("ES-test auto % (10,000)", "es_test_auto"),
     ("VizWiz % (55 classes)", "vizwiz"),
+    ("VizWiz % (200 classes)", "vizwiz_200"),
     ("ES-test manual % (54,000)", "es_test_manual"),
     ("ES-test manual, with settings % (upper bound, MoE)", "es_test_manual_settings"),
 ]
@@ -94,6 +96,7 @@ def run_record(folder, results):
     config = read_json(folder / "config.json")
     tests = read_json(folder / "test_summary.json") or {}
     tests.update(read_json(folder / "test_summary_manual.json") or {})
+    tests.update(read_json(folder / "test_summary_vizwiz200.json") or {})
     tests.update(read_json(folder / "test_summary_manual_settings.json") or {})
     if folder.name in PRETRAINED:
         model, exp = PRETRAINED[folder.name]
@@ -116,7 +119,7 @@ def run_record(folder, results):
     rec["holdout_damaged"] = row.get("holdout_damaged")
     full = summary.get("es_tune_full") or {}
     rec["es_tune_auto"] = full.get("auto", row.get("es_tune_auto"))
-    for key in ["es_tune", "es_test_auto", "vizwiz", "es_test_manual", "es_test_manual_settings"]:
+    for key in ["es_tune", "es_test_auto", "vizwiz", "vizwiz_200", "es_test_manual", "es_test_manual_settings"]:
         if key in tests:
             rec[key] = tests[key]["overall"]
             rec[f"n_{key}"] = tests[key]["n_images"]
@@ -193,6 +196,7 @@ def write(runs, table, out):
         f"{sizes.get('es_test_auto', 10000):,} photos (1,000 scenes, never trained on); "
         f"VizWiz-Classification {sizes.get('vizwiz', 2397):,} photos with at least one of the 55 classes "
         "shared with Tiny-ImageNet (prediction restricted to those 55; right if it matches any label). "
+        "VizWiz (200 classes): the same photos, but the prediction may be any of the 200 Tiny classes. "
         f"ES-test manual settings {sizes.get('es_test_manual', 54000):,} photos (same 1,000 test scenes, "
         "54 camera settings each, never trained on). "
         "ES-tune: 200 validation scenes (2,000 auto photos), used to pick the best epoch. "

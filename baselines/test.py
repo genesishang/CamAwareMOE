@@ -13,6 +13,11 @@ Tests (rows from the index, python -m baselines.index):
                     classes shared with Tiny-ImageNet (2,397). The model may
                     only pick among those 55 classes; a guess is right if it
                     matches any of the photo's labels. Also per quality flag.
+    vizwiz_200      The same 2,397 VizWiz photos, but the model may pick any of the
+                    200 Tiny-ImageNet classes (no restriction to the 55); right
+                    if it matches any of the photo's labels. A separate, harder
+                    score next to vizwiz, which stays as it is; save it with
+                    --tag vizwiz200 to keep test_summary.json untouched.
     es_test_manual  ES-test, manual settings (54,000 photos; optional)
     es_tune         ES-tune scenes, manual + auto (validation; optional)
     es_test_manual_settings  MoE only: ES-test manual with the router reading the real
@@ -28,6 +33,10 @@ Writes, next to the checkpoint (or in <data root>/runs/baselines/pretrained_only
     # shrink photos to 64x64 first, like the Tiny-ImageNet training images
     python -m baselines.test --checkpoint .../best.pt --downsample 64
     -> files get a _down64 suffix (originals are kept)
+
+    # VizWiz over all 200 Tiny classes, kept apart from the 55-class score
+    python -m baselines.test --checkpoint .../best.pt --tests vizwiz_200 --tag vizwiz200
+    -> test_summary_vizwiz200.json / test_predictions_vizwiz200.csv
 
     # a separate test without touching the existing files
     python -m baselines.test --checkpoint .../best.pt --tests es_test_manual --tag manual
@@ -48,13 +57,15 @@ from .classes import TINY_IN_1K
 from .common import runs_dir
 from .data import ESIndexed, VizWizCls, collate, es_rows, make_transform, read_index, vizwiz_rows
 from .evaluate import predict, summarize
-from .models import build_model
+from .models import NUM_CLASSES, build_model
 
 TESTS = {"es_test_auto": ("test", "auto"), "es_test_manual": ("test", "manual"), "es_tune": ("tune", None),
          "es_test_manual_settings": ("test", "manual")}
 # The upper bound (EXPERIMENT_CHOICES.md 13): ES-test manual with the MoE's router reading the real settings (f = 1).
 # A "with settings" reference for the teacher pass, never a result and never used to pick anything.
 UPPER_BOUND = "es_test_manual_settings"
+# VizWiz tests: name -> whether guesses are limited to the 55 classes VizWiz shares with Tiny-ImageNet.
+VIZWIZ = {"vizwiz": True, "vizwiz_200": False}
 FLAGS = ["BLR", "DRK", "BRT", "FRM", "OBS", "ROT", "OTH", "none", "unknown"]
 
 
@@ -120,17 +131,18 @@ def run_tests(args, model, device, tf, out, suffix):
     frames, summary = [], {}
     kw = dict(batch_size=args.batch_size, num_workers=args.workers, collate_fn=collate)
     for test in args.tests.split(","):
-        if test == "vizwiz":
+        if test in VIZWIZ:
             check_vizwiz_not_in_training(args.index)
             rows, shared = vizwiz_rows(args.index)
             if args.limit:
                 rows = pd.Series(rows).sample(n=min(args.limit, len(rows)), random_state=0).tolist()
             ds = VizWizCls(rows, tf, args.downsample)
-            df = predict(model, DataLoader(ds, **kw), device, allowed_classes=shared)
+            allowed = shared if VIZWIZ[test] else None  # vizwiz_200: every one of the 200 classes may be picked
+            df = predict(model, DataLoader(ds, **kw), device, allowed_classes=allowed)
             labels = df["labels"].str.split("|").apply(lambda ls: {int(x) for x in ls})
             df["correct"] = [p in ls for p, ls in zip(df["pred"], labels, strict=True)]
             summary[test] = {"overall": float(summarize(df)["overall"]), "n_images": len(df),
-                             "n_classes": len(shared), "by_flag": vizwiz_flags(df)}
+                             "n_classes": len(shared) if VIZWIZ[test] else NUM_CLASSES, "by_flag": vizwiz_flags(df)}
         elif test in TESTS:
             role, capture = TESTS[test]
             rows = es_rows(role, capture, args.index)
@@ -146,7 +158,7 @@ def run_tests(args, model, device, tf, out, suffix):
             if test == "es_tune":
                 summary[test]["by_capture"] = groups(df, "capture")
         else:
-            raise SystemExit(f"Unknown test {test!r}: use {', '.join([*TESTS, 'vizwiz'])}")
+            raise SystemExit(f"Unknown test {test!r}: use {', '.join([*TESTS, *VIZWIZ])}")
         df["test"] = test
         frames.append(df)
         print(f"{test:16s} {summary[test]['overall']:5.1f}%  ({len(df)} photos)", flush=True)
@@ -163,8 +175,9 @@ def main(argv=None):
     p.add_argument("--model", default="mobilenet_v3", choices=sorted(PRETRAINED),
                    help="with --pretrained-only: which model (a checkpoint knows its own)")
     p.add_argument("--tests", default="es_test_auto,vizwiz",
-                   help="comma-separated: es_test_auto, vizwiz, es_test_manual, es_tune, and for an MoE whose "
-                        "router reads settings es_test_manual_settings (the upper bound, f = 1)")
+                   help="comma-separated: es_test_auto, vizwiz, vizwiz_200 (all 200 classes), es_test_manual, "
+                        "es_tune, and for an MoE whose router reads settings es_test_manual_settings "
+                        "(the upper bound, f = 1)")
     p.add_argument("--limit", type=int, default=None, help="quick checks: N random photos per test")
     p.add_argument("--index", help="index folder (default: <data root>/baselines/index)")
     p.add_argument("--out-dir", default=None, help="where to save (default: next to the checkpoint)")

@@ -1042,6 +1042,19 @@ synthetic set traced to its generator and what that was trained on. The MoE rows
 - **Where:** `configs/baselines/experiments.yaml`, `scripts/baselines_plan.sh` (comments), `README.md`,
   `tools/remote-cli/src/actions.ts`, `tests/test_baselines.py`.
 
+### 12.11 A second VizWiz score over all 200 classes (2026-12-07)
+- **Decision:** a new test, `vizwiz_200`: the same 2,397 VizWiz photos as `vizwiz`, but the model may pick any of the
+  200 Tiny-ImageNet classes; a guess is right if it matches any of the photo's labels. The 55-class `vizwiz` score
+  stays as it was (still the plan's default test); the new one is an extra column, "VizWiz % (200 classes)".
+- **Why:** the 55-class score tells the model which classes VizWiz can contain, which no deployed model knows. The
+  200-class score drops that hint; the gap between the two shows how much the restriction helped. Photos with no
+  Tiny class stay out of both, since no guess could ever be right on them.
+- **How:** `baselines.test --tests vizwiz_200 --tag vizwiz200` -> `test_summary_vizwiz200.json`, so
+  `test_summary.json` is untouched. It needs a new pass over the photos (the saved predictions were already limited
+  to the 55), no retraining. `scripts/vizwiz_200.sh` runs it for every finished run and rebuilds the table.
+- **Where:** `baselines/test.py` (`VIZWIZ`), `baselines/collect.py`, `scripts/vizwiz_200.sh`, `README.md`,
+  `tests/test_baselines.py`.
+
 ---
 
 ## 13. MoE architecture and decisions (2026-12-02)
