@@ -60,7 +60,7 @@ def set_seed(seed):
 def frechet_distance(mu1, sigma1, mu2, sigma2, eps=1e-6):
     """pytorch-fid's calculate_frechet_distance, written out: theirs calls scipy.linalg.sqrtm with `disp`, which
     SciPy 1.18 removed. ||mu1 - mu2||^2 + Tr(S1 + S2 - 2 sqrt(S1 S2)), with eps on the diagonals if S1 S2 is
-    singular."""
+    singular. Clamped at 0: identical sets otherwise come out a rounding error below it (printed -0.00)."""
     from scipy import linalg
     mu1, mu2 = np.atleast_1d(mu1), np.atleast_1d(mu2)
     sigma1, sigma2 = np.atleast_2d(sigma1), np.atleast_2d(sigma2)
@@ -75,7 +75,7 @@ def frechet_distance(mu1, sigma1, mu2, sigma2, eps=1e-6):
             raise ValueError(f"FID: imaginary component {np.max(np.abs(covmean.imag))}")
         covmean = covmean.real
     diff = mu1 - mu2
-    return float(diff @ diff + np.trace(sigma1) + np.trace(sigma2) - 2 * np.trace(covmean))
+    return max(0.0, float(diff @ diff + np.trace(sigma1) + np.trace(sigma2) - 2 * np.trace(covmean)))
 
 
 def fid(a, b, eps=1e-6):
