@@ -1133,7 +1133,7 @@ it lives) and extends 1.4 (settings may be read during training). Code: `baselin
 | 2d / 3d / 4d | default | the same as 2a / 3a / 4a | 3 | MoE scores 1-3: against the a / b / c models on the same data |
 | 5d | default | the same as 5: tiny (damaged on the fly) + ES + the 90k saved hand-damaged copies | 3 | Row 5's control for the MoE: do 3d / 4d beat 90k more damaged images? (added 2026-12-02) |
 | 14d / 15d / 16d | default | the same as 14 / 15 / 16 (clean mode) | 0 (wave 2; the run's own seeds, 12.9) | Does the MoE help without our damage? |
-| 20d | default | the same as 20: clean tiny + ES + the 90k saved hand-damaged copies | 0 (wave 2) | Against 14d: what does damage made once add to the MoE? (added 2026-12-02, 12.10) |
+| 20d | default | the same as 20: clean tiny + ES + the 90k saved hand-damaged copies | 3 (wave 2; was 0, then 0-1, 13.13) | Against 14d: what does damage made once add to the MoE? (added 2026-12-02, 12.10) |
 | 8 | fixed gates: all 4 experts at 1/4, no router, no settings | best of 2d / 3d / 4d | 3 (wave 3) | Does the router matter, or is it averaging 4 heads? |
 | 9a | no settings: f = 0 always, one pass, no KL | the same | 3 (wave 3) | Do camera settings help the router? |
 | 9b | 50% settings dropout, one pass, no KL | the same | 3 (wave 3) | Does the two-pass KL beat the simple trick? |
@@ -1264,3 +1264,6 @@ _(to fill once row 23 and 20d seed 0 are done: the 9 ES-tune auto scores, each r
   side). The router ignored the camera settings in most runs so far (upper bound = ES-test manual), so these
   answer "does the data help the MoE", not "does the camera-aware part work".
 - **Where:** `configs/baselines/experiments.yaml` (rows 20-22), `tests/test_baselines.py`.
+- **Update (2026-12-08): 3 seeds.** 20d, 21d and 22d now train seeds 0, 1 and 2, like their baselines (a / b / c)
+  and every other row, so the MoE's flaw-version comparison is a 3-seed mean like the rest of the table. 3 more MoE runs: 20d_s2, 21d_s2, 22d_s2. Run: `ONLY=21d`, `ONLY=22d` (all 3 seeds) and
+  `ONLY=20d_s` (seeds 1 and 2; seed 0 is done and skipped).

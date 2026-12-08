@@ -273,7 +273,7 @@ experiments:
     seeds: [0, 1, 2]
     wave: 2
     compare_with: [2, 5, 14]
-    runs: {20a: resnet50, 20b: resnet152, 20c: mobilenet_v3, 20d: {model: moe, seeds: [0, 1]}}
+    runs: {20a: resnet50, 20b: resnet152, 20c: mobilenet_v3, 20d: moe}
 
   - id: 21
     question: "Row 20 with version 2 of our flaws (closer to real VizWiz flaws, baselines.flaw_check): does more realistic hand damage help?"
@@ -282,7 +282,7 @@ experiments:
     seeds: [0, 1, 2]
     wave: 2
     compare_with: [20, 14]
-    runs: {21a: resnet50, 21b: resnet152, 21c: mobilenet_v3, 21d: {model: moe, seeds: [0, 1]}}
+    runs: {21a: resnet50, 21b: resnet152, 21c: mobilenet_v3, 21d: moe}
 
   - id: 22
     question: "Row 21 with version 3 of our flaws (chosen without the test photos; some photos get two flaws): does it help over versions 1 and 2?"
@@ -291,7 +291,7 @@ experiments:
     seeds: [0, 1, 2]
     wave: 2
     compare_with: [20, 21]
-    runs: {22a: resnet50, 22b: resnet152, 22c: mobilenet_v3, 22d: {model: moe, seeds: [0, 1]}}
+    runs: {22a: resnet50, 22b: resnet152, 22c: mobilenet_v3, 22d: moe}
 
   # MoE tuning (2026-12-08, EXPERIMENT_CHOICES.md 13.11): the default MoE on row 20's data (clean Tiny + ES + the 90k
   # v1 hand-damaged copies; v1 is the set we have), seed 0, every pair of
