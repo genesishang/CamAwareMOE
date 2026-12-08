@@ -1255,3 +1255,12 @@ The pick for rows 8 / 9a-c, from `moe_pick.md` (copied to the Mac by **Baselines
 
 ### 13.12 Pick log for 13.11
 _(to fill once row 23 and 20d seed 0 are done: the 9 ES-tune auto scores, each run's expert_load, the pick and why)_
+
+### 13.13 The MoE on v1 / v2 / v3 of our flaws: 2 seeds (2026-12-08)
+- **Decision:** 20d (v1), 21d (v2) and 22d (v3) train seeds 0 and 1 (20d was seed 0 only, 21d and 22d had 0-2), so
+  the MoE compares the three flaw versions on the same 2 seeds. Their baselines (a / b / c) keep 3 seeds.
+- **Why:** to see whether the more realistic flaws help the MoE as well as the single models, at a lower GPU cost.
+- **Run:** after the v2 / v3 sets are exported, `ONLY=21d`, `ONLY=22d` and `ONLY=20d_s1` (each row's 2 seeds side by
+  side). The router ignored the camera settings in most runs so far (upper bound = ES-test manual), so these
+  answer "does the data help the MoE", not "does the camera-aware part work".
+- **Where:** `configs/baselines/experiments.yaml` (rows 20-22), `tests/test_baselines.py`.
