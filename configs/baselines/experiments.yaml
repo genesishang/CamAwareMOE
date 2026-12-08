@@ -207,7 +207,7 @@ experiments:
     runs: {13b: resnet152, 13c: mobilenet_v3}
 
   # Clean mode (2026-12-02, EXPERIMENT_CHOICES.md 12.8, 12.9): no damage on Tiny, after rows 2-13 (wave 2). Seeds 0-2;
-  # the MoE runs (14d-16d, 20d) seed 0 only.
+  # the MoE runs 14d-16d seed 0 only; 20d, 21d and 22d seeds 0 and 1 (2026-12-08: v1 / v2 / v3 compared on 2 seeds).
   - id: 14
     question: "Real data, clean: what does our damage add to row 2?"
     trains_on: [tiny_train, es_train_scenes]
@@ -273,7 +273,7 @@ experiments:
     seeds: [0, 1, 2]
     wave: 2
     compare_with: [2, 5, 14]
-    runs: {20a: resnet50, 20b: resnet152, 20c: mobilenet_v3, 20d: {model: moe, seeds: [0]}}
+    runs: {20a: resnet50, 20b: resnet152, 20c: mobilenet_v3, 20d: {model: moe, seeds: [0, 1]}}
 
   - id: 21
     question: "Row 20 with version 2 of our flaws (closer to real VizWiz flaws, baselines.flaw_check): does more realistic hand damage help?"
@@ -282,7 +282,7 @@ experiments:
     seeds: [0, 1, 2]
     wave: 2
     compare_with: [20, 14]
-    runs: {21a: resnet50, 21b: resnet152, 21c: mobilenet_v3, 21d: moe}
+    runs: {21a: resnet50, 21b: resnet152, 21c: mobilenet_v3, 21d: {model: moe, seeds: [0, 1]}}
 
   - id: 22
     question: "Row 21 with version 3 of our flaws (chosen without the test photos; some photos get two flaws): does it help over versions 1 and 2?"
@@ -291,7 +291,37 @@ experiments:
     seeds: [0, 1, 2]
     wave: 2
     compare_with: [20, 21]
-    runs: {22a: resnet50, 22b: resnet152, 22c: mobilenet_v3, 22d: moe}
+    runs: {22a: resnet50, 22b: resnet152, 22c: mobilenet_v3, 22d: {model: moe, seeds: [0, 1]}}
+
+  # MoE tuning (2026-12-08, EXPERIMENT_CHOICES.md 13.11): the default MoE on row 20's data (clean Tiny + ES + the 90k
+  # v1 hand-damaged copies; v1 is the set we have), seed 0, every pair of
+  #   nudge           0.01 (default), 0.05, 0.1     each expert's starting layer4 + noise of nudge x each weight's spread
+  #   balance_weight  0.001, 0.01 (default), 0.05   the load-balancing loss: weaker lets experts specialise, stronger
+  #                                                 keeps all 4 in use
+  # The grid (nudge down, balance_weight across); the default corner is 20d seed 0, so it isn't trained again:
+  #                  0.001   0.01    0.05
+  #   nudge 0.01     tune1   (20d)   tune2
+  #   nudge 0.05     tune3   tune4   tune5
+  #   nudge 0.1      tune6   tune7   tune8
+  # Runs are named tune1-8, not 23a-h: the plan's ONLY= matches step names by substring, so 23d would also be picked
+  # by ONLY=3d. ONLY=tune runs just the grid.
+  # Chosen by ES-tune auto (as the pick, 13.7), never a test set; expert_load in each summary shows the routing.
+  - id: 23
+    question: "MoE tuning: which nudge x load-balancing weight is best? (full 3 x 3 grid on row 20's data; 20d is the default cell)"
+    trains_on: [tiny_train, es_train_scenes, tiny_hand_damaged]
+    damage: []
+    seeds: [0]
+    wave: 2
+    compare_with: [20d, 20a]
+    runs:
+      tune1: {model: moe, moe: {nudge: 0.01, balance_weight: 0.001}}
+      tune2: {model: moe, moe: {nudge: 0.01, balance_weight: 0.05}}
+      tune3: {model: moe, moe: {nudge: 0.05, balance_weight: 0.001}}
+      tune4: {model: moe, moe: {nudge: 0.05, balance_weight: 0.01}}
+      tune5: {model: moe, moe: {nudge: 0.05, balance_weight: 0.05}}
+      tune6: {model: moe, moe: {nudge: 0.1, balance_weight: 0.001}}
+      tune7: {model: moe, moe: {nudge: 0.1, balance_weight: 0.01}}
+      tune8: {model: moe, moe: {nudge: 0.1, balance_weight: 0.05}}
 
   # The MoE's ablations (EXPERIMENT_CHOICES.md 13): on the data of the best of 2d / 3d / 4d by mean ES-tune auto,
   # picked by python -m baselines.pick_best once all their seeds are done (runs/baselines/moe_pick.json says which

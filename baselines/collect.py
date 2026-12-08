@@ -74,6 +74,10 @@ def model_label(config):
     parts = [extra] if extra else []
     if config.get("moe_flaw_labels"):
         parts.append("+ flaw labels")
+    if config.get("moe_nudge", 0.01) != 0.01:
+        parts.append(f"nudge {config['moe_nudge']}")
+    if config.get("moe_balance_weight", 0.01) != 0.01:
+        parts.append(f"balance {config['moe_balance_weight']}")
     return f"moe ({', '.join(parts)})" if parts else "moe"
 
 

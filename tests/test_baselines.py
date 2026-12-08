@@ -339,7 +339,8 @@ MAIN_ROWS = ["2a", "2b", "2c", "2d", "3a", "3b", "3c", "3d", "4a", "4b", "4c", "
              "7a", "7b", "7c", "11", "12"]
 # wave 2: clean mode, seed 0 only
 CLEAN_ROWS = [f"{n}{m}" for n in (14, 15, 16) for m in "abcd"] + [f"{n}{m}" for n in (19, 20) for m in "abc"] + \
-    ["20d"] + [f"{n}{m}" for n in (21, 22) for m in "abcd"]
+    ["20d"] + [f"{n}{m}" for n in (21, 22) for m in "abcd"] + [f"tune{i}" for i in range(1, 9)]
+TUNE_ROWS = [f"tune{i}" for i in range(1, 9)]   # row 23, the MoE tuning grid on row 20's data, seed 0
 HAND_V2 = "systematic_v2_mixed"   # row 21's set (version 2 of the flaws), made before the plan
 HAND_V3 = "systematic_v3_mixed"   # row 22's (version 3)
 MOE_ABLATIONS = ["8", "9a", "9b", "9c"]   # wave 3: on the data of the best of 2d / 3d / 4d
@@ -347,7 +348,7 @@ ARCH = {"a": "resnet50", "b": "resnet152", "c": "mobilenet_v3", "d": "moe"}
 
 
 def arch_of(row):
-    return "moe" if row in MOE_ABLATIONS else ARCH.get(row[-1], "resnet50")   # rows 5, 11, 12: ResNet-50
+    return "moe" if row in MOE_ABLATIONS + TUNE_ROWS else ARCH.get(row[-1], "resnet50")   # rows 5, 11, 12: ResNet-50
 
 
 def run_plan(tmp_path, sets=(), **env):
@@ -380,27 +381,28 @@ def started(stdout):
 def test_plan_runs_models_in_parallel_and_still_catches_failures(tmp_path):
     r, runs = run_plan(tmp_path, JOBS="3", STEPS="train", WORKERS="5")
     assert r.returncode == 1, r.stdout + r.stderr
-    assert ("53 rows (151 runs), up to 3 run(s) at a time (resnet152 1, resnet50 2, moe 2, mobilenet_v3 4; "
+    assert ("61 rows (158 runs), up to 3 run(s) at a time (resnet152 1, resnet50 2, moe 2, mobilenet_v3 4; "
             "resnet152 never with resnet50; resnet152 never with moe; resnet152 last), 5 image-loading workers each") \
         in r.stdout
     assert r.stdout.strip().splitlines()[-1].endswith("failed: train_2b_s1")
     assert "START test_2b_s1" not in r.stdout                          # a failed training skips its tests
     # No GAN or diffusion set made yet: rows 3, 4, 6, 7, 15 and 16 wait (not failures); 2, 5 (its export), 11, 12
-    # run with 3 seeds, and so do the clean rows 14, 19 and 20, except 14d and 20d (the MoE, seed 0 only: a run's
-    # own seeds).
+    # run with 3 seeds, and so do the clean rows 14, 19 and 20, except 14d (the MoE, seed 0 only) and 20d (seeds
+    # 0 and 1): a run's own seeds.
     ready = ["2a", "2b", "2c", "2d", "5", "5d", "11", "12"]
     clean = [f"{n}{m}" for n in (14, 19, 20) for m in "abc"]
     trained = sorted(p.name for p in runs.iterdir() if p.name.startswith("exp"))
-    assert len(trained) == 3 * len(ready) - 1 + 3 * len(clean) + 2
+    assert len(trained) == 3 * len(ready) - 1 + 3 * len(clean) + 3 + len(TUNE_ROWS)
     assert all((runs / t / "test_summary.json").exists() for t in trained)
-    assert {t.split("_")[0][3:] for t in trained} == set(ready + clean + ["14d", "20d"])
+    assert {t.split("_")[0][3:] for t in trained} == set(ready + clean + ["14d", "20d"] + TUNE_ROWS)
     assert "exp14a_resnet50_s2" in trained
     assert not any(t.startswith("exp14d_") and not t.endswith("_s0") for t in trained)
     waiting = r.stdout.split("Waiting for their sets")[1].split("\n")[0]
     assert all(f"train_{row}_s{s}" in waiting for row in ("3a", "4b", "6c", "7a") for s in range(3))
     assert "train_15a_s1" in waiting and "train_16d_s0" in waiting and "train_16d_s1" not in waiting
     assert "train_2a" not in waiting
-    assert all(f"train_{n}{m}_s{s}" in waiting for n in (21, 22) for m in "abcd" for s in range(3))
+    assert all(f"train_{n}{m}_s{s}" in waiting for n in (21, 22) for m in "abcd" for s in range(3 if m != "d" else 2))
+    assert "train_21d_s2" not in waiting and "train_22d_s2" not in waiting    # the MoE: seeds 0 and 1
     # rows 8 / 9 wait for the pick: 3d and 4d can't train without their sets
     no_pick = r.stdout.split("Waiting for the pick of their data")[1].split("\n")[0]
     assert all(f"train_{row}_s{s}" in no_pick for row in MOE_ABLATIONS for s in range(3))
@@ -441,7 +443,7 @@ def test_plan_runs_a_row_once_its_sets_are_made(tmp_path):
 
 def test_plan_optional_rows(tmp_path):
     r, runs = run_plan(tmp_path, sets=GAN_SETS + DIFF_SETS[:1], OPTIONAL="1", ONLY="train_1", STEPS="train")
-    assert "67 rows (193 runs)" in r.stdout, r.stdout + r.stderr
+    assert "75 rows (200 runs)" in r.stdout, r.stdout + r.stderr
     # ONLY=train_1 picks rows 10x-19x; of row 10's diffusion parts only 10d's is made, so 16 and 18 wait too
     assert {p.name for p in runs.iterdir() if p.name.startswith("exp") and p.name.endswith("_s0")} == \
         {"exp10a_resnet50_s0", "exp10b_resnet50_s0", "exp10c_resnet50_s0", "exp10d_resnet50_s0",
@@ -564,15 +566,18 @@ def test_progress_table_matches_the_plan():
     assert by["10d"].extra == [f"synthetic/{DIFF_SETS[0]}"] and by["11"].mode == "augmix" and by["2a"].mode == "mixed"
     assert by["3d"].model == "moe" and by["3d"].extra == by["3a"].extra and by["3d"].moe == {}
     assert by["16d"].seeds == (0,) and by["16d"].wave == 2 and by["16d"].mode == "clean"
-    assert by["20d"].model == "moe" and by["20d"].seeds == (0,) and by["20d"].wave == 2 and by["20d"].mode == "clean"
+    assert by["20d"].model == "moe" and by["20d"].seeds == (0, 1) and by["20d"].wave == 2 and by["20d"].mode == "clean"
     assert by["20d"].extra == by["20a"].extra == ["synthetic/systematic_mixed/index_train.csv"]
-    assert by["21d"].model == "moe" and by["21d"].seeds == (0, 1, 2)
+    assert by["21d"].model == "moe" and by["21d"].seeds == (0, 1)
     assert by["21b"].wave == 2 and by["21c"].mode == "clean"
     assert by["21a"].extra == by["21d"].extra == [f"synthetic/{HAND_V2}/index_train.csv"]
-    assert by["22d"].model == "moe" and by["22d"].seeds == (0, 1, 2) and by["22a"].wave == 2
+    assert by["22d"].model == "moe" and by["22d"].seeds == (0, 1) and by["22a"].wave == 2
     assert by["22c"].mode == "clean" and by["22b"].extra == [f"synthetic/{HAND_V3}/index_train.csv"]
     assert by["8"].pick_from == ("2d", "3d", "4d") and by["8"].wave == 3 and by["8"].moe == {"gates": "fixed"}
     assert by["9a"].train_args == ["--moe-settings=none"] and by["9c"].train_args == ["--moe-flaw-labels"]
+    grid = {str(by[f"tune{i}"].train_args) for i in range(1, 9)}
+    assert len(grid) == 8 and by["tune3"].train_args == ["--moe-nudge=0.05", "--moe-balance-weight=0.001"]
+    assert by["tune4"].moe == {"nudge": 0.05} and by["tune1"].extra == by["20d"].extra and by["tune1"].seeds == (0,)
 
 
 def test_table_plan_lines_and_overview():
@@ -971,7 +976,7 @@ def test_plan_runs_the_presentation_set_first(tmp_path):
     moe_trains = [s[6:] for s in steps if s.startswith("train_") and arch_of(s[6:].rsplit("_s", 1)[0]) == "moe"]
     assert moe_trains[:12] == PRESENTATION                                 # 2d / 3d / 4d / 5d, seed by seed
     assert set(moe_trains[12:14]) == {"8_s0", "9a_s0"}                     # then the two ablations
-    assert len(moe_trains) == 28                                           # and then everything else
+    assert len(moe_trains) == 29 + len(TUNE_ROWS)                          # and then everything else (+ the grid)
     # the presentation set's ES-test manual tests wait until all of it has been queued for training
     assert steps.index("manual_2d_s0") > steps.index("train_5d_s2")
     assert steps.index("upper_2d_s0") > steps.index("train_5d_s2")
