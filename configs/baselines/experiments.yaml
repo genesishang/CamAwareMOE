@@ -293,6 +293,36 @@ experiments:
     compare_with: [20, 21]
     runs: {22a: resnet50, 22b: resnet152, 22c: mobilenet_v3, 22d: moe}
 
+  # MoE tuning (2026-12-08, EXPERIMENT_CHOICES.md 13.11): the default MoE on row 20's data (clean Tiny + ES + the 90k
+  # v1 hand-damaged copies; v1 is the set we have), seed 0, every pair of
+  #   nudge           0.01 (default), 0.05, 0.1     each expert's starting layer4 + noise of nudge x each weight's spread
+  #   balance_weight  0.001, 0.01 (default), 0.05   the load-balancing loss: weaker lets experts specialise, stronger
+  #                                                 keeps all 4 in use
+  # The grid (nudge down, balance_weight across); the default corner is 20d seed 0, so it isn't trained again:
+  #                  0.001   0.01    0.05
+  #   nudge 0.01     tune1   (20d)   tune2
+  #   nudge 0.05     tune3   tune4   tune5
+  #   nudge 0.1      tune6   tune7   tune8
+  # Runs are named tune1-8, not 23a-h: the plan's ONLY= matches step names by substring, so 23d would also be picked
+  # by ONLY=3d. ONLY=tune runs just the grid.
+  # Chosen by ES-tune auto (as the pick, 13.7), never a test set; expert_load in each summary shows the routing.
+  - id: 23
+    question: "MoE tuning: which nudge x load-balancing weight is best? (full 3 x 3 grid on row 20's data; 20d is the default cell)"
+    trains_on: [tiny_train, es_train_scenes, tiny_hand_damaged]
+    damage: []
+    seeds: [0]
+    wave: 2
+    compare_with: [20d, 20a]
+    runs:
+      tune1: {model: moe, moe: {nudge: 0.01, balance_weight: 0.001}}
+      tune2: {model: moe, moe: {nudge: 0.01, balance_weight: 0.05}}
+      tune3: {model: moe, moe: {nudge: 0.05, balance_weight: 0.001}}
+      tune4: {model: moe, moe: {nudge: 0.05, balance_weight: 0.01}}
+      tune5: {model: moe, moe: {nudge: 0.05, balance_weight: 0.05}}
+      tune6: {model: moe, moe: {nudge: 0.1, balance_weight: 0.001}}
+      tune7: {model: moe, moe: {nudge: 0.1, balance_weight: 0.01}}
+      tune8: {model: moe, moe: {nudge: 0.1, balance_weight: 0.05}}
+
   # The MoE's ablations (EXPERIMENT_CHOICES.md 13): on the data of the best of 2d / 3d / 4d by mean ES-tune auto,
   # picked by python -m baselines.pick_best once all their seeds are done (runs/baselines/moe_pick.json says which
   # and why). Wave 3: after the rows they wait for.

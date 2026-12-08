@@ -1224,3 +1224,34 @@ The pick for rows 8 / 9a-c, from `moe_pick.md` (copied to the Mac by **Baselines
 - **Where:** `configs/baselines/experiments.yaml` (`first:`, `gpu: limits`), `baselines/table.py` (`read_first`),
   `scripts/baselines_plan.sh` (`FIRST`, the queue's `part`, `pick_held`, `training_ahead`), `baselines/progress.py`,
   `tests/test_baselines.py`.
+
+### 13.11 Tuning: expert nudge x load-balancing weight (2026-12-08)
+- **Decision:** a full 3 x 3 grid over the two MoE settings most likely to decide whether the experts specialise:
+  - **nudge** (13.3), the noise added to each expert's starting layer4, as a share of each weight tensor's spread:
+    **0.01** (default), **0.05**, **0.1**. Stopped at 0.1: more starts to undo the ImageNet weights.
+  - **load-balancing weight** (13.9): **0.001** (weaker: experts can specialise), **0.01** (default), **0.05**
+    (stronger: all 4 experts get used).
+- **Setup:** the default MoE (settings router + KL, no flaw labels) on row 20's data: clean mode, Tiny + ES + the 90k
+  hand-damaged copies with **v1** of our flaws (`tiny_hand_damaged`; v1 is the set we have now), seed 0. Row 23.
+- **The grid** (the default corner is 20d seed 0, already in the plan, so it isn't trained twice):
+
+  | nudge \ balance | 0.001 | 0.01 | 0.05 |
+  |---|---|---|---|
+  | 0.01 | tune1 | 20d | tune2 |
+  | 0.05 | tune3 | tune4 | tune5 |
+  | 0.1  | tune6 | tune7 | tune8 |
+
+  Runs are `tune1`-`tune8` (row 23), not 23a-h: the plan's `ONLY=` picks steps by substring, so `23d` would also run
+  under `ONLY=3d`. `ONLY=tune` runs just the grid.
+
+- **Pick:** by ES-tune auto, the same validation score as 13.7; never ES-test or VizWiz, so the tuning does not leak into
+  the reported scores. Each run's `expert_load` (summary) is read too: a weak balance that wins only because one
+  expert takes over is noted. The ResNet-50 baseline on the same data is 20a.
+- **Afterwards:** if a cell other than the default wins, the main MoE runs are rerun with it under new row names;
+  the old runs and their results are kept as they are (naming to be agreed).
+- **Status:** in the table (2026-12-08), not run yet. Needs 20d seed 0 for the default cell.
+- **Where:** `configs/baselines/experiments.yaml` (row 23), `baselines/table.py` (`moe: nudge, balance_weight`),
+  `baselines/collect.py` (labels them in the results), `tests/test_baselines.py`.
+
+### 13.12 Pick log for 13.11
+_(to fill once row 23 and 20d seed 0 are done: the 9 ES-tune auto scores, each run's expert_load, the pick and why)_

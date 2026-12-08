@@ -11,8 +11,9 @@ damage [] -> none, [geometric] -> geometric. An experiment's seeds (default 0, 1
 wave 1, every seed, before wave 2) come from defaults unless it sets them; a run may set its own seeds, which win over
 its experiment's. gpu: last names the models the plan runs after everything else.
 
-MoE runs (model: moe, EXPERIMENT_CHOICES.md 13) may set moe: {gates, settings, flaw_labels} (the defaults are the
-default MoE: router, kl, false). An experiment with data_from: {best_of: [rows], by: es_tune_auto} gives no trains_on:
+MoE runs (model: moe, EXPERIMENT_CHOICES.md 13) may set moe: {gates, settings, flaw_labels, nudge, balance_weight}
+(the defaults are the default MoE: router, kl, false, 0.01, 0.01; nudge and balance_weight take any number >= 0, the
+tuning grid of row 23, EXPERIMENT_CHOICES.md 13.11). An experiment with data_from: {best_of: [rows], by: es_tune_auto} gives no trains_on:
 its runs train on the data of whichever of those rows scored best (python -m baselines.pick_best, which the plan runs
 once they're all finished), so its data is only known then.
 
@@ -32,7 +33,8 @@ REAL = ("tiny_train", "es_train_scenes")   # baselines.train loads both for ever
 MODES = {(): "clean", ("ours",): "mixed", ("augmix",): "augmix", ("ours", "augmix"): "augmix+mixed"}
 EXTRA_MODES = {(): "none", ("geometric",): "geometric"}
 MOE_OPTIONS = {"gates": ("router", "fixed"), "settings": ("kl", "dropout", "none"), "flaw_labels": (False, True)}
-MOE_DEFAULTS = {"gates": "router", "settings": "kl", "flaw_labels": False}
+MOE_NUMBERS = ("nudge", "balance_weight")   # any number >= 0 (row 23's grid)
+MOE_DEFAULTS = {"gates": "router", "settings": "kl", "flaw_labels": False, "nudge": 0.01, "balance_weight": 0.01}
 PICK_BY = ("es_tune_auto",)
 
 
@@ -61,7 +63,7 @@ class Row:
         """The baselines.train options for this run's MoE options."""
         out = []
         for k, v in self.moe.items():
-            out.append("--moe-flaw-labels" if k == "flaw_labels" else f"--moe-{k}={v}")
+            out.append("--moe-flaw-labels" if k == "flaw_labels" else f"--moe-{k.replace('_', '-')}={v}")
         return out
 
 
@@ -102,13 +104,18 @@ def read_table(path=TABLE):
                 raise ValueError(f"{path}: {where}: seeds must be distinct whole numbers from 0, not {list(seeds)}")
             moe = dict(r.get("moe") or {})
             for k, v in moe.items():
+                if k in MOE_NUMBERS:
+                    if isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0:
+                        raise ValueError(f"{path}: {where}: moe option {k} must be a number >= 0, not {v!r}")
+                    continue
                 if k not in MOE_OPTIONS or v not in MOE_OPTIONS[k]:
                     raise ValueError(f"{path}: {where}: moe option {k}: {v!r} isn't one the trainer has "
                                      f"({ {k: list(v) for k, v in MOE_OPTIONS.items()} })")
             if moe and r["model"] != "moe":
                 raise ValueError(f"{path}: {where}: moe options need model: moe")
-            if moe.get("gates") == "fixed" and (moe.get("flaw_labels") or "settings" in moe):
-                raise ValueError(f"{path}: {where}: fixed gates have no router, so no settings or flaw labels")
+            if moe.get("gates") == "fixed" and (moe.get("flaw_labels") or "settings" in moe or "balance_weight" in moe):
+                raise ValueError(f"{path}: {where}: fixed gates have no router, so no settings, flaw labels or "
+                                 "load balancing")
             moe = {k: v for k, v in moe.items() if MOE_DEFAULTS[k] != v}
             if "data_from" in e:
                 trained.append(_picked_row(path, e, str(row), r, moe, seeds, wave))
@@ -240,7 +247,8 @@ def overview(path=TABLE):
             if opts["gates"] == "fixed":
                 opts["settings"] = "none"   # no router to read them
             lines.append(f"{pad}MoE         gates {opts['gates']}, settings {opts['settings']}, flaw labels "
-                         f"{'on' if opts['flaw_labels'] else 'off'}")
+                         f"{'on' if opts['flaw_labels'] else 'off'}, nudge {opts['nudge']}, load balancing "
+                         f"{opts['balance_weight']}")
         if r.pick_from:
             lines.append(f"{pad}trains on   the data of the best of {', '.join(r.pick_from)} (by {r.pick_by}; "
                          "python -m baselines.pick_best)")

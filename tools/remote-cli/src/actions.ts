@@ -1010,6 +1010,8 @@ export const BASELINE_PARTS: Choice[] = [
   { label: "Everything + optional rows", value: "STEPS=train,manual OPTIONAL=1", hint: "also rows 10 (one synthetic part each), 13 (AugMix, ResNet-152 / MobileNet) and 17-18 (clean + geometric)" },
   { label: "Train + test only", value: "STEPS=train", hint: "skips the ES-test manual tests (54,000 photos per model)" },
   { label: "ES-test manual only", value: "STEPS=manual", hint: "for the models already trained" },
+  { label: "MoE tuning grid only", value: "STEPS=train,manual ONLY=tune",
+    hint: "row 23: tune1-tune8, nudge x load-balancing weight on row 20's data, seed 0 (EXPERIMENT_CHOICES.md 13.11); train + test, ES-test manual" },
 ];
 
 /** Experiments → MoE benchmarks: where the MoE's rows run (EXPERIMENT_CHOICES.md 13). */
