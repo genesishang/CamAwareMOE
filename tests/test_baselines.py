@@ -1154,3 +1154,49 @@ def test_set_check_fid_only_with_enough_photos():
     md = combined_markdown(res, argparse.Namespace(ref="es", split="val", n=50, res=64, seed=0, fid_min=50))
     assert "| FID | Tiny clean FID |" in md and f"| {r['fid']:.1f} | {r['fid_tiny_clean']:.1f} |" in md
     assert "| b | 50 | 10.0 | +50% | n/a | n/a | n/a |" in md
+
+
+def test_fid_all(root, monkeypatch):
+    """fid_all on the fake root, with a small fixed feature extractor in place of Inception: a set against itself
+    is ~0, the VizWiz reference is exactly the val split (no test or fit photo), features are cached."""
+    import torch
+
+    from baselines import fid_all
+    from baselines.flaw_split import SPLIT_CSV
+
+    class Pool(torch.nn.Module):          # 12 features: the mean colour of each image quarter
+        def forward(self, x):
+            return [torch.nn.functional.adaptive_avg_pool2d(x, 2)]
+    monkeypatch.setattr(fid_all, "inception", lambda device: Pool())
+    test_names = list(pd.read_csv(root / "baselines/index/vizwiz_test.csv").name)
+    rows = [{"name": n, "split": "test"} for n in test_names]
+    for split, k0 in (("fit", 1000), ("val", 2000)):
+        for k in range(k0, k0 + 30):
+            name = f"VizWiz_train_{k:08d}.jpg"
+            img(root / "vizwiz/images/train" / name, 300 + k)
+            rows.append({"name": name, "split": split})
+    split = pd.DataFrame(rows).assign(flags="none", hamming=-1, nearest_test="", flat=False)
+    split.to_csv(root / "baselines/index" / SPLIT_CSV, index=False)
+    val = sorted(r["name"] for r in rows if r["split"] == "val")
+    (root / "synthetic/same").mkdir(parents=True)
+    pd.DataFrame({"path": [f"vizwiz/images/train/{n}" for n in val]}).to_csv(
+        root / "synthetic/same/index_train.csv", index=False)
+    out = root / "fid"
+    fid_all.main(["--sets", "same=synthetic/same/index_train.csv", "--out", str(out), "--workers", "0",
+                  "--kid-subsets", "5", "--device", "cpu"])
+    res = json.loads((out / "fid_all.json").read_text())
+    r = res["results"]
+    assert list(r) == ["clean_tiny", "same"]
+    assert res["reference_n"] == {"vizwiz": 30, "es": len(fid_all.es_tune_paths())}
+    assert abs(r["same"]["fid_vizwiz"]) < 1e-6 < r["clean_tiny"]["fid_vizwiz"]
+    assert r["clean_tiny"]["n"] == 54 and r["clean_tiny"]["fid_es"] is not None
+    ref = np.load(out / "features/ref_vizwiz_64.npz")["paths"]
+    assert sorted(p.rsplit("/", 1)[-1] for p in ref) == val                   # never a test or fit photo
+    assert "| same | 30 | 0.00 |" in (out / "fid_all.md").read_text()
+    fid_all.main(["--sets", "same=synthetic/same/index_train.csv", "--out", str(out), "--workers", "0",
+                  "--kid-subsets", "5", "--device", "cpu"])     # cached: same numbers
+    assert json.loads((out / "fid_all.json").read_text())["results"] == r
+    split.loc[split.name == test_names[0], "split"] = "val"           # a test photo in val is refused
+    split.to_csv(root / "baselines/index" / SPLIT_CSV, index=False)
+    with pytest.raises((AssertionError, fid_all.Leak)):
+        fid_all.vizwiz_val_paths()
