@@ -16,6 +16,9 @@ from camawaremoe.utils.paths import REPO_ROOT, data_root, resolve_data_path
 INDEX = "baselines/index"
 RUNS = "runs/baselines"
 CAMERA_JSON = REPO_ROOT / "configs" / "baselines" / "camera_model.json"
+FLAW_JSON = REPO_ROOT / "configs" / "baselines" / "flaw_model.json"
+FLAW_JSON_V2 = REPO_ROOT / "configs" / "baselines" / "flaw_model_v2.json"   # version 2, kept to reproduce it
+FLAW_JSON_V3 = REPO_ROOT / "configs" / "baselines" / "flaw_model_v3.json"   # version 3, kept to reproduce it
 IMAGE_EXT = (".jpg", ".jpeg", ".png")
 
 

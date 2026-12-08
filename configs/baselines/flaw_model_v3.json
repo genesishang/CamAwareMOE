@@ -1,0 +1,219 @@
+{
+  "constants": {
+    "version": 3,
+    "dark_light": [
+      0.85,
+      0.08
+    ],
+    "dark_noise": [
+      0.004,
+      0.012
+    ],
+    "dark_soften": [
+      0.0033333333333333335,
+      0.01
+    ],
+    "bright_gain": [
+      0.3,
+      0.2
+    ],
+    "bright_patch": [
+      0.08333333333333333,
+      0.25
+    ],
+    "bright_glow": [
+      0.025,
+      0.1
+    ],
+    "bright_haze": [
+      0.0,
+      0.08
+    ],
+    "blur_motion": [
+      0.03,
+      0.09
+    ],
+    "blur_defocus": [
+      0.0033333333333333335,
+      0.01
+    ],
+    "blur_motion_share": 0.6,
+    "blur_grain": [
+      0.00375,
+      0.0075
+    ],
+    "framing_shift": [
+      0.22,
+      0.5
+    ],
+    "framing_zoom": [
+      1.0,
+      1.2
+    ],
+    "framing_style": "surface",
+    "framing_close": [
+      1.25,
+      1.6
+    ],
+    "obscured_cover": [
+      0.3,
+      0.75
+    ],
+    "obscured_light": [
+      0.75,
+      1.5
+    ],
+    "obscured_scene": [
+      0.6,
+      0.8
+    ],
+    "obscured_edge": [
+      0.75,
+      0.45
+    ],
+    "obscured_noise": 0.01,
+    "obscured_palette": "skin",
+    "obscured_sat": 1.0,
+    "rotation_tilt": [
+      15.0,
+      45.0
+    ],
+    "p_second": 0.447,
+    "pair_weights": {
+      "blur+framing": 0.4243,
+      "framing+rotation": 0.1823,
+      "blur+rotation": 0.1099,
+      "bright+framing": 0.0569,
+      "blur+bright": 0.0477,
+      "dark+framing": 0.0415,
+      "blur+dark": 0.04,
+      "framing+obscured": 0.0309,
+      "blur+obscured": 0.0217,
+      "bright+rotation": 0.0116,
+      "dark+rotation": 0.0106,
+      "bright+obscured": 0.0072,
+      "obscured+rotation": 0.0068,
+      "bright+dark": 0.0063,
+      "dark+obscured": 0.0024
+    }
+  },
+  "made_by": "python -m baselines.calibrate_flaws (fit split) + choices on the val split (baselines.flaw_compare VOTE)",
+  "fitted_on": "vizwiz_flaw_split.csv split == fit (no test photo or near-duplicate); chosen on split == val",
+  "choices": {
+    "framing": "style surface (round 1 of version 2), chosen on val over shift (3-2) and close (1-4); plain lost (1-4)",
+    "obscured": "the patch's finger shape and shading (chosen on val 4-1 over round 1, round 2 lost 1-4), then cover / brightness fitted by CLIP on fit (round 2; round 1's fit lost 1-4)",
+    "blur": "round 2 fit (motion / defocus strength, grain) on fit; round 1's fit tied 3-3 and was not kept",
+    "bright": "refit with the darkening grid down to 0.05 (kept 3-2)",
+    "dark": "the fit equals version 2's",
+    "pairs": "second flaw with p_second and pair weights counted on fit (kept 24-8 over all flaws)"
+  },
+  "fits": {
+    "round1": {
+      "pairs": {
+        "n_flagged_photos": 2998,
+        "p_second": 0.4469646430953969,
+        "pair_weights": {
+          "blur+framing": 0.4243,
+          "framing+rotation": 0.1823,
+          "blur+rotation": 0.1099,
+          "bright+framing": 0.0569,
+          "blur+bright": 0.0477,
+          "dark+framing": 0.0415,
+          "blur+dark": 0.04,
+          "framing+obscured": 0.0309,
+          "blur+obscured": 0.0217,
+          "bright+rotation": 0.0116,
+          "dark+rotation": 0.0106,
+          "bright+obscured": 0.0072,
+          "obscured+rotation": 0.0068,
+          "bright+dark": 0.0063,
+          "dark+obscured": 0.0024
+        }
+      },
+      "dark": {
+        "n_real": 161,
+        "loss_base": 0.027693743004654502,
+        "loss_fitted": 0.027693743004654502,
+        "parts_base": {
+          "wasserstein": 0.027693743004654502
+        },
+        "parts_fitted": {
+          "wasserstein": 0.027693743004654502
+        }
+      },
+      "bright": {
+        "n_real": 172,
+        "loss_base": 0.05142924125573432,
+        "loss_fitted": 0.03796218608354413,
+        "parts_base": {
+          "wasserstein": 0.05142924125573432
+        },
+        "parts_fitted": {
+          "wasserstein": 0.03796218608354413
+        }
+      },
+      "blur": {
+        "n_real": 1435,
+        "loss_base": 0.3534295202014615,
+        "loss_fitted": 0.17458319387577137,
+        "parts_base": {
+          "wasserstein": 0.19441058642842074,
+          "clip": 0.48924463987350464,
+          "clip_real": 0.33022570610046387
+        },
+        "parts_fitted": {
+          "wasserstein": 0.06375777444980701,
+          "clip": 0.4410511255264282,
+          "clip_real": 0.33022570610046387
+        }
+      },
+      "obscured": {
+        "n_real": 94,
+        "loss_base": 0.3760251271661292,
+        "loss_fitted": 0.24399658768735033,
+        "parts_base": {
+          "wasserstein": 0.2560771796043883,
+          "clip": 0.09270865470170975,
+          "clip_real": 0.21265660226345062
+        },
+        "parts_fitted": {
+          "wasserstein": 0.09721487491688831,
+          "clip": 0.06587488949298859,
+          "clip_real": 0.21265660226345062
+        }
+      }
+    },
+    "round2": {
+      "blur": {
+        "n_real": 1435,
+        "loss_base": 0.3534295202014615,
+        "loss_fitted": 0.20256644542382016,
+        "parts_base": {
+          "wasserstein": 0.19441058642842074,
+          "clip": 0.48924463987350464,
+          "clip_real": 0.33022570610046387
+        },
+        "parts_fitted": {
+          "wasserstein": 0.1171917324797894,
+          "clip": 0.41560041904449463,
+          "clip_real": 0.33022570610046387
+        }
+      },
+      "obscured": {
+        "n_real": 94,
+        "loss_base": 0.11844006180763245,
+        "loss_fitted": 0.09250079840421677,
+        "parts_base": {
+          "wasserstein": 0.0,
+          "clip": 0.09421654045581818,
+          "clip_real": 0.21265660226345062
+        },
+        "parts_fitted": {
+          "wasserstein": 0.0,
+          "clip": 0.12015580385923386,
+          "clip_real": 0.21265660226345062
+        }
+      }
+    }
+  }
+}

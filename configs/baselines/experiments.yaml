@@ -99,6 +99,16 @@ data:
     images: 90000
     sets: [synthetic/systematic_mixed/index_train.csv]
     made_by_plan: true      # the plan makes it before the runs (baselines.export --modes mixed --roles train)
+  tiny_hand_damaged_v2:
+    generator: none
+    inputs: {about: "the same 90k Tiny train photos with version 2 of the six flaws (fitted to VizWiz by baselines.calibrate_flaws, configs/baselines/flaw_model_v2.json), made once (baselines.export --modes mixed --tag v2)", data: [tiny_train]}
+    images: 90000
+    sets: [synthetic/systematic_v2_mixed/index_train.csv]   # made before the plan, not by it (it makes one set only)
+  tiny_hand_damaged_v3:
+    generator: none
+    inputs: {about: "the same 90k Tiny train photos with version 3 of the six flaws (fitted on the VizWiz fit split, chosen on its val split, with a second flaw stacked on some photos; configs/baselines/flaw_model.json), made once (baselines.export --modes mixed --tag v3)", data: [tiny_train]}
+    images: 90000
+    sets: [synthetic/systematic_v3_mixed/index_train.csv]   # made before the plan, not by it
   tiny_clean_copy:
     generator: none
     inputs: {about: "all 90k Tiny train photos again, as they are (the Tiny index's train rows)", data: [tiny_train]}
@@ -264,6 +274,24 @@ experiments:
     wave: 2
     compare_with: [2, 5, 14]
     runs: {20a: resnet50, 20b: resnet152, 20c: mobilenet_v3, 20d: {model: moe, seeds: [0]}}
+
+  - id: 21
+    question: "Row 20 with version 2 of our flaws (closer to real VizWiz flaws, baselines.flaw_check): does more realistic hand damage help?"
+    trains_on: [tiny_train, es_train_scenes, tiny_hand_damaged_v2]
+    damage: []
+    seeds: [0, 1, 2]
+    wave: 2
+    compare_with: [20, 14]
+    runs: {21a: resnet50, 21b: resnet152, 21c: mobilenet_v3, 21d: moe}
+
+  - id: 22
+    question: "Row 21 with version 3 of our flaws (chosen without the test photos; some photos get two flaws): does it help over versions 1 and 2?"
+    trains_on: [tiny_train, es_train_scenes, tiny_hand_damaged_v3]
+    damage: []
+    seeds: [0, 1, 2]
+    wave: 2
+    compare_with: [20, 21]
+    runs: {22a: resnet50, 22b: resnet152, 22c: mobilenet_v3, 22d: moe}
 
   # The MoE's ablations (EXPERIMENT_CHOICES.md 13): on the data of the best of 2d / 3d / 4d by mean ES-tune auto,
   # picked by python -m baselines.pick_best once all their seeds are done (runs/baselines/moe_pick.json says which
