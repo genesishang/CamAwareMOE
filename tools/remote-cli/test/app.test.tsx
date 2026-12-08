@@ -1324,6 +1324,9 @@ test("Baselines → Results rebuilds the table, copies it and lists failed steps
   const copy = calls.find((c) => c.cmd === "rsync");
   assert.ok(copy && copy.remote.includes("--include /baseline_results.md") && copy.remote.includes("data/runs/baselines/"));
   assert.ok(copy.remote.includes("--include /moe_pick.json") && copy.remote.includes("--include /moe_pick.md"));
+  // every MoE run's Grad-CAM folder, nothing else of the run, and no empty folders for runs without one
+  assert.ok(copy.remote.includes("--include /exp*_moe_s*/gradcam/**") && copy.remote.includes(" -m "));
+  assert.ok(copy.remote.indexOf("--include /exp*_moe_s*/gradcam/**") < copy.remote.indexOf("--exclude *"));
   assert.match(ui.lastFrame()!, /FAIL {2}train_flaws_s1/);
 });
 

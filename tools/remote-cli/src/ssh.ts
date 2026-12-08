@@ -96,13 +96,14 @@ export function downloadArgs(
   cfg: RemoteConfig,
   remotePath: string,
   localDir: string,
-  opts: { isDir?: boolean; include?: string[]; dryRun?: boolean } = {},
+  opts: { isDir?: boolean; include?: string[]; dryRun?: boolean; pruneEmptyDirs?: boolean } = {},
 ): string[] {
   const isDir = opts.isDir ?? true;
   const filters = opts.include ? [...opts.include.flatMap((p) => ["--include", p]), "--exclude", "*"] : [];
   const source = isDir ? `${remotePath.replace(/\/+$/, "")}/` : remotePath;
   return [
-    "-az", "--partial", "--out-format=%n", ...(opts.dryRun ? ["-n"] : []), ...filters,
+    "-az", "--partial", "--out-format=%n", ...(opts.dryRun ? ["-n"] : []), ...(opts.pruneEmptyDirs ? ["-m"] : []),
+    ...filters,
     "-e", rsyncShell(cfg),
     `${target(cfg)}:${source}`,
     `${localDir.replace(/\/+$/, "")}/`,

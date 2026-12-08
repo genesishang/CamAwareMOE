@@ -1069,10 +1069,11 @@ async function startBaselines(ctx: Ctx, j: Jobs): Promise<void> {
   await attachWindow(ctx, BASE_SESSION, "the baselines plan");
 }
 
-/** Where Baselines → Results copies these from <data root>/runs/baselines/ on the remote: the table, and the MoE's
- * pick of rows 8 / 9's data once baselines.pick_best has made it (EXPERIMENT_CHOICES.md 13.7). */
+/** Where Baselines → Results copies these from <data root>/runs/baselines/ on the remote: the table, the MoE's
+ * pick of rows 8 / 9's data once baselines.pick_best has made it (EXPERIMENT_CHOICES.md 13.7), and every MoE run's
+ * Grad-CAM pictures and summary (python -m baselines.gradcam: exp<row>_moe_s<seed>/gradcam/), not its weights. */
 export const BASELINE_RESULT_FILES = ["/baseline_results.md", "/baseline_results.csv", "/baseline_runs.csv",
-  "/moe_pick.json", "/moe_pick.md"];
+  "/moe_pick.json", "/moe_pick.md", "/exp*_moe_s*/", "/exp*_moe_s*/gradcam/", "/exp*_moe_s*/gradcam/**"];
 
 /** Baselines → Results: rebuild the table on the remote, copy it (and the MoE pick) here, show them and any failed
  * steps. */
@@ -1089,9 +1090,14 @@ async function baselineResults(ctx: Ctx): Promise<void> {
   }
   const local = localRunDir(st.dataRoot, runs);
   fs.mkdirSync(local, { recursive: true });
-  const r = await ctx.exec(`rsync ← ${runs}`, "rsync", downloadArgs(ctx.cfg, runs, local, { include: BASELINE_RESULT_FILES }), { quiet: true });
+  const r = await ctx.exec(`rsync ← ${runs}`, "rsync", downloadArgs(ctx.cfg, runs, local, { include: BASELINE_RESULT_FILES, pruneEmptyDirs: true }), { quiet: true });
   if (r.code !== 0) return;
   ctx.print(`Copied the table to ${displayPath(local)}`, "ok");
+  const gradcam = fs.readdirSync(local).filter((d) => /^exp.*_moe_s\d+$/.test(d)
+    && fs.existsSync(path.join(local, d, "gradcam", "summary.json"))).sort();
+  if (gradcam.length) {
+    ctx.print(`Grad-CAM of ${gradcam.length} MoE run(s) (${gradcam.join(", ")}): ${displayPath(local)}/<run>/gradcam/`, "ok");
+  }
   const failed = c.output.split("\n").filter((l) => l.includes("FAIL "));
   for (const l of failed) ctx.print(l.trim(), "warn");
   if (failed.length) ctx.print("Each failed step's log: runs/baselines/logs/<step>.log on the remote. Run the plan again to retry them.", "info");
