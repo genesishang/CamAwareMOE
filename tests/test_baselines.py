@@ -1211,3 +1211,34 @@ def test_fid_all(root, monkeypatch):
     split.to_csv(root / "baselines/index" / SPLIT_CSV, index=False)
     with pytest.raises((AssertionError, fid_all.Leak)):
         fid_all.vizwiz_val_paths()
+
+
+def test_gradcam_maps_and_run(root):
+    """Grad-CAM on an untrained MoE: map shapes and range, then the whole run (pictures + summary)."""
+    import torch
+
+    from baselines import gradcam
+    from baselines.moe import MoE
+
+    model = MoE(pretrained=False)
+    x = torch.randn(2, 3, 64, 64)
+    res = gradcam.moe_cams(model, x, torch.tensor([0, 1]))
+    assert res["expert"].shape == (2, 4, 2, 2) and res["router"].shape == (2, 4, 4, 4)
+    assert (res["expert"] >= 0).all() and (res["router"] >= 0).all()
+    m = gradcam.normalise(res["expert"])
+    assert m.min() >= 0 and m.max() <= 1
+    assert gradcam.moe_cams(MoE(pretrained=False, gates="fixed"), x)["router"] is None
+    same = torch.rand(1, 1, 3, 3).expand(1, 4, 3, 3)
+    assert abs(float(gradcam.map_similarity(same)[0]) - 1) < 1e-5
+
+    run = root / "runs/baselines/exp2d_moe_s0"
+    run.mkdir(parents=True)
+    torch.save({"model": "moe", "model_kwargs": {}, "state_dict": model.state_dict(), "config": {"img_size": 64}},
+               run / "best.pt")
+    assert gradcam.main(["--per-flaw", "1", "--device", "cpu", "--tile", "48"]) == 0   # 3d, 4d missing: skipped
+    out = run / "gradcam"
+    summary = json.loads((out / "summary.json").read_text())
+    assert set(summary["groups"]) == set(gradcam.GROUPS)
+    assert {p.name for p in out.glob("*.png")} == {f"{g}.png" for g in gradcam.GROUPS}
+    g = summary["groups"]["blur"]
+    assert g["n"] == 1 and abs(sum(g["router_probs"].values()) - 1) < 1e-3
