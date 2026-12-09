@@ -10,6 +10,8 @@ Runs on a Mac (Apple GPU, "mps"), an NVIDIA GPU or the CPU. Needs the index (pyt
     python -m baselines.train --mode mixed --seed 1
     # Tiny only, no real ES photos
     python -m baselines.train --mode clean --train-data tiny
+    # row blv (EXPERIMENT_CHOICES.md 14): clean Tiny, BLV flaws on the ES training photos; the MoE with the flaw teacher
+    python -m baselines.train --experiment blv_t --model moe --mode clean --es-flaws blv --moe-flaw-teacher --seed 0
     # a row of the experiment table (EXPERIMENT_CHOICES.md 12): run folder exp3a_resnet50_s0
     python -m baselines.train --experiment 3a --model resnet50 --mode mixed --seed 0 --extra <the 3 GAN sets>
     # the MoE (EXPERIMENT_CHOICES.md 13): row 2d, and its ablations (row 8: --moe-gates fixed; 9a: --moe-settings none;
@@ -21,7 +23,9 @@ Runs on a Mac (Apple GPU, "mps"), an NVIDIA GPU or the CPU. Needs the index (pyt
 Data (the fixed splits in <data root>/baselines/index/):
     training    Tiny role=train (damaged by --mode), plus with --train-data tiny+es
                 real ES photos (es-val, role=train; manual settings and auto exposure, or
-                only manual with --es-captures manual; never damaged).
+                only manual with --es-captures manual; not damaged, unless --es-flaws blv:
+                framing / blur / rotation / obscured rolled independently at VizWiz's rates,
+                new every epoch, camera settings kept; baselines.es_flaws).
                 --es-share sets the share of every batch that comes from ES.
                 One epoch = as many images as Tiny's training set.
     extra       --extra CSVs (index format: path, label, optional role / wnid)
@@ -47,7 +51,9 @@ with --experiment, exp<experiment>_<model>_s<seed>):
 MoE runs also log, per epoch in history.json, the loss terms and how the router used the experts (routing): each
 expert's share of the top-2 slots, and per group of training images (flaw, ES capture, synthetic) how often each
 expert was the top choice; and grad_norm, the mean gradient norm per step of each expert (layer4 + fc) and of the
-router: an expert near 0 is not learning.
+router: an expert near 0 is not learning. With --es-flaws blv, routing also has es_top1_by_flaw, es_top1_by_capture and
+teacher_hit (the share of ES photos whose top-1 is an expert the flaw teacher's mapping gives them), and each epoch
+prints the expert load.
 """
 import argparse
 import json
@@ -74,6 +80,7 @@ from .data import (
     make_transform,
     tiny_from_index,
 )
+from .es_flaws import ES_FLAW_MODES, RATES_JSON, load_rates
 from .evaluate import predict, summarize
 from .models import MODELS, build_model, count_parameters
 from .moe import EXPERT_NAMES, GATES, SETTINGS, RoutingStats, grad_norms, moe_loss
@@ -100,6 +107,10 @@ def main(argv=None):
                    help="the row whose data this run trains on (rows 8 / 9: baselines.pick_best's pick); "
                         "kept in config.json for traceability")
     p.add_argument("--es-share", type=float, default=0.5, help="share of each batch from real ES photos")
+    p.add_argument("--es-flaws", default="none", choices=ES_FLAW_MODES,
+                   help="blv: framing / blur / rotation / obscured on the ES training photos, each rolled on its own "
+                        "at VizWiz's rate, new every epoch (baselines.es_flaws); tune and test never")
+    p.add_argument("--es-flaw-rates", default=str(RATES_JSON), help="the rates for --es-flaws blv")
     p.add_argument("--index", help="index folder (default: <data root>/baselines/index)")
     p.add_argument("--model", default="mobilenet_v3", choices=MODELS)
     moe = p.add_argument_group("MoE (--model moe; EXPERIMENT_CHOICES.md 13)")
@@ -110,9 +121,13 @@ def main(argv=None):
                           "settings used for half the photos that have them, no KL (9b); none: never (9a)")
     moe.add_argument("--moe-flaw-labels", action="store_true",
                      help="also train the router on the hand-assigned expert of each named flaw (9c)")
+    moe.add_argument("--moe-flaw-teacher", action="store_true",
+                     help="also train the router on each ES photo's BLV flaws (needs --es-flaws blv): clean e0, blur "
+                          "e1, framing e2, rotation / obscured e3, several flaws spread evenly")
     moe.add_argument("--moe-kl-gate-weight", type=float, default=1.0, help="weight of the gate KL (lambda)")
     moe.add_argument("--moe-balance-weight", type=float, default=0.01, help="weight of the load-balancing loss")
-    moe.add_argument("--moe-flaw-weight", type=float, default=0.1, help="weight of the flaw-label loss (9c)")
+    moe.add_argument("--moe-flaw-weight", type=float, default=0.1,
+                     help="weight of the flaw-label loss (9c) and of the flaw teacher's")
     moe.add_argument("--moe-nudge", type=float, default=0.01,
                      help="random nudge to each expert's starting layer4 (x each weight tensor's spread)")
     p.add_argument("--per-class", type=int, default=450, help="Tiny training images per class (max 450)")
@@ -150,6 +165,14 @@ def main(argv=None):
         if args.moe_flaw_labels:
             p.error("--moe-gates fixed has no router to train on flaw labels")
         args.moe_settings = "none"   # no router, so nothing reads the settings
+    if args.moe_flaw_teacher:
+        if args.moe_gates == "fixed" or args.moe_flaw_labels:
+            p.error("--moe-flaw-teacher needs the router, and is not used with --moe-flaw-labels")
+        if args.es_flaws != "blv":
+            p.error("--moe-flaw-teacher teaches the ES photos' BLV flaws: it needs --es-flaws blv")
+    if args.es_flaws != "none" and args.train_data != "tiny+es":
+        p.error("--es-flaws needs ES photos (--train-data tiny+es)")
+    es_flaw_rates = load_rates(args.es_flaw_rates) if args.es_flaws == "blv" else None
 
     roots = []
     for r in args.extra_root:
@@ -161,7 +184,7 @@ def main(argv=None):
     device = pick_device(args.device)
     data_tag = args.train_data + ("-all" if args.train_data == "tiny+es" and args.es_captures == "all" else "")
     run = args.run_name or (f"exp{args.experiment}_{args.model}_s{args.seed}" if args.experiment
-                            else f"{args.model}_{data_tag}_{args.mode}_s{args.seed}")
+                            else f"{args.model}_{data_tag}{'_blv' if es_flaw_rates else ''}_{args.mode}_s{args.seed}")
     if extra_csvs and not args.run_name and not args.experiment:  # never write over the runs without extras
         names = "+".join(set_name(c) for c in extra_csvs)  # different sets never share a folder
         run += f"_extra{args.extra_n or 'all'}_{names}" + ("_geo" if args.extra_mode == "geometric" else "")
@@ -191,7 +214,7 @@ def main(argv=None):
         extra_ds = TinyAugmented(extra_items, "geometric" if args.extra_mode == "geometric" else "clean",
                                  train_tf, p_clean=args.p_clean, source="extra")
         pool = ConcatDataset([tiny_train, extra_ds])
-    config = dict(vars(args), extra_used={c: len(items) for c, items in extra_sets})
+    config = dict(vars(args), extra_used={c: len(items) for c, items in extra_sets}, es_flaw_rates_used=es_flaw_rates)
     out.mkdir(parents=True, exist_ok=True)
     (out / "config.json").write_text(json.dumps(config, indent=2))
 
@@ -201,7 +224,7 @@ def main(argv=None):
         rows = es_rows("train", None if args.es_captures == "all" else "manual", args.index)
         if args.es_limit:
             rows = rows.sample(n=min(args.es_limit, len(rows)), random_state=0)
-        es_train = ESIndexed(rows, train_tf)
+        es_train = ESIndexed(rows, train_tf, flaw_rates=es_flaw_rates)
     tune_sample = es_tune_sample(index=args.index)
     tune_full = es_rows("tune", index=args.index)
     if args.es_limit:
@@ -228,7 +251,9 @@ def main(argv=None):
                     "holdout_damaged": DataLoader(hold_damaged, **check)}
     tune_loader = DataLoader(ESIndexed(tune_sample, test_tf), **check)
     print(f"{len(tiny_train)} Tiny training images"
-          + (f" + {len(es_train)} ES training photos ({args.es_share:.0%} of each batch)" if es_train else "")
+          + (f" + {len(es_train)} ES training photos ({args.es_share:.0%} of each batch"
+             + (", BLV flaws " + ", ".join(f"{f} {r:.3f}" for f, r in es_flaw_rates.items()) if es_flaw_rates else "")
+             + ")" if es_train else "")
           + f", {len(hold_items)} Tiny held out"
           + f", {len(tune_sample)} ES-tune photos per epoch", flush=True)
     k_es = int(round(args.batch_size * args.es_share)) if es_train is not None else 0
@@ -245,7 +270,8 @@ def main(argv=None):
     print(f"{args.model}: {count_parameters(model) / 1e6:.1f}M parameters", flush=True)
     if is_moe:
         print(f"MoE: gates {args.moe_gates}, settings {args.moe_settings}, flaw labels "
-              f"{'on' if args.moe_flaw_labels else 'off'}", flush=True)
+              f"{'on' if args.moe_flaw_labels else 'off'}, flaw teacher {'on' if args.moe_flaw_teacher else 'off'}",
+              flush=True)
         new = list(model.new_parameters())
     else:
         new = list((model.classifier[-1] if hasattr(model, "classifier") else model.fc).parameters())
@@ -274,7 +300,8 @@ def main(argv=None):
                 loss, res, parts = moe_loss(
                     model, images, labels, info, loss_fn, settings=args.moe_settings,
                     flaw_labels=args.moe_flaw_labels, kl_gate_weight=args.moe_kl_gate_weight,
-                    balance_weight=args.moe_balance_weight, flaw_weight=args.moe_flaw_weight)
+                    balance_weight=args.moe_balance_weight, flaw_weight=args.moe_flaw_weight,
+                    flaw_teacher=args.moe_flaw_teacher)
                 scores = res["logits"]
                 routing.add(res, info)
                 for k, v in parts.items():
@@ -304,6 +331,10 @@ def main(argv=None):
             row["routing"] = routing.summary()
             g = (grad_sum / len(train_loader)).tolist()
             row["grad_norm"] = {n: round(v, 6) for n, v in zip([*EXPERT_NAMES, "router"], g, strict=True)}
+            r = row["routing"]
+            print("  expert load (top-2 slots): " + ", ".join(f"{n} {v:.1%}" for n, v in r["expert_load"].items())
+                  + (f"; ES top-1 on its flaw teacher's experts {r['teacher_hit']:.1%}" if "teacher_hit" in r else ""),
+                  flush=True)
         for name, loader in hold_loaders.items():
             row[name] = summarize(predict(model, loader, device))["overall"]
         msg = f"epoch {epoch}: held-out clean {row['holdout_clean']:.1f}%, damaged {row['holdout_damaged']:.1f}%"

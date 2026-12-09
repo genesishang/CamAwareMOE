@@ -1012,6 +1012,8 @@ export const BASELINE_PARTS: Choice[] = [
   { label: "ES-test manual only", value: "STEPS=manual", hint: "for the models already trained" },
   { label: "MoE tuning grid only", value: "STEPS=train,manual ONLY=tune",
     hint: "row 23: tune1-tune8, nudge x load-balancing weight on row 20's data, seed 0 (EXPERIMENT_CHOICES.md 13.11); train + test, ES-test manual" },
+  { label: "BLV flaws on ES only", value: "STEPS=train,manual ONLY=blv",
+    hint: "row blv: blv_a ResNet-50, blv_d MoE, blv_t MoE + flaw teacher on real ES photos with VizWiz-rate flaws, 3 seeds (EXPERIMENT_CHOICES.md 14); counts the flaw rates first if needed" },
 ];
 
 /** Experiments → MoE benchmarks: where the MoE's rows run (EXPERIMENT_CHOICES.md 13). */
@@ -1019,7 +1021,8 @@ export const MOE_INFO = "MoE benchmarks run inside the baselines plan (Tiny Imag
   "the baselines on the same data: 2d (real only), 3d (+ GAN set), 4d (+ diffusion set), and 14d-16d and 20d in clean mode. " +
   "Once every seed of 2d / 3d / 4d is done, the plan picks the best of them by mean ES-tune auto " +
   "(runs/baselines/moe_pick.json says which and why) and trains the ablations on that data: 8 (fixed equal gates), " +
-  "9a (no settings), 9b (settings dropout, no KL), 9c (+ hand flaw labels). Tiny ImageNet baselines → Progress shows them.";
+  "9a (no settings), 9b (settings dropout, no KL), 9c (+ hand flaw labels). Row blv (Run the plan → BLV flaws on ES " +
+  "only) trains blv_d and blv_t (+ flaw teacher) on real ES photos with BLV flaws. Tiny ImageNet baselines → Progress shows them.";
 
 /** Baselines → Run the plan: scripts/remote_baselines.sh (the plan, resumable) in tmux 'baselines', then attach. */
 async function startBaselines(ctx: Ctx, j: Jobs): Promise<void> {

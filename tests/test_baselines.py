@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import re
 
 import numpy as np
 import pandas as pd
@@ -358,6 +359,8 @@ elif mod == "baselines.export":
     (out / "index_train.csv").write_text("path,label\\n")
 elif mod == "baselines.collect":
     (runs / "baseline_results.md").write_text("table")
+elif mod == "baselines.es_flaws":
+    pathlib.Path(opt("--out")).write_text('{"rates": {}}')
 """
 
 GAN_SETS = ["gan_es_v2/gan_es_v2_pc150_p0", "gan_es_v2/gan_es_v2_pc150_p1",
@@ -367,7 +370,9 @@ MAIN_ROWS = ["2a", "2b", "2c", "2d", "3a", "3b", "3c", "3d", "4a", "4b", "4c", "
              "7a", "7b", "7c", "11", "12"]
 # wave 2: clean mode, seed 0 only
 CLEAN_ROWS = [f"{n}{m}" for n in (14, 15, 16) for m in "abcd"] + [f"{n}{m}" for n in (19, 20) for m in "abc"] + \
-    ["20d"] + [f"{n}{m}" for n in (21, 22) for m in "abcd"] + [f"tune{i}" for i in range(1, 9)]
+    ["20d"] + [f"{n}{m}" for n in (21, 22) for m in "abcd"] + [f"tune{i}" for i in range(1, 9)] + \
+    ["blv_a", "blv_d", "blv_t"]
+BLV_MOE = ["blv_d", "blv_t"]   # row blv: BLV flaws on the ES training photos, no sets needed, 3 seeds
 TUNE_ROWS = [f"tune{i}" for i in range(1, 9)]   # row 23, the MoE tuning grid on row 20's data, seed 0
 HAND_V2 = "systematic_v2_mixed"   # row 21's set (version 2 of the flaws), made before the plan
 HAND_V3 = "systematic_v3_mixed"   # row 22's (version 3)
@@ -376,7 +381,8 @@ ARCH = {"a": "resnet50", "b": "resnet152", "c": "mobilenet_v3", "d": "moe"}
 
 
 def arch_of(row):
-    return "moe" if row in MOE_ABLATIONS + TUNE_ROWS else ARCH.get(row[-1], "resnet50")   # rows 5, 11, 12: ResNet-50
+    # rows 5, 11, 12: ResNet-50
+    return "moe" if row in MOE_ABLATIONS + TUNE_ROWS + BLV_MOE else ARCH.get(row[-1], "resnet50")
 
 
 def run_plan(tmp_path, sets=(), **env):
@@ -396,7 +402,7 @@ def run_plan(tmp_path, sets=(), **env):
         (data / "synthetic" / s).mkdir(parents=True, exist_ok=True)
         (data / "synthetic" / s / "index_train.csv").write_text("path,label\n")
     full = {**os.environ, "FAKE_RUNS": str(runs), "FAKE_DATA": str(data),
-            "BASELINES_PY": f"{sys.executable} {fake}", **env}
+            "BASELINES_PY": f"{sys.executable} {fake}", "ES_RATES": str(tmp_path / "es_blv_rates.json"), **env}
     r = subprocess.run(["bash", "scripts/baselines_plan.sh"], cwd=REPO_ROOT, env=full, capture_output=True, text=True,
                        timeout=300)
     return r, runs
@@ -409,7 +415,7 @@ def started(stdout):
 def test_plan_runs_models_in_parallel_and_still_catches_failures(tmp_path):
     r, runs = run_plan(tmp_path, JOBS="3", STEPS="train", WORKERS="5")
     assert r.returncode == 1, r.stdout + r.stderr
-    assert ("61 rows (161 runs), up to 3 run(s) at a time (resnet152 1, resnet50 2, moe 2, mobilenet_v3 4; "
+    assert ("64 rows (170 runs), up to 3 run(s) at a time (resnet152 1, resnet50 2, moe 2, mobilenet_v3 4; "
             "resnet152 never with resnet50; resnet152 never with moe; resnet152 last), 5 image-loading workers each") \
         in r.stdout
     assert r.stdout.strip().splitlines()[-1].endswith("failed: train_2b_s1")
@@ -420,9 +426,11 @@ def test_plan_runs_models_in_parallel_and_still_catches_failures(tmp_path):
     ready = ["2a", "2b", "2c", "2d", "5", "5d", "11", "12"]
     clean = [f"{n}{m}" for n in (14, 19, 20) for m in "abc"]
     trained = sorted(p.name for p in runs.iterdir() if p.name.startswith("exp"))
-    assert len(trained) == 3 * len(ready) - 1 + 3 * len(clean) + 1 + 3 + len(TUNE_ROWS)
+    assert len(trained) == 3 * len(ready) - 1 + 3 * len(clean) + 1 + 3 + len(TUNE_ROWS) + 9
     assert all((runs / t / "test_summary.json").exists() for t in trained)
-    assert {t.split("_")[0][3:] for t in trained} == set(ready + clean + ["14d", "20d"] + TUNE_ROWS)
+    row_of = lambda t: re.fullmatch(r"exp(.+)_(resnet50|resnet152|mobilenet_v3|moe)_s\d+", t).group(1)  # noqa: E731
+    assert {row_of(t) for t in trained} == set(ready + clean + ["14d", "20d"] + TUNE_ROWS + ["blv_a"] + BLV_MOE)
+    assert "--es-flaws=blv --moe-flaw-teacher" in (runs / "expblv_t_moe_s2/args.txt").read_text()
     assert "exp14a_resnet50_s2" in trained
     assert not any(t.startswith("exp14d_") and not t.endswith("_s0") for t in trained)
     waiting = r.stdout.split("Waiting for their sets")[1].split("\n")[0]
@@ -470,7 +478,7 @@ def test_plan_runs_a_row_once_its_sets_are_made(tmp_path):
 
 def test_plan_optional_rows(tmp_path):
     r, runs = run_plan(tmp_path, sets=GAN_SETS + DIFF_SETS[:1], OPTIONAL="1", ONLY="train_1", STEPS="train")
-    assert "75 rows (203 runs)" in r.stdout, r.stdout + r.stderr
+    assert "78 rows (212 runs)" in r.stdout, r.stdout + r.stderr
     # ONLY=train_1 picks rows 10x-19x; of row 10's diffusion parts only 10d's is made, so 16 and 18 wait too
     assert {p.name for p in runs.iterdir() if p.name.startswith("exp") and p.name.endswith("_s0")} == \
         {"exp10a_resnet50_s0", "exp10b_resnet50_s0", "exp10c_resnet50_s0", "exp10d_resnet50_s0",
@@ -482,6 +490,18 @@ def test_plan_optional_rows(tmp_path):
     # Required runs before optional ones, within the models that go first and within the ResNet-152s (last)
     pos = {s: i for i, s in enumerate(trains)}
     assert pos["train_19c_s0"] < pos["train_10a_s0"] < pos["train_14b_s0"] < pos["train_13b_s0"] < pos["train_17b_s0"]
+
+
+def test_plan_counts_the_blv_rates_once_before_row_blv(tmp_path):
+    r, runs = run_plan(tmp_path, ONLY="blv_t_s0", STEPS="train")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert started(r.stdout) == ["es_rates", "train_blv_t_s0", "test_blv_t_s0"]
+    assert (tmp_path / "es_blv_rates.json").exists()
+    assert "--es-flaws=blv --moe-flaw-teacher" in (runs / "expblv_t_moe_s0/args.txt").read_text()
+    again, _ = run_plan(tmp_path, ONLY="blv_a_s1", STEPS="train")
+    assert started(again.stdout) == ["train_blv_a_s1", "test_blv_a_s1"] and "SKIP  es_rates" in again.stdout
+    other, _ = run_plan(tmp_path, ONLY="2a_s0", STEPS="train")       # rows without BLV flaws never count them
+    assert "es_rates" not in other.stdout
 
 
 def test_plan_one_at_a_time_with_manual_tests(tmp_path):
@@ -605,6 +625,10 @@ def test_progress_table_matches_the_plan():
     grid = {str(by[f"tune{i}"].train_args) for i in range(1, 9)}
     assert len(grid) == 8 and by["tune3"].train_args == ["--moe-nudge=0.05", "--moe-balance-weight=0.001"]
     assert by["tune4"].moe == {"nudge": 0.05} and by["tune1"].extra == by["20d"].extra and by["tune1"].seeds == (0,)
+    assert by["blv_a"].mode == by["blv_t"].mode == "clean" and by["blv_d"].extra == []
+    assert by["blv_t"].seeds == (0, 1, 2) and by["blv_t"].wave == 2
+    assert by["blv_a"].train_args == by["blv_d"].train_args == ["--es-flaws=blv"]
+    assert by["blv_t"].train_args == ["--es-flaws=blv", "--moe-flaw-teacher"] and by["14a"].train_args == []
 
 
 def test_table_plan_lines_and_overview():
@@ -628,6 +652,8 @@ def test_table_plan_lines_and_overview():
     assert "damage      none (clean) on Tiny" in text
     assert "MoE         gates fixed, settings none, flaw labels off" in text
     assert "the data of the best of 2d, 3d, 4d (by es_tune_auto" in text
+    assert "row blv_t moe clean - none 0,1,2 2 --es-flaws=blv,--moe-flaw-teacher" in lines
+    assert "blv on the ES training photos" in text and "flaw teacher on" in text
 
 
 @pytest.mark.parametrize("change, error", [
@@ -652,6 +678,9 @@ def test_table_plan_lines_and_overview():
     (lambda t: next(e for e in t["experiments"] if e["id"] == 8).update(wave=1), "must be in a later wave"),
     (lambda t: next(e for e in t["experiments"] if e["id"] == 8).update(trains_on=["tiny_train"]), "so no trains_on"),
     (lambda t: t["first"]["runs"].update({"2z": [0]}), "first: '2z' isn't a trained run"),
+    (lambda t: t["experiments"][1]["runs"].update({"2e": {"model": "moe", "moe": {"flaw_teacher": True}}}),
+     "flaw_teacher needs the router and es_damage"),
+    (lambda t: t["experiments"][1].update(es_damage=["ours"]), "ES damage \\['ours'\\] isn't one"),
     (lambda t: t["first"]["runs"].update({"14d": [1]}), "has no seed 1"),
 ])
 def test_table_rejects_unknown_names_and_impossible_runs(tmp_path, change, error):
@@ -837,6 +866,106 @@ def test_moe_loss_variants():
     assert flaw_targets(info).tolist() == [-1, 1, -1, -1, -1, 3]
 
 
+RATES = {"framing": 0.525, "blur": 0.354, "rotation": 0.156, "obscured": 0.024}
+
+
+def test_es_blv_flaws_rates_rolls_and_names():
+    from PIL import Image
+
+    from baselines.es_flaws import blv_flaws, count_rates, load_rates, roll_flaws
+
+    rows = [{"flags": f} for f in ("BLR|FRM", "FRM", "none", "ROT|OBS|FRM", "unknown")]
+    assert count_rates(rows) == ({"framing": 0.75, "blur": 0.25, "rotation": 0.25, "obscured": 0.25}, 4)
+    rng = np.random.default_rng(0)
+    rolls = [roll_flaws(rng, RATES) for _ in range(20000)]
+    for f, r in RATES.items():                                    # each flaw at its own rate, independently
+        assert abs(np.mean([f in x for x in rolls]) - r) < 0.015
+    expect_clean = np.prod([1 - r for r in RATES.values()])
+    assert abs(np.mean([not x for x in rolls]) - expect_clean) < 0.015
+    assert np.mean([len(x) >= 2 for x in rolls]) > 0.2            # several flaws on some photos
+    im = Image.new("RGB", (64, 64), (120, 80, 40))
+    assert blv_flaws(im, rng, dict.fromkeys(RATES, 0.0)) == (im, "clean")
+    out, name = blv_flaws(im, rng, dict.fromkeys(RATES, 1.0))
+    assert name == "blur+framing+obscured+rotation" and out.size == im.size
+    with pytest.raises(SystemExit, match="count the rates first"):
+        load_rates("/no/such/rates.json")
+
+
+def test_flaw_teacher_targets_and_loss():
+    import torch
+    import torch.nn as nn
+
+    from baselines.es_flaws import teacher_targets
+    from baselines.moe import MoE, RoutingStats, moe_loss
+
+    info = moe_info()
+    info["flaw"] = ["clean", "blur+framing", "obscured+rotation", "framing+obscured+rotation", "clean", "es_auto"]
+    info["source"] = ["es", "es", "es", "es", "tiny", "es"]
+    info["capture"] = ["manual", "auto", "manual", "auto", "", "auto"]
+    t, named = teacher_targets(info)
+    assert named.tolist() == [True, True, True, True, False, False]     # Tiny and undamaged ES photos: no target
+    assert t[:4].tolist() == [[1, 0, 0, 0], [0, 0.5, 0.5, 0], [0, 0, 0, 1], [0, 0, 0.5, 0.5]]
+
+    torch.manual_seed(0)
+    m, ce = MoE(pretrained=False), nn.CrossEntropyLoss()
+    x, y = torch.randn(6, 3, 64, 64), torch.randint(0, 200, (6,))
+    loss, out, parts = moe_loss(m, x, y, info, ce, flaw_teacher=True)
+    assert "flaw_teacher" in parts and "flaw" not in parts
+    p = out["probs"][:4].detach()
+    expect = -(t[:4] * torch.log(p)).sum(1).mean()
+    assert abs(parts["flaw_teacher"] - expect.item()) < 1e-4
+    loss.backward()
+    assert m.router[0].weight.grad.abs().sum() > 0
+    assert "flaw_teacher" not in moe_loss(m, x, y, info, ce)[2]
+
+    stats = RoutingStats()
+    stats.add(out, info)
+    s = stats.summary()
+    assert {"es:clean", "es:blur+framing", "clean", "es_auto"} <= set(s["top1_by_group"])
+    assert set(s["es_top1_by_flaw"]) == {"clean", "blur", "framing", "obscured", "rotation"}
+    assert set(s["es_top1_by_capture"]) == {"es_manual", "es_auto"} and 0 <= s["teacher_hit"] <= 1
+    assert "teacher_hit" not in RoutingStats().summary()
+
+
+def test_train_with_blv_flaws_on_es(root, tmp_path):
+    from baselines import collect, train
+    from baselines.data import ESIndexed, es_rows
+
+    rates = tmp_path / "rates.json"
+    rates.write_text(json.dumps({"rates": RATES}))
+    always = tmp_path / "always.json"
+    always.write_text(json.dumps({"rates": dict.fromkeys(RATES, 1.0)}))
+    ds = ESIndexed(es_rows("train"), flaw_rates=json.loads(always.read_text())["rates"])
+    _, _, info = ds[0]
+    assert info["flaw"] == "blur+framing+obscured+rotation" and info["source"] == "es"
+    manual = es_rows("train", "manual")
+    _, _, mi = ESIndexed(manual, flaw_rates=dict.fromkeys(RATES, 1.0))[0]
+    assert mi["has_settings"] == 1 and mi["iso"] > 0                      # real camera settings kept
+    assert ESIndexed(es_rows("tune"))[0][2]["flaw"].startswith("es_")    # tune / test: never damaged
+
+    common = ["--epochs", "1", "--batch-size", "4", "--img-size", "64", "--workers", "0", "--device", "cpu",
+              "--no-pretrained", "--es-limit", "12", "--per-class", "8", "--mode", "clean", "--es-flaws", "blv",
+              "--es-flaw-rates", str(rates), "--seed", "0"]
+    train.main([*common, "--experiment", "blv_t", "--model", "moe", "--moe-flaw-teacher"])
+    train.main([*common, "--experiment", "blv_a", "--model", "resnet50"])
+    runs = root / "runs/baselines"
+    hist = json.loads((runs / "expblv_t_moe_s0/history.json").read_text())
+    r = hist[0]["routing"]
+    assert "flaw_teacher" in hist[0]["loss_terms"] and 0 <= r["teacher_hit"] <= 1
+    assert any(g.startswith("es:") for g in r["top1_by_group"]) and r["es_top1_by_flaw"]
+    cfg = json.loads((runs / "expblv_t_moe_s0/config.json").read_text())
+    assert cfg["es_flaws"] == "blv" and cfg["es_flaw_rates_used"] == RATES and cfg["moe_flaw_teacher"]
+    for bad in (["--moe-flaw-teacher"], ["--es-flaws", "blv", "--train-data", "tiny"],
+                ["--es-flaws", "blv", "--moe-flaw-teacher", "--moe-flaw-labels"]):
+        with pytest.raises(SystemExit):
+            train.main(["--model", "moe", "--device", "cpu", "--es-flaw-rates", str(rates), *bad])
+
+    collect.main([])
+    table = pd.read_csv(runs / "baseline_results.csv")
+    assert ["moe (+ flaw teacher)", "tiny+es (manual + auto, BLV flaws)"] in \
+        table[["Model", "Training data"]].values.tolist()
+
+
 def test_extra_sets_carry_their_camera_settings(root):
     from baselines.data import TinyAugmented, load_extra
 
@@ -1005,7 +1134,7 @@ def test_plan_runs_the_presentation_set_first(tmp_path):
     moe_trains = [s[6:] for s in steps if s.startswith("train_") and arch_of(s[6:].rsplit("_s", 1)[0]) == "moe"]
     assert moe_trains[:12] == PRESENTATION                                 # 2d / 3d / 4d / 5d, seed by seed
     assert set(moe_trains[12:14]) == {"8_s0", "9a_s0"}                     # then the two ablations
-    assert len(moe_trains) == 30 + len(TUNE_ROWS)                          # and then everything else (+ the grid)
+    assert len(moe_trains) == 30 + len(TUNE_ROWS) + 6                      # then everything else (+ grid, row blv)
     # the presentation set's ES-test manual tests wait until all of it has been queued for training
     assert steps.index("manual_2d_s0") > steps.index("train_5d_s2")
     assert steps.index("upper_2d_s0") > steps.index("train_5d_s2")
@@ -1028,8 +1157,8 @@ def test_progress_board_marks_the_presentation_set(tmp_path):
         {(r, s) for r in ("2d", "3d", "4d", "5d") for s in range(3)} | {("8", 0), ("9a", 0)}
     text = progress.render(all_runs, state, color=False, now=now, width=120)
     assert "Presentation set (* rows): 0 of 14 runs done   ETA ~" in text and "(+ waiting for the pick)" in text
-    assert any(line.startswith("2d*  moe") for line in text.splitlines())
-    assert any(line.startswith("9b   moe") for line in text.splitlines())
+    assert any(re.match(r"2d\* +moe ", line) for line in text.splitlines())
+    assert any(re.match(r"9b +moe ", line) for line in text.splitlines())
 
 
 def _bits(n, seed):

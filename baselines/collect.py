@@ -87,6 +87,8 @@ def model_label(config):
     parts = [extra] if extra else []
     if config.get("moe_flaw_labels"):
         parts.append("+ flaw labels")
+    if config.get("moe_flaw_teacher"):
+        parts.append("+ flaw teacher")
     if config.get("moe_nudge", 0.01) != 0.01:
         parts.append(f"nudge {config['moe_nudge']}")
     if config.get("moe_balance_weight", 0.01) != 0.01:
@@ -99,7 +101,8 @@ def data_label(config):
     data = config["train_data"]
     if data != "tiny+es":
         return data
-    return "tiny+es (manual + auto)" if config.get("es_captures", "manual") == "all" else "tiny+es (manual)"
+    es = "manual + auto" if config.get("es_captures", "manual") == "all" else "manual"
+    return f"tiny+es ({es}{', BLV flaws' if config.get('es_flaws', 'none') == 'blv' else ''})"
 
 
 def experiment_order(exp):

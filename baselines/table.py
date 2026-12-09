@@ -11,11 +11,15 @@ damage [] -> none, [geometric] -> geometric. An experiment's seeds (default 0, 1
 wave 1, every seed, before wave 2) come from defaults unless it sets them; a run may set its own seeds, which win over
 its experiment's. gpu: last names the models the plan runs after everything else.
 
-MoE runs (model: moe, EXPERIMENT_CHOICES.md 13) may set moe: {gates, settings, flaw_labels, nudge, balance_weight}
-(the defaults are the default MoE: router, kl, false, 0.01, 0.01; nudge and balance_weight take any number >= 0, the
-tuning grid of row 23, EXPERIMENT_CHOICES.md 13.11). An experiment with data_from: {best_of: [rows], by: es_tune_auto} gives no trains_on:
-its runs train on the data of whichever of those rows scored best (python -m baselines.pick_best, which the plan runs
-once they're all finished), so its data is only known then.
+es_damage (default []) is damage on the real ES training photos: [] -> none, [blv] -> --es-flaws blv (row blv,
+EXPERIMENT_CHOICES.md 14).
+
+MoE runs (model: moe, EXPERIMENT_CHOICES.md 13) may set moe: {gates, settings, flaw_labels, flaw_teacher, nudge,
+balance_weight} (the defaults are the default MoE: router, kl, false, false, 0.01, 0.01; nudge and balance_weight take
+any number >= 0, the tuning grid of row 23, EXPERIMENT_CHOICES.md 13.11; flaw_teacher needs es_damage [blv]). An
+experiment with data_from: {best_of: [rows], by: es_tune_auto} gives no trains_on: its runs train on the data of
+whichever of those rows scored best (python -m baselines.pick_best, which the plan runs once they're all finished), so
+its data is only known then.
 
 first: {runs: {row: [seeds]}} names the presentation set (EXPERIMENT_CHOICES.md 13.10): the plan runs those before every
 other run, and their ES-test manual tests after all of them.
@@ -32,9 +36,13 @@ TABLE = REPO_ROOT / "configs" / "baselines" / "experiments.yaml"
 REAL = ("tiny_train", "es_train_scenes")   # baselines.train loads both for every trained run
 MODES = {(): "clean", ("ours",): "mixed", ("augmix",): "augmix", ("ours", "augmix"): "augmix+mixed"}
 EXTRA_MODES = {(): "none", ("geometric",): "geometric"}
-MOE_OPTIONS = {"gates": ("router", "fixed"), "settings": ("kl", "dropout", "none"), "flaw_labels": (False, True)}
+ES_MODES = {(): "none", ("blv",): "blv"}
+MOE_OPTIONS = {"gates": ("router", "fixed"), "settings": ("kl", "dropout", "none"), "flaw_labels": (False, True),
+               "flaw_teacher": (False, True)}
+MOE_FLAGS = ("flaw_labels", "flaw_teacher")   # on/off options: --moe-flaw-labels, --moe-flaw-teacher
 MOE_NUMBERS = ("nudge", "balance_weight")   # any number >= 0 (row 23's grid)
-MOE_DEFAULTS = {"gates": "router", "settings": "kl", "flaw_labels": False, "nudge": 0.01, "balance_weight": 0.01}
+MOE_DEFAULTS = {"gates": "router", "settings": "kl", "flaw_labels": False, "flaw_teacher": False, "nudge": 0.01,
+                "balance_weight": 0.01}
 PICK_BY = ("es_tune_auto",)
 
 
@@ -52,6 +60,7 @@ class Row:
     trains_on: list = field(default_factory=list)
     damage: list = field(default_factory=list)
     extra_damage: list = field(default_factory=list)
+    es_damage: list = field(default_factory=list)   # damage on the real ES training photos ([] or [blv])
     seeds: tuple = (0, 1, 2)
     wave: int = 1
     moe: dict = field(default_factory=dict)      # the MoE options that differ from the default MoE
@@ -60,10 +69,10 @@ class Row:
 
     @property
     def train_args(self):
-        """The baselines.train options for this run's MoE options."""
-        out = []
+        """The baselines.train options for this run's ES damage and MoE options."""
+        out = [f"--es-flaws={ES_MODES[tuple(self.es_damage)]}"] if self.es_damage else []
         for k, v in self.moe.items():
-            out.append("--moe-flaw-labels" if k == "flaw_labels" else f"--moe-{k.replace('_', '-')}={v}")
+            out.append(f"--moe-{k.replace('_', '-')}" if k in MOE_FLAGS else f"--moe-{k.replace('_', '-')}={v}")
         return out
 
 
@@ -97,6 +106,7 @@ def read_table(path=TABLE):
             trains_on = list(r.get("trains_on", e.get("trains_on", [])))
             damage = list(r.get("damage", e.get("damage", defaults.get("damage", ["ours"]))))
             extra_damage = list(r.get("extra_damage", e.get("extra_damage", defaults.get("extra_damage", []))))
+            es_damage = list(r.get("es_damage", e.get("es_damage", defaults.get("es_damage", []))))
             where = f"run {row}"
             seeds = tuple(int(s) for s in r.get("seeds", e.get("seeds", defaults.get("seeds", [0, 1, 2]))))
             wave = int(e.get("wave", defaults.get("wave", 1)))
@@ -116,6 +126,10 @@ def read_table(path=TABLE):
             if moe.get("gates") == "fixed" and (moe.get("flaw_labels") or "settings" in moe or "balance_weight" in moe):
                 raise ValueError(f"{path}: {where}: fixed gates have no router, so no settings, flaw labels or "
                                  "load balancing")
+            if moe.get("flaw_teacher") and (moe.get("gates") == "fixed" or moe.get("flaw_labels")
+                                            or tuple(es_damage) != ("blv",)):
+                raise ValueError(f"{path}: {where}: flaw_teacher needs the router and es_damage [blv], and no "
+                                 "flaw_labels")
             moe = {k: v for k, v in moe.items() if MOE_DEFAULTS[k] != v}
             if "data_from" in e:
                 trained.append(_picked_row(path, e, str(row), r, moe, seeds, wave))
@@ -129,13 +143,15 @@ def read_table(path=TABLE):
             missing = [n for n in REAL if n not in trains_on]
             if missing:
                 raise ValueError(f"{path}: {where} must train on {', '.join(missing)} (baselines.train always does)")
-            for n in damage + extra_damage:
+            for n in damage + extra_damage + es_damage:
                 if n not in kinds:
                     raise ValueError(f"{path}: {where}: unknown damage {n!r}")
             if tuple(damage) not in MODES:
                 raise ValueError(f"{path}: {where}: damage {damage} isn't one the trainer has ({list(MODES)})")
             if tuple(extra_damage) not in EXTRA_MODES:
                 raise ValueError(f"{path}: {where}: extra damage {extra_damage} isn't one the trainer has")
+            if tuple(es_damage) not in ES_MODES:
+                raise ValueError(f"{path}: {where}: ES damage {es_damage} isn't one the trainer has")
             extra = [n for n in trains_on if n not in REAL]
             for n in extra:
                 if n not in data:
@@ -143,7 +159,8 @@ def read_table(path=TABLE):
             trained.append(Row(str(row), r["model"], MODES[tuple(damage)],
                                [p for n in extra for p in data[n]["sets"]], EXTRA_MODES[tuple(extra_damage)],
                                optional=bool(e.get("optional")), extra_names=extra, experiment=e,
-                               trains_on=trains_on, damage=damage, extra_damage=extra_damage, seeds=seeds,
+                               trains_on=trains_on, damage=damage, extra_damage=extra_damage, es_damage=es_damage,
+                               seeds=seeds,
                                wave=wave, moe=moe))
     known = {r.row: r for r in trained}
     for r in trained:
@@ -176,7 +193,7 @@ def _picked_row(path, e, row, r, moe, seeds, wave):
     """A run whose data is the best of other rows' (data_from)."""
     where = f"run {row}"
     src = e["data_from"]
-    for k in ("trains_on", "damage", "extra_damage"):
+    for k in ("trains_on", "damage", "extra_damage", "es_damage"):
         if k in e or k in r:
             raise ValueError(f"{path}: {where}: data_from takes its data from the picked row, so no {k}")
     best_of, by = [str(x) for x in src.get("best_of", [])], src.get("by", "es_tune_auto")
@@ -248,13 +265,14 @@ def overview(path=TABLE):
                 opts["settings"] = "none"   # no router to read them
             lines.append(f"{pad}MoE         gates {opts['gates']}, settings {opts['settings']}, flaw labels "
                          f"{'on' if opts['flaw_labels'] else 'off'}, nudge {opts['nudge']}, load balancing "
-                         f"{opts['balance_weight']}")
+                         f"{opts['balance_weight']}" + (", flaw teacher on" if opts["flaw_teacher"] else ""))
         if r.pick_from:
             lines.append(f"{pad}trains on   the data of the best of {', '.join(r.pick_from)} (by {r.pick_by}; "
                          "python -m baselines.pick_best)")
             return
         lines.append(f"{pad}damage      {' then '.join(r.damage) or 'none (clean)'} on Tiny; "
-                     f"{' then '.join(r.extra_damage) or 'none'} on the extra sets")
+                     f"{' then '.join(r.extra_damage) or 'none'} on the extra sets"
+                     + (f"; {' then '.join(r.es_damage)} on the ES training photos" if r.es_damage else ""))
         for i, n in enumerate(r.trains_on):
             head = "trains on" if i == 0 else ""
             if n in sources:
@@ -272,7 +290,7 @@ def overview(path=TABLE):
     for e in t["experiments"]:
         mine = [r for r in rows if r.experiment["id"] == e["id"]]
         compare = f"   compare with {', '.join(map(str, e['compare_with']))}" if e.get("compare_with") else ""
-        lines.append(f"{e['id']:<3}{e['question']}{'  (optional)' if e.get('optional') else ''}{compare}")
+        lines.append(f"{str(e['id']) + ' ':<3}{e['question']}{'  (optional)' if e.get('optional') else ''}{compare}")
         # Runs that only name a model share the experiment's data; others are shown one by one.
         plain = [r for r in mine if isinstance(e["runs"][_key(e, r.row)], str)]
         if plain:

@@ -338,15 +338,19 @@ def es_tune_sample(n_manual=2000, n_auto=1000, index=None, seed=0):
 
 
 class ESIndexed(Dataset):
-    """ImageNet-ES photos from index rows. Real photos: never augmented.
+    """ImageNet-ES photos from index rows. Real photos: not damaged, unless flaw_rates is given.
 
     info carries the real settings for manual photos (has_settings = 1), and
     the light, setting index, capture type and scene for grouping results.
+    flaw_rates ({flaw: rate}, baselines.es_flaws; training photos only): each photo gets framing / blur / rotation /
+    obscured rolled independently, drawn anew every time it is loaded; info["flaw"] is then what it got ("clean",
+    "blur+framing", ...) instead of es_<capture>. Its camera settings stay.
     """
 
-    def __init__(self, rows, transform=None, downsample=None):
+    def __init__(self, rows, transform=None, downsample=None, flaw_rates=None, fm=None):
         self.rows = rows.reset_index(drop=True)
         self.transform, self.downsample = transform, downsample
+        self.flaw_rates, self.fm = flaw_rates, fm
 
     def __len__(self):
         return len(self.rows)
@@ -356,10 +360,16 @@ class ESIndexed(Dataset):
         img = Image.open(r.path).convert("RGB")
         if self.downsample:
             img = img.resize((self.downsample, self.downsample), Image.BICUBIC)
+        flaw = f"es_{r.capture}"
+        if self.flaw_rates is not None:
+            from .es_flaws import blv_flaws
+            # numpy's global generator, seeded per DataLoader worker from --seed (as TinyAugmented): repeatable
+            img, flaw = blv_flaws(img, np.random.default_rng(np.random.randint(0, 2 ** 31 - 1)), self.flaw_rates,
+                                  self.fm)
         if self.transform is not None:
             img = self.transform(img)
         info = blank_info()
-        info.update(flaw=f"es_{r.capture}", light=r.light, param=f"param_{int(r.param_k)}",
+        info.update(flaw=flaw, light=r.light, param=f"param_{int(r.param_k)}",
                     scene=r.scene_id, capture=r.capture, source="es", path=str(r.path))
         if bool(r.has_settings) and not pd_isna(r.iso):
             info.update(iso=float(r.iso), shutter=float(r.shutter), aperture=float(r.aperture),

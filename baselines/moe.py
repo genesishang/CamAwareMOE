@@ -22,6 +22,8 @@ moe_loss() is the training loss for one batch, for every variant of the experime
     settings="dropout"  one pass; f = 1 for half the photos with settings (at random), no KL (row 9b)
     settings="none"     one pass, f = 0 for every photo (row 9a)
     flaw_labels=True    plus a router CE to the hand-assigned expert of each named flaw (row 9c)
+    flaw_teacher=True   plus a router CE to the soft target of each ES photo's BLV flaws (row blv, baselines.es_flaws:
+                        clean e0, blur e1, framing e2, rotation / obscured e3; several flaws share the target evenly)
 plus a load-balancing loss (Switch Transformer style) whenever the router is used.
 """
 import copy
@@ -33,6 +35,7 @@ import torch.nn.functional as F
 from torchvision import models
 
 from .augment import ES_APERTURE, ES_ISO, ES_SHUTTER
+from .es_flaws import TEACHER_EXPERT, teacher_targets
 
 N_EXPERTS = 4
 TOP_K = 2
@@ -162,7 +165,7 @@ def _kl(student_logp, teacher_logp):
 
 
 def moe_loss(model, images, labels, info, ce, settings="kl", flaw_labels=False, kl_gate_weight=1.0,
-             balance_weight=0.01, flaw_weight=0.1, generator=None):
+             balance_weight=0.01, flaw_weight=0.1, generator=None, flaw_teacher=False):
     """One batch's loss. Returns (loss, student output, {term: value}) (the student is f = 0, as at test time;
     dropout's one pass)."""
     assert settings in SETTINGS, settings
@@ -199,6 +202,14 @@ def moe_loss(model, images, labels, info, ce, settings="kl", flaw_labels=False, 
             fl = F.nll_loss(torch.log(out["probs"][named].clamp_min(1e-8)), target[named])
             loss = loss + flaw_weight * fl
             parts["flaw"] = fl.item()
+    if flaw_teacher:
+        target, named = teacher_targets(info)
+        target, named = target.to(device), named.to(device)
+        if named.any():
+            # soft cross-entropy: -sum_k t_k log p_k, over the student's (f = 0) full 4-way gate softmax
+            ft = -(target[named] * torch.log(out["probs"][named].clamp_min(1e-8))).sum(1).mean()
+            loss = loss + flaw_weight * ft
+            parts["flaw_teacher"] = ft.item()
     return loss, out, parts
 
 
@@ -213,18 +224,27 @@ def grad_norms(model):
 
 def routing_key(flaw, source):
     """How routing statistics group the training images: the flaw for Tiny and ES photos, 'synthetic' (+ its
-    geometric flaw) for the extra sets."""
+    geometric flaw) for the extra sets. ES photos with BLV flaws (baselines.es_flaws) are es:<flaws> (es:clean,
+    es:blur+framing), apart from Tiny's flaws."""
     if source == "extra":
         return "synthetic" if flaw == "clean" else f"synthetic+{flaw}"
+    if source == "es" and not flaw.startswith("es_"):
+        return f"es:{flaw}"
     return flaw
 
 
 class RoutingStats:
     """Per group of images (routing_key): how often each expert was the top-1 choice, and how often each was in the
-    top 2 overall. Shows whether the experts specialised, without using the flaw labels for training."""
+    top 2 overall. Shows whether the experts specialised, without using the flaw labels for training.
+
+    For ES photos with BLV flaws (baselines.es_flaws) also: top-1 per single flaw (a blur+framing photo counts for
+    both blur and framing), per capture (auto / manual), and teacher_hit, the share whose top-1 is one of the
+    experts the flaw teacher's mapping gives it (measured in every run, so runs with and without the teacher
+    compare)."""
 
     def __init__(self):
         self.top1, self.slots, self.n = {}, torch.zeros(N_EXPERTS), 0
+        self.by_flaw, self.by_capture, self.hit = {}, {}, [0, 0]
 
     def add(self, out, info):
         w = out["weights"].detach().cpu()
@@ -232,11 +252,27 @@ class RoutingStats:
         self.n += len(w)
         first = out["probs"].detach().cpu().argmax(1).tolist()
         sources = info.get("source", ["tiny"] * len(first))
-        for k, flaw, src in zip(first, info["flaw"], sources, strict=True):
+        captures = info.get("capture", [""] * len(first))
+        for k, flaw, src, cap in zip(first, info["flaw"], sources, captures, strict=True):
             self.top1.setdefault(routing_key(flaw, src), [0] * N_EXPERTS)[k] += 1
+            if src != "es" or flaw.startswith("es_"):
+                continue
+            names = flaw.split("+")
+            for f in names:
+                self.by_flaw.setdefault(f, [0] * N_EXPERTS)[k] += 1
+            self.by_capture.setdefault(f"es_{cap}", [0] * N_EXPERTS)[k] += 1
+            if all(f in TEACHER_EXPERT for f in names):
+                self.hit[0] += k in {TEACHER_EXPERT[f] for f in names}
+                self.hit[1] += 1
 
     def summary(self):
+        def shares(groups):
+            return {g: {n: round(c / sum(cs), 4) for n, c in zip(EXPERT_NAMES, cs, strict=True)}
+                    for g, cs in sorted(groups.items())}
         load = (self.slots / max(1, self.n * TOP_K)).tolist()
-        return {"expert_load": {n: round(v, 4) for n, v in zip(EXPERT_NAMES, load, strict=True)},
-                "top1_by_group": {g: {n: round(c / sum(cs), 4) for n, c in zip(EXPERT_NAMES, cs, strict=True)}
-                                  for g, cs in sorted(self.top1.items())}}
+        out = {"expert_load": {n: round(v, 4) for n, v in zip(EXPERT_NAMES, load, strict=True)},
+               "top1_by_group": shares(self.top1)}
+        if self.hit[1]:
+            out.update(es_top1_by_flaw=shares(self.by_flaw), es_top1_by_capture=shares(self.by_capture),
+                       teacher_hit=round(self.hit[0] / self.hit[1], 4))
+        return out

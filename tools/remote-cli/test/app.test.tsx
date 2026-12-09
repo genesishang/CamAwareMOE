@@ -1258,6 +1258,20 @@ test("Baselines → Run the plan: Everything + optional rows adds OPTIONAL=1", a
   assert.ok(launched()[0]?.remote.includes("env STEPS=train,manual OPTIONAL=1 JOBS=1 bash scripts/remote_baselines.sh"));
 });
 
+test("Baselines → Run the plan: BLV flaws on ES only runs row blv (ONLY=blv)", async (t) => {
+  const { ui, launched } = await openBaselines(t, baseRemote());
+  ui.stdin.write("2"); // Run the plan
+  await tick(250);
+  assert.match(ui.lastFrame()!, /BLV flaws on ES only/);
+  ui.stdin.write("6"); // BLV flaws on ES only
+  await tick(250);
+  ui.stdin.write("2"); // One at a time
+  await tick(250);
+  ui.stdin.write("y");
+  await tick(250);
+  assert.ok(launched()[0]?.remote.includes("env STEPS=train,manual ONLY=blv JOBS=1 bash scripts/remote_baselines.sh"));
+});
+
 test("Experiments → MoE benchmarks says they run with the baselines plan and runs nothing", async (t) => {
   const { runner, calls } = fakeRunner(true, baseRemote());
   const ui = mount(t, <App initialConfig={cfg} runner={runner} saveConfig={() => {}} />);

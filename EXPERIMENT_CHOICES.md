@@ -1267,3 +1267,52 @@ _(to fill once row 23 and 20d seed 0 are done: the 9 ES-tune auto scores, each r
 - **Update (2026-12-08): 3 seeds.** 20d, 21d and 22d now train seeds 0, 1 and 2, like their baselines (a / b / c)
   and every other row, so the MoE's flaw-version comparison is a 3-seed mean like the rest of the table. 3 more MoE runs: 20d_s2, 21d_s2, 22d_s2. Run: `ONLY=21d`, `ONLY=22d` (all 3 seeds) and
   `ONLY=20d_s` (seeds 1 and 2; seed 0 is done and skipped).
+
+## 14. BLV flaws on the real ES photos: row blv (2026-12-08)
+
+### 14.1 The data
+- **Decision:** a new row, `blv`: clean Tiny (`--mode clean`), no extra data, and the real ImageNet-ES training photos
+  (manual + auto) with framing, blur, rotation and obscured added (`--es-flaws blv`). Each flaw is rolled on its own at
+  the rate VizWiz photos show it, so some photos get several flaws, like real photos taken by blind and low-vision users.
+  New flaws are drawn every time a photo is loaded (every epoch). The flaws are made by the current flaw model (v3,
+  `configs/baselines/flaw_model.json`), geometric first and then blur (`apply_flaws`). The photos keep their real
+  camera settings, so the training data has camera conditions and BLV flaws together. Only the ES **training** photos
+  get flaws: ES-tune and ES-test are never damaged. Each photo's flaws are recorded in `info["flaw"]` (`clean`,
+  `blur+framing`, ...).
+- **Rates:** counted on the VizWiz flaw split's **fit** photos (`baselines.flaw_split`: no test photo or near-duplicate),
+  over the photos whose flags are known. The share flagged with each of FRM / BLR / ROT / OBS is saved in
+  `configs/baselines/es_blv_rates.json` by `python -m baselines.es_flaws`. Not `VIZWIZ_COUNTS` (augment.py): those
+  were counted on the test photos. The rates first proposed (framing 0.525, blur 0.354, rotation 0.156, obscured
+  0.024) are in the same proportions as those test counts, so the fit-split count replaces them. Training refuses to
+  start without the JSON.
+- **Why:** rows 2-22 damage only Tiny and leave the real photos clean, so no training image has a real camera
+  condition and a BLV flaw at once, as VizWiz photos do.
+
+### 14.2 The runs
+| Run | Model | Question |
+|---|---|---|
+| blv_a | ResNet-50 | the baseline on this data |
+| blv_d | MoE, default (13: router, settings + KL, load balancing 0.01, nudge 0.01) | does the MoE beat ResNet-50 here? |
+| blv_t | blv_d + flaw teacher | does telling the router which flaw a photo has help? |
+
+- 3 seeds each, wave 2. Named `blv_*`, not 24a/d: the plan's `ONLY=4d` would also pick 24d. `ONLY=blv` runs the row.
+- **Flaw teacher** (`--moe-flaw-teacher`, `moe: {flaw_teacher: true}`): a router loss (weight `--moe-flaw-weight`,
+  0.1 as 9c) pushing ES photos with different flaws to different experts: clean -> e0, blur -> e1, framing -> e2,
+  rotation / obscured -> e3. A photo with several flaws has its target spread evenly over its distinct experts
+  (blur+framing: 1/2 e1, 1/2 e2; rotation+obscured: all e3). Soft cross-entropy against the student's (f = 0)
+  full 4-way gate softmax. Only ES photos get a target: clean Tiny (half of every batch) has none, so the
+  teacher doesn't send half of each batch to e0 against the load balancing (decided 2026-12-08). This is a new
+  mapping, apart from 9c's (clean / light / blur / geometry).
+- **Expert usage per epoch** (every MoE run, `history.json` -> `routing`): `expert_load` (share of top-2 slots), and
+  `top1_by_group` (ES photos as `es:<flaws>`). With BLV flaws, also `es_top1_by_flaw` (each single flaw),
+  `es_top1_by_capture` (auto / manual) and `teacher_hit`: the share of ES photos whose top-1 expert is one the
+  teacher's mapping gives them. It is measured in blv_d too, so the two compare. The log prints the load each epoch.
+- **Run:** remote UI: Experiments → Tiny ImageNet baselines → Run the plan → **BLV flaws on ES only** (`ONLY=blv`);
+  Progress / Attach show it, Results copies the table. The plan counts the rates first (step `es_rates`, `python -m
+  baselines.es_flaws`) when `configs/baselines/es_blv_rates.json` isn't there yet. From a shell: `ONLY=blv
+  scripts/baselines_plan.sh`.
+- **Where:** `baselines/es_flaws.py`, `baselines/data.py` (`ESIndexed(flaw_rates=)`), `baselines/train.py`
+  (`--es-flaws`, `--es-flaw-rates`, `--moe-flaw-teacher`), `baselines/moe.py` (`moe_loss(flaw_teacher=)`,
+  `RoutingStats`), `baselines/table.py` (`es_damage`, `moe: flaw_teacher`), `baselines/collect.py` (labels),
+  `configs/baselines/experiments.yaml` (row blv), `scripts/baselines_plan.sh` (step `es_rates`),
+  `tools/remote-cli/src/actions.ts` (the menu entry), `tests/test_baselines.py`.

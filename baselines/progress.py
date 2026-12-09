@@ -356,7 +356,9 @@ def render(runs, state, color=False, now=None, width=None):
     lines.append("")
     cw = 30
     seeds = sorted({r.seed for r in runs if r.seed is not None}) or [0]
-    lines.append(paint((f"{'row':5}{'model':14}" + "".join(f"{'seed ' + str(s):{cw}}" for s in seeds)).rstrip(), DIM))
+    rw = max([5] + [len(r.row.row) + 2 for r in runs])   # the row column: its longest name, a mark (*) and a space
+    head = f"{'row':{rw}}{'model':14}" + "".join(f"{'seed ' + str(s):{cw}}" for s in seeds)
+    lines.append(paint(head.rstrip(), DIM))
     by_row = {}
     for r in runs:
         by_row.setdefault(r.row.row, {})[r.seed] = r
@@ -364,7 +366,7 @@ def render(runs, state, color=False, now=None, width=None):
         first = next(iter(rs.values()))
         cols = [rs[None]] if None in rs else [rs.get(s) for s in seeds]   # a row without a seed: blank
         mark = "*" if any(r.first for r in rs.values()) else ""
-        lines.append(f"{row + mark:5}{first.row.model:14}" +
+        lines.append(f"{row + mark:{rw}}{first.row.model:14}" +
                      "".join(cell(r, paint, cw) if r else " " * cw for r in cols).rstrip())
 
     waiting = sorted({d for r in runs if r.state == "waiting" and not r.row.pick_from for d in r.detail.split(", ")})

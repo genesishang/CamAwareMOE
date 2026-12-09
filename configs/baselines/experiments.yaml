@@ -119,6 +119,7 @@ data:
 # Damage applied on the fly during training.
 damage_kinds:
   ours:      "baselines/augment.py flaws + camera simulation (--mode mixed); on Tiny photos only, ImageNet-ES is never damaged"
+  blv:       "framing / blur / rotation / obscured on the ES training photos (es_damage, --es-flaws blv), each rolled on its own at its VizWiz fit-split rate (configs/baselines/es_blv_rates.json), new every epoch; tune / test never"
   augmix:    "torchvision AugMix at its defaults (severity 3, 3 chains, alpha 1)"
   geometric: "framing / rotation / occlusion on the fly (--extra-mode geometric)"
 
@@ -322,6 +323,24 @@ experiments:
       tune6: {model: moe, moe: {nudge: 0.1, balance_weight: 0.001}}
       tune7: {model: moe, moe: {nudge: 0.1, balance_weight: 0.01}}
       tune8: {model: moe, moe: {nudge: 0.1, balance_weight: 0.05}}
+
+  # BLV flaws on the real ES photos (2026-12-08, EXPERIMENT_CHOICES.md 14): clean Tiny, no extra data; the ES training
+  # photos keep their real camera settings and get framing / blur / rotation / obscured rolled independently (several
+  # on some photos), new every epoch. blv_t adds the flaw teacher: the router is pushed to clean e0, blur e1, framing
+  # e2, rotation / obscured e3 (several flaws: the target spread evenly). Named blv_*, not 24a/d: ONLY=4d would also
+  # pick 24d (the plan's ONLY= matches step names by substring). ONLY=blv runs the row.
+  - id: blv
+    question: "Camera conditions and BLV flaws together: real ES photos with VizWiz-rate framing / blur / rotation / obscured. Does the MoE beat ResNet-50 on them, and does teaching the router the flaws help?"
+    trains_on: [tiny_train, es_train_scenes]
+    damage: []
+    es_damage: [blv]
+    seeds: [0, 1, 2]
+    wave: 2
+    compare_with: [14a, 14d]
+    runs:
+      blv_a: resnet50
+      blv_d: moe
+      blv_t: {model: moe, moe: {flaw_teacher: true}}
 
   # The MoE's ablations (EXPERIMENT_CHOICES.md 13): on the data of the best of 2d / 3d / 4d by mean ES-tune auto,
   # picked by python -m baselines.pick_best once all their seeds are done (runs/baselines/moe_pick.json says which

@@ -15,6 +15,8 @@
 #    ES-tune (and ES-test manual).
 # 2. Row 5's hand-damaged copies of the 90k Tiny training photos (baselines.export --modes mixed: the same damage
 #    as training), once.
+#    And the BLV flaw rates (python -m baselines.es_flaws -> ES_RATES, default configs/baselines/es_blv_rates.json)
+#    when a row with BLV flaws on the ES photos (row blv) will train and they aren't there yet.
 # 3. Every trained row: wave 1 (rows 2-13) seed 0 for all of them, then seed 1, then seed 2 (partial results stay
 #    balanced); then wave 2 (rows 14-20) the same way. ResNet-152 runs go after every other run (the table's
 #    gpu: last). Each run: train, test (ES-test auto + VizWiz), then ES-test manual (test_summary_manual.json).
@@ -110,6 +112,8 @@ OPTIONAL_ROWS=()
 HAND_ROWS=()    # rows that train on the set the plan makes itself (made_by_plan: the hand-damaged copies)
 HAND=""         # its path
 HAND_SET=""     # its name
+BLV_ROWS=()     # rows with BLV flaws on the ES photos (--es-flaws blv): they need the flaw rates (ES_RATES)
+ES_RATES="${ES_RATES:-configs/baselines/es_blv_rates.json}"
 LIMIT_ORDER=()  # models with a limit line, in order: the order the runs go in within each seed
 APART=()        # "model model" pairs never run together
 LAST=()         # models run after every other run
@@ -138,6 +142,7 @@ while read -r kind a b c d e f g h i _; do
             printf -v "SEEDS_$a" '%s' "${f//,/ }"
             printf -v "WAVE_$a" '%s' "$g"
             [ -n "$HAND_SET" ] && case ",$d," in *",$HAND_SET,"*) HAND_ROWS+=("$a") ;; esac
+            case ",$h," in *",--es-flaws=blv,"*) BLV_ROWS+=("$a") ;; esac
             if [ "${i:-}" = optional ]; then OPTIONAL_ROWS+=("$a $b $c $extra $e $h"); else REQUIRED+=("$a $b $c $extra $e $h"); fi ;;
         '') ;;
         *) echo "$TABLE: unknown line '$kind $a ...'"; exit 2 ;;
@@ -380,6 +385,14 @@ for row in ${HAND_ROWS[@]+"${HAND_ROWS[@]}"}; do
 done
 if wants train && [ -n "$need_hand" ]; then
     ONLY="" step export_hand "$DATA/$HAND" "${PY[@]}" -m baselines.export --modes mixed --roles train
+fi
+# The BLV flaw rates (baselines.es_flaws: counted on the VizWiz fit split), once, before a row that needs them trains.
+need_rates=""
+for row in ${BLV_ROWS[@]+"${BLV_ROWS[@]}"}; do
+    for seed in $(seeds_of "$row"); do selected "train_${row}_s$seed" && need_rates=1; done
+done
+if wants train && [ -n "$need_rates" ]; then
+    ONLY="" step es_rates "$ES_RATES" "${PY[@]}" -m baselines.es_flaws --out "$ES_RATES"
 fi
 
 # Wave by wave; within a wave seed 0 of every row, then seed 1, then seed 2 (each row only its own seeds); the
