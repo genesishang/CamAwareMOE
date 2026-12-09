@@ -842,6 +842,8 @@ def test_moe_train_test_and_collect(root):
     assert {"kl_logits", "kl_gates", "teacher_ce", "balance"} <= set(hist[0]["loss_terms"])
     assert abs(sum(hist[0]["routing"]["expert_load"].values()) - 1) < 1e-3
     assert {"es_manual", "camera"} & set(hist[0]["routing"]["top1_by_group"])
+    assert set(hist[0]["grad_norm"]) == {"e0", "e1", "e2", "e3", "router"}
+    assert hist[0]["grad_norm"]["router"] > 0 and all(v >= 0 for v in hist[0]["grad_norm"].values())
     cfg = json.loads((runs / "exp8_moe_s0/config.json").read_text())
     assert cfg["moe_settings"] == "none" and cfg["data_from"] == "2d"
 
@@ -1241,3 +1243,46 @@ def test_gradcam_maps_and_run(root):
     assert {p.name for p in out.glob("*.png")} == {f"{g}.png" for g in gradcam.GROUPS}
     g = summary["groups"]["blur"]
     assert g["n"] == 1 and abs(sum(g["router_probs"].values()) - 1) < 1e-3
+
+
+def test_expert_check(root):
+    """Each expert alone and drift on an untrained MoE: drift 0 against itself, only the changed expert moves,
+    then a whole run (summary.json, summary.md)."""
+    import copy
+
+    import torch
+
+    from baselines import expert_check
+    from baselines.moe import MoE, grad_norms
+
+    model = MoE(pretrained=False)
+    start = copy.deepcopy(model)
+    d = expert_check.drift(model, start)
+    assert d["trunk"] == 0 and all(v["layer4"] == 0 for v in d["experts"].values())
+    with torch.no_grad():
+        for p in model.experts[2].layer4.parameters():
+            p.mul_(1.1)
+    d = expert_check.drift(model, start)
+    assert abs(d["experts"]["e2"]["layer4"] - 0.1) < 1e-3 and d["experts"]["e0"]["layer4"] == 0
+    assert set(d["experts"]["e2"]["blocks"]) == {"0", "1", "2"}
+    assert set(expert_check.heads(model)["pair_distance"]) == {"e0-e1", "e0-e2", "e0-e3", "e1-e2", "e1-e3", "e2-e3"}
+
+    # Gradient norms: an expert no photo was sent to gets 0.
+    out = model.head(model.trunk(torch.randn(2, 3, 64, 64)))
+    out["logits"].sum().backward()
+    g = grad_norms(model)
+    assert g.shape == (5,) and g[-1] > 0
+    unused = [k for k in range(4) if not (out["weights"][:, k] > 0).any()]
+    assert all(g[k] == 0 for k in unused)
+
+    run = root / "runs/baselines/exp2d_moe_s0"
+    run.mkdir(parents=True)
+    torch.save({"model": "moe", "model_kwargs": {}, "state_dict": start.state_dict(),
+                "config": {"img_size": 64, "no_pretrained": True}}, run / "best.pt")
+    assert expert_check.main(["--device", "cpu", "--workers", "0", "--batch-size", "8"]) == 0   # 3d, 4d: skipped
+    summary = json.loads((run / "expert_check/summary.json").read_text())
+    assert set(summary["sets"]) == {"holdout_clean", "holdout_damaged", "es_tune"}
+    es = summary["sets"]["es_tune"]
+    assert {"all", "manual", "auto"} <= set(es)
+    assert abs(sum(es["all"]["router_top1_share"].values()) - 100) < 0.1
+    assert summary["drift"] is None and "Each expert alone" in (run / "expert_check/summary.md").read_text()

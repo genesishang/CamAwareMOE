@@ -202,6 +202,15 @@ def moe_loss(model, images, labels, info, ce, settings="kl", flaw_labels=False, 
     return loss, out, parts
 
 
+def grad_norms(model):
+    """After backward(): the gradient norm of each expert (layer4 + fc) and of the router, (N_EXPERTS + 1,) on the
+    model's device (no sync, so it can be summed every step). An expert no photo of the batch was sent to has 0."""
+    def norm(params):
+        sq = [p.grad.detach().float().pow(2).sum() for p in params if p.grad is not None]
+        return torch.stack(sq).sum().sqrt() if sq else torch.zeros((), device=next(model.parameters()).device)
+    return torch.stack([*(norm(e.parameters()) for e in model.experts), norm(model.router.parameters())])
+
+
 def routing_key(flaw, source):
     """How routing statistics group the training images: the flaw for Tiny and ES photos, 'synthetic' (+ its
     geometric flaw) for the extra sets."""

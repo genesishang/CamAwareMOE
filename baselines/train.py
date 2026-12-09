@@ -46,7 +46,8 @@ with --experiment, exp<experiment>_<model>_s<seed>):
     config.json    the settings used, so the run can be repeated
 MoE runs also log, per epoch in history.json, the loss terms and how the router used the experts (routing): each
 expert's share of the top-2 slots, and per group of training images (flaw, ES capture, synthetic) how often each
-expert was the top choice.
+expert was the top choice; and grad_norm, the mean gradient norm per step of each expert (layer4 + fc) and of the
+router: an expert near 0 is not learning.
 """
 import argparse
 import json
@@ -75,7 +76,7 @@ from .data import (
 )
 from .evaluate import predict, summarize
 from .models import MODELS, build_model, count_parameters
-from .moe import GATES, SETTINGS, RoutingStats, moe_loss
+from .moe import EXPERT_NAMES, GATES, SETTINGS, RoutingStats, grad_norms, moe_loss
 
 
 def es_accuracy(model, loader, device):
@@ -266,7 +267,7 @@ def main(argv=None):
     for epoch in range(1, args.epochs + 1):
         model.train()
         t0, total, correct, loss_sum = time.time(), 0, 0, 0.0
-        routing, terms = RoutingStats(), {}
+        routing, terms, grad_sum = RoutingStats(), {}, None
         for i, (images, labels, info) in enumerate(train_loader, 1):
             images, labels = images.to(device), labels.to(device)
             if is_moe:
@@ -283,6 +284,9 @@ def main(argv=None):
                 loss = loss_fn(scores, labels)
             opt.zero_grad()
             loss.backward()
+            if is_moe:
+                g = grad_norms(model)
+                grad_sum = g if grad_sum is None else grad_sum + g
             opt.step()
             sched.step()
             loss_sum += loss.item() * len(labels)
@@ -298,6 +302,8 @@ def main(argv=None):
         if is_moe:
             row["loss_terms"] = {k: sum(v) / len(v) for k, v in terms.items()}
             row["routing"] = routing.summary()
+            g = (grad_sum / len(train_loader)).tolist()
+            row["grad_norm"] = {n: round(v, 6) for n, v in zip([*EXPERT_NAMES, "router"], g, strict=True)}
         for name, loader in hold_loaders.items():
             row[name] = summarize(predict(model, loader, device))["overall"]
         msg = f"epoch {epoch}: held-out clean {row['holdout_clean']:.1f}%, damaged {row['holdout_damaged']:.1f}%"
