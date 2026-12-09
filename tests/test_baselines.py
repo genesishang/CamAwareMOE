@@ -230,6 +230,34 @@ def test_train_test_and_collect(root):
         ["-", "mobilenet_v3", "tiny+es (manual + auto)", "clean", "fake_gan (6)"]]
     assert table["ES-test manual % (54,000)"].notna().tolist() == [False, False, True, False]
     assert table["VizWiz % (200 classes)"].notna().tolist() == [False, False, True, False]
+    flaws = pd.read_csv(runs / "baseline_results_vizwiz_flaws.csv")   # row 12 was never tested: no line
+    assert flaws[["Experiment", "Mode", "Classes"]].values.tolist() == [
+        ["1a", "-", 55], ["-", "mixed", 55], ["-", "mixed", 200], ["-", "clean", 55]]
+    assert flaws["BLR %"].notna().all() and flaws["DRK %"].isna().all()
+    assert "## VizWiz accuracy per flaw" in (runs / "baseline_results.md").read_text()
+
+
+def test_collect_vizwiz_flaws(tmp_path):
+    """Per-flaw table: mean over seeds, the change from photos flagged none, the flaw that hurts most."""
+    from baselines import collect
+
+    def run(seed, blr, drk):
+        by = {"none": {"accuracy": 40.0, "n_images": 100}, "BLR": {"accuracy": blr, "n_images": 50},
+              "DRK": {"accuracy": drk, "n_images": 20}, "unknown": {"accuracy": 35.0, "n_images": 300}}
+        return {"experiment": "2d", "model": "moe", "train_data": "tiny+es", "mode": "flaws", "extra": "",
+                "seed": seed, "vizwiz": 38.0, "n_vizwiz": 470, "vizwiz_by_flag": by}
+
+    lines, sizes = collect.flaw_table([run(0, 30.0, 36.0), run(1, 32.0, 38.0)])
+    assert len(lines) == 1 and sizes == {"none": 100, "BLR": 50, "DRK": 20, "unknown": 300}
+    line = lines[0]
+    assert line["Classes"] == "55" and line["Seeds"] == "0,1"
+    assert line["BLR %"] == "31.0 ± 1.4 (−9.0)" and line["BLR drop"] == -9.0 and line["DRK drop"] == -3.0
+    assert line["FRM %"] == "" and line["FRM drop"] == ""
+    assert line["Hurts most"] == "BLR blur"
+    md = collect.write_flaws([run(0, 30.0, 36.0)], tmp_path)
+    assert "| 2d | moe |" in "\n".join(md) and "BLR blur 50" in "\n".join(md)
+    assert (tmp_path / "baseline_results_vizwiz_flaws.csv").exists()
+    assert collect.write_flaws([], tmp_path) == [] and not (tmp_path / "baseline_results_vizwiz_flaws.csv").exists()
 
 
 def test_classifier_and_wise_ft(root):

@@ -71,26 +71,8 @@ done
 ### The table, and VizWiz by flaw group, both ways
 
 ```bash
-uv run python -m baselines.collect                             # ES-test auto / manual, VizWiz (55)
-uv run python - <<'EOF'
-import json, re
-import numpy as np
-from baselines.common import runs_dir
-rows = {}
-for d in sorted(runs_dir().glob("exp2[0-3]*_s[0-2]")):
-    row = re.match(r"exp(\w+?)_", d.name).group(1)
-    for tag, key, f in (("55", "vizwiz", "test_summary.json"), ("200", "vizwiz_200", "test_summary_vizwiz200.json")):
-        p = d / f
-        if p.exists():
-            s = json.loads(p.read_text())[key]
-            rows.setdefault((row, tag), []).append({"all": s["overall"] * (100 if s["overall"] <= 1 else 1),
-                                                    **{k: v["accuracy"] for k, v in s["by_flag"].items()}})
-flags = ["all", "none", "DRK", "BRT", "BLR", "FRM", "ROT", "OBS", "unknown"]
-print("| Row | Classes | " + " | ".join(flags) + " |\n|---|---|" + "---:|" * len(flags))
-for (row, tag), v in sorted(rows.items()):
-    print(f"| {row} | {tag} | " + " | ".join(f"{np.mean([x[k] for x in v if k in x]):.1f}" if any(k in x for x in v)
-                                         else "-" for k in flags) + f" |   (seeds: {len(v)})")
-EOF
+uv run python -m baselines.collect     # the table, then "VizWiz accuracy per flaw" (55 and 200 classes):
+                                       # each flaw's accuracy, its change from clean photos, the one that hurts most
 ```
 
 ## 3. How real does each extra set look? (`baselines.set_check`)
