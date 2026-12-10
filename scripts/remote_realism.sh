@@ -6,10 +6,12 @@
 #
 # 1. uv sync --extra calibrate; the data root
 # 2. Genesis's GAN checkpoints (copied to the repo root: cyclegan_v1_last.pt, gan1_v2_last.pt; CYCLEGAN_PT=... /
-#    GAN1_PT=... for others): shows their keys, stops unless they hold "D_B" / "D", and copies them to
-#    <data root>/synthetic/cyclegan_vizwiz_v1/model/last.pt and synthetic/gan_es_v2/model/last.pt. A last.pt already
-#    there is never overwritten: the script stops (same file: carries on), unless REPLACE=1, which first moves the
-#    old one aside to last.pt.bak_<time>.
+#    GAN1_PT=... for others): shows their keys, stops unless they hold "D_B" / "D", and puts them in
+#    <data root>/synthetic/cyclegan_vizwiz_v1/model/last.pt and synthetic/gan_es_v2/model/last.pt. Genesis's training
+#    code keeps its settings in "args", the report reads "train" (train.res): the placed copy gets train = {res:
+#    args.res} added, nothing else changes (the files in the repo root stay as they are), with genesis_checkpoint.json
+#    beside it. A last.pt already there is never overwritten: the script stops (the same checkpoint: carries on),
+#    unless REPLACE=1, which first moves the old one aside to last.pt.bak_<time>. Then checks the report can load both.
 # 3. baselines.collect (the accuracy table), then the quick test (--n 200): stops unless both discriminator AUC
 #    columns have numbers
 # 4. the full report, timed, logged to realism_report.log
@@ -30,45 +32,89 @@ OUT="$DATA/runs/baselines/realism_report"
 echo "data root: $DATA"
 
 step "2. Genesis's GAN checkpoints"
-# The keys as the report loads them (weights_only=True): a file that fails here would give n/a there too.
-uv run python - "$CYCLEGAN_PT" D_B "$GAN1_PT" D <<'EOF'
+REPLACE=${REPLACE:-0} uv run python - "$DATA" "$CYCLEGAN_PT" "$GAN1_PT" <<'EOF'
+import json
+import os
 import sys
+import time
+from pathlib import Path
+
 import torch
-bad = False
-for path, need in zip(sys.argv[1::2], sys.argv[2::2]):
-    ck = torch.load(path, map_location="cpu", weights_only=True)
-    keys = sorted(ck.keys())
-    print(f"{path}\n  keys: {keys}")
-    for k in (need, "train"):
-        if k not in ck:
-            print(f"  MISSING {k!r}")
-            bad = True
+
+data, cyclegan_pt, gan1_pt = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
+# source, the discriminator the report needs, run folder, report key, GAN config
+JOBS = [(cyclegan_pt, "D_B", "cyclegan_vizwiz_v1", "d_b", "configs/generate/cyclegan_vizwiz.yaml"),
+        (gan1_pt, "D", "gan_es_v2", "d_gan1", "configs/generate/gan_es_v2.yaml")]
+
+
+def stop(msg):
+    print(f"STOP: {msg}")
+    sys.exit(1)
+
+
+def same(a, b):
+    """Same checkpoint: the same keys, and every weight equal."""
+    if set(a) != set(b):
+        return False
+    for k in a:
+        if isinstance(a[k], dict) and all(torch.is_tensor(v) for v in a[k].values()):
+            if a[k].keys() != b[k].keys() or not all(torch.equal(a[k][n], b[k][n]) for n in a[k]):
+                return False
+        elif a[k] != b[k]:
+            return False
+    return True
+
+
+# Check both before placing either. Loaded as the report loads them (weights_only=True).
+ready = []
+for src, need, run, key, config in JOBS:
+    ck = torch.load(src, map_location="cpu", weights_only=True)
+    print(f"{src}\n  keys: {sorted(ck)}")
+    if need not in ck:
+        stop(f"{src} has no {need!r}")
     if "train" in ck:
-        print(f"  train res: {ck['train'].get('res')}")
-sys.exit(1 if bad else 0)
+        print(f"  train res: {ck['train'].get('res')} (as our GAN code saves it: copied as it is)")
+        added = None
+    elif isinstance(ck.get("args"), dict) and "res" in ck["args"]:
+        # Genesis's training code keeps its settings in "args"; the report reads train.res. Only that is added.
+        added = {"res": int(ck["args"]["res"])}
+        ck["train"] = added
+        print(f"  no 'train': adding train = {added} from args.res; nothing else changes")
+    else:
+        stop(f"{src} has neither 'train' nor args.res: the report can't tell its image size")
+    ready.append((src, ck, added, data / "synthetic" / run / "model" / "last.pt", key, config))
+
+for src, ck, added, dst, key, config in ready:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if dst.exists():
+        if same(torch.load(dst, map_location="cpu", weights_only=True), ck):
+            print(f"{dst}: already this checkpoint")
+            continue
+        if os.environ.get("REPLACE") != "1":
+            st = dst.stat()
+            print(f"{dst}: {st.st_size:,} bytes, {time.strftime('%F %T', time.localtime(st.st_mtime))}")
+            stop(f"{dst} is already there and is a different checkpoint. Not overwritten. Rerun with REPLACE=1 "
+                 "to move it aside (to last.pt.bak_<time>) and put Genesis's there.")
+        bak = dst.with_name(f"last.pt.bak_{time.strftime('%Y%m%d_%H%M%S')}")
+        dst.rename(bak)
+        print(f"moved the old {dst} aside to {bak.name}")
+    tmp = dst.with_name("last.pt.tmp")
+    torch.save(ck, tmp)
+    tmp.rename(dst)
+    note = dst.with_name("genesis_checkpoint.json")   # not train_done.json: generate / train would take it as ours
+    note.write_text(json.dumps({"source": str(src), "placed": time.strftime("%F %T"), "added_keys": {"train": added}
+                                if added else {}, "why": "Genesis's GAN checkpoint, for baselines.realism_report's "
+                                "discriminator AUC"}, indent=2) + "\n")
+    print(f"{src} -> {dst}" + (f" (train = {added} added)" if added else ""))
+
+# As the report will load them: a string here is the n/a the report would print.
+from baselines.realism_report import load_discriminator
+for *_, key, config in ready:
+    d = load_discriminator(key, config, "cpu")
+    if isinstance(d, str):
+        stop(f"the report can't load {key}: {d}")
+    print(f"{key}: the report loads it (res {d['res']}, {d['path']})")
 EOF
-place() {  # source, run folder: copy source to <data root>/synthetic/<run>/model/last.pt, never over another file
-    local src="$1" dst="$DATA/synthetic/$2/model/last.pt"
-    mkdir -p "$(dirname "$dst")"
-    if [ -e "$dst" ]; then
-        if cmp -s "$src" "$dst"; then
-            echo "$dst: already this file"
-            return
-        fi
-        if [ "${REPLACE:-0}" != 1 ]; then
-            ls -la "$dst"
-            echo "STOP: $dst is already there and is a different file. Not overwritten."
-            echo "Rerun with REPLACE=1 to move it aside (to last.pt.bak_<time>) and put $src there."
-            exit 1
-        fi
-        mv -n "$dst" "$dst.bak_$(date +%Y%m%d_%H%M%S)"
-        echo "moved the old $dst aside"
-    fi
-    cp -n "$src" "$dst"
-    echo "$src -> $dst"
-}
-place "$CYCLEGAN_PT" cyclegan_vizwiz_v1
-place "$GAN1_PT" gan_es_v2
 
 step "3. baselines.collect"
 uv run python -m baselines.collect
