@@ -32,89 +32,9 @@ OUT="$DATA/runs/baselines/realism_report"
 echo "data root: $DATA"
 
 step "2. Genesis's GAN checkpoints"
-REPLACE=${REPLACE:-0} uv run python - "$DATA" "$CYCLEGAN_PT" "$GAN1_PT" <<'EOF'
-import json
-import os
-import sys
-import time
-from pathlib import Path
-
-import torch
-
-data, cyclegan_pt, gan1_pt = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
-# source, the discriminator the report needs, run folder, report key, GAN config
-JOBS = [(cyclegan_pt, "D_B", "cyclegan_vizwiz_v1", "d_b", "configs/generate/cyclegan_vizwiz.yaml"),
-        (gan1_pt, "D", "gan_es_v2", "d_gan1", "configs/generate/gan_es_v2.yaml")]
-
-
-def stop(msg):
-    print(f"STOP: {msg}")
-    sys.exit(1)
-
-
-def same(a, b):
-    """Same checkpoint: the same keys, and every weight equal."""
-    if set(a) != set(b):
-        return False
-    for k in a:
-        if isinstance(a[k], dict) and all(torch.is_tensor(v) for v in a[k].values()):
-            if a[k].keys() != b[k].keys() or not all(torch.equal(a[k][n], b[k][n]) for n in a[k]):
-                return False
-        elif a[k] != b[k]:
-            return False
-    return True
-
-
-# Check both before placing either. Loaded as the report loads them (weights_only=True).
-ready = []
-for src, need, run, key, config in JOBS:
-    ck = torch.load(src, map_location="cpu", weights_only=True)
-    print(f"{src}\n  keys: {sorted(ck)}")
-    if need not in ck:
-        stop(f"{src} has no {need!r}")
-    if "train" in ck:
-        print(f"  train res: {ck['train'].get('res')} (as our GAN code saves it: copied as it is)")
-        added = None
-    elif isinstance(ck.get("args"), dict) and "res" in ck["args"]:
-        # Genesis's training code keeps its settings in "args"; the report reads train.res. Only that is added.
-        added = {"res": int(ck["args"]["res"])}
-        ck["train"] = added
-        print(f"  no 'train': adding train = {added} from args.res; nothing else changes")
-    else:
-        stop(f"{src} has neither 'train' nor args.res: the report can't tell its image size")
-    ready.append((src, ck, added, data / "synthetic" / run / "model" / "last.pt", key, config))
-
-for src, ck, added, dst, key, config in ready:
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    if dst.exists():
-        if same(torch.load(dst, map_location="cpu", weights_only=True), ck):
-            print(f"{dst}: already this checkpoint")
-            continue
-        if os.environ.get("REPLACE") != "1":
-            st = dst.stat()
-            print(f"{dst}: {st.st_size:,} bytes, {time.strftime('%F %T', time.localtime(st.st_mtime))}")
-            stop(f"{dst} is already there and is a different checkpoint. Not overwritten. Rerun with REPLACE=1 "
-                 "to move it aside (to last.pt.bak_<time>) and put Genesis's there.")
-        bak = dst.with_name(f"last.pt.bak_{time.strftime('%Y%m%d_%H%M%S')}")
-        dst.rename(bak)
-        print(f"moved the old {dst} aside to {bak.name}")
-    tmp = dst.with_name("last.pt.tmp")
-    torch.save(ck, tmp)
-    tmp.rename(dst)
-    note = dst.with_name("genesis_checkpoint.json")   # not train_done.json: generate / train would take it as ours
-    note.write_text(json.dumps({"source": str(src), "placed": time.strftime("%F %T"), "added_keys": {"train": added}
-                                if added else {}, "why": "Genesis's GAN checkpoint, for baselines.realism_report's "
-                                "discriminator AUC"}, indent=2) + "\n")
-    print(f"{src} -> {dst}" + (f" (train = {added} added)" if added else ""))
-
-# As the report will load them: a string here is the n/a the report would print.
-from baselines.realism_report import load_discriminator
-for *_, key, config in ready:
-    d = load_discriminator(key, config, "cpu")
-    if isinstance(d, str):
-        stop(f"the report can't load {key}: {d}")
-    print(f"{key}: the report loads it (res {d['res']}, {d['path']})")
-EOF
+REPLACE_FLAG=()
+[ "${REPLACE:-0}" = 1 ] && REPLACE_FLAG=(--replace)
+uv run python scripts/place_genesis_gan.py ${REPLACE_FLAG[@]+"${REPLACE_FLAG[@]}"} cyclegan="$CYCLEGAN_PT" gan1="$GAN1_PT"
 
 step "3. baselines.collect"
 uv run python -m baselines.collect
