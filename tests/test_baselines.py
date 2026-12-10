@@ -214,7 +214,8 @@ def test_train_test_and_collect(root):
     assert manual["es_test_manual"]["n_images"] == 6 and set(manual["es_tune"]["by_capture"]) == {"auto", "manual"}
     test.main(["--checkpoint", str(plain / "best.pt"), "--tests", "vizwiz200", "--tag", "vizwiz200",
                "--img-size", "32", "--workers", "0", "--device", "cpu"])
-    all200 = json.loads((plain / "test_summary_vizwiz200.json").read_text())["vizwiz_200"]  # the alias is saved under the canonical name
+    # the alias is saved under the canonical name
+    all200 = json.loads((plain / "test_summary_vizwiz200.json").read_text())["vizwiz_200"]
     assert all200["n_images"] == 3 and all200["n_classes"] == 200
     assert set(all200["by_flag"]) == {"BLR", "none", "unknown"}
 
@@ -656,7 +657,8 @@ def test_progress_table_matches_the_plan():
     assert by["10d"].extra == [f"synthetic/{DIFF_SETS[0]}"] and by["11"].mode == "augmix" and by["2a"].mode == "mixed"
     assert by["3d"].model == "moe" and by["3d"].extra == by["3a"].extra and by["3d"].moe == {}
     assert by["16d"].seeds == (0, 1, 2) and by["16d"].wave == 2 and by["16d"].mode == "clean"
-    assert by["20d"].model == "moe" and by["20d"].seeds == (0, 1, 2) and by["20d"].wave == 2 and by["20d"].mode == "clean"
+    assert by["20d"].model == "moe" and by["20d"].seeds == (0, 1, 2)
+    assert by["20d"].wave == 2 and by["20d"].mode == "clean"
     assert by["20d"].extra == by["20a"].extra == ["synthetic/systematic_mixed/index_train.csv"]
     assert by["21d"].model == "moe" and by["21d"].seeds == (0, 1, 2)
     assert by["21b"].wave == 2 and by["21c"].mode == "clean"
@@ -1805,6 +1807,231 @@ def test_fid_all(root, monkeypatch):
     split.to_csv(root / "baselines/index" / SPLIT_CSV, index=False)
     with pytest.raises((AssertionError, fid_all.Leak)):
         fid_all.vizwiz_val_paths()
+
+
+class _FakeClip:
+    """CLIP's interface (preprocess, model.encode_image) with a small fixed feature: colour means of a 4x4 grid."""
+
+    def __init__(self):
+        import torch
+        from torchvision import transforms
+        self.preprocess = transforms.ToTensor()
+
+        class Model(torch.nn.Module):
+            def encode_image(self, x):
+                return torch.nn.functional.adaptive_avg_pool2d(x, 4).flatten(1)
+        self.model = Model()
+
+
+def _fake_models(monkeypatch):
+    import torch
+
+    from baselines import realism_report as rr
+
+    class Pool(torch.nn.Module):          # 12 features: the mean colour of each image quarter
+        def forward(self, x):
+            return [torch.nn.functional.adaptive_avg_pool2d(x, 2)]
+
+    class Object(torch.nn.Module):        # 200 scores from the mean colour: a fixed, untrained "classifier"
+        def __init__(self):
+            super().__init__()
+            torch.manual_seed(0)
+            self.fc = torch.nn.Linear(3, 200)
+
+        def forward(self, x):
+            return self.fc(x.mean((2, 3)))
+    monkeypatch.setattr(rr, "inception", lambda device: Pool())
+    monkeypatch.setattr(rr, "clip_model", lambda device: _FakeClip())
+    monkeypatch.setattr(rr, "object_model", lambda device: Object().eval())
+
+
+def _fake_gans(root, res=32):
+    """Two GAN configs whose model/last.pt hold a randomly initialised D_B (ImageDiscriminator) and GAN 1 D
+    (PatchDiscriminator), saved as generation.gan.train saves them. Returns (cyclegan config, gan_es config)."""
+    import torch
+    import yaml
+
+    from generation.gan.models import ImageDiscriminator, PatchDiscriminator
+    from generation.gan.settings import COND_DIM
+    torch.manual_seed(0)
+    out = []
+    for name, mode, ck in (("cyc", "cyclegan", {"D_B": ImageDiscriminator().state_dict()}),
+                           ("es", "gan_es", {"D": PatchDiscriminator(meta_dim=COND_DIM).state_dict(),
+                                             "cond_dim": COND_DIM})):
+        (root / f"gans/{name}/model").mkdir(parents=True)
+        torch.save({**ck, "train": {"res": res}}, root / f"gans/{name}/model/last.pt")
+        cfg = root / f"{name}.yaml"
+        cfg.write_text(yaml.safe_dump({"mode": mode, "output_dir": f"gans/{name}", "seed": 0}))
+        out.append(str(cfg))
+    return out
+
+
+def test_realism_report(root, monkeypatch):
+    """realism_report end to end on the fake root with small fixed models and random discriminators: every file is
+    written, a set made of the VizWiz val photos themselves has FID ~0 and discriminator AUC exactly 0.5 against them,
+    GAN 1's discriminator judges only the camera-style set (vs ES), the measured VizWiz reference is exactly the val
+    split (never a test or fit photo), a missing checkpoint skips its metric without stopping the run."""
+    from baselines import realism_report as rr
+    from baselines.flaw_split import SPLIT_CSV
+    from generation.gan.settings import grid
+    _fake_models(monkeypatch)
+    cyc, gan_es = _fake_gans(root)
+    test_names = list(pd.read_csv(root / "baselines/index/vizwiz_test.csv").name)
+    rows = [{"name": n, "split": "test", "flags": "unknown"} for n in test_names]
+    for split, k0 in (("fit", 1000), ("val", 2000)):
+        for k in range(k0, k0 + 30):
+            name = f"VizWiz_train_{k:08d}.jpg"
+            img(root / "vizwiz/images/train" / name, 300 + k)
+            rows.append({"name": name, "split": split, "flags": ["none", "BLR", "BLR|FRM"][k % 3]})
+    split = pd.DataFrame(rows).assign(hamming=-1, nearest_test="", flat=False)
+    split.to_csv(root / "baselines/index" / SPLIT_CSV, index=False)
+    val = sorted(r["name"] for r in rows if r["split"] == "val")
+    (root / "synthetic/same").mkdir(parents=True)
+    pd.DataFrame({"path": [f"vizwiz/images/train/{n}" for n in val], "label": 0}).to_csv(
+        root / "synthetic/same/index_train.csv", index=False)
+    tiny = pd.read_csv(root / "baselines/index/tiny_imagenet.csv").query("role == 'train'")
+    flaws = ["clean", "blur", "camera", "blur+framing"]
+    (root / "synthetic/hand").mkdir(parents=True)
+    tiny.assign(flaw=[flaws[i % 4] for i in range(len(tiny))])[["path", "label", "flaw"]].to_csv(
+        root / "synthetic/hand/index_train.csv", index=False)
+    g, cam_rows = grid(), []                        # a camera-style set: <tiny stem>_v0.jpg + its camera
+    for i, r in enumerate(tiny.head(24).itertuples()):
+        stem = r.path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+        img(root / f"synthetic/gan/images/{r.wnid}/{stem}_v0.jpg", 900 + i, size=64)
+        manual = i % 2 == 0
+        cam_rows.append({"path": f"synthetic/gan/images/{r.wnid}/{stem}_v0.jpg", "wnid": r.wnid, "label": r.label,
+                         "role": "train", "source": "gan_es", "has_settings": manual,
+                         "capture": "manual" if manual else "auto", "light": ["l1", "l5"][i // 2 % 2],
+                         "iso": g["iso"][0] if manual else "", "shutter": g["shutter_s"][1] if manual else "",
+                         "aperture": g["aperture"][2] if manual else ""})
+    pd.DataFrame(cam_rows).to_csv(root / "synthetic/gan/index_train.csv", index=False)
+    pd.DataFrame([{"Experiment": "14a", "Model": "resnet50", "ES-test auto % (10,000)": "40.0 ± 1.0",
+                   "VizWiz % (55 classes)": "30.0 ± 2.0"},
+                  {"Experiment": "22a", "Model": "resnet50", "ES-test auto % (10,000)": "41.5",
+                   "VizWiz % (55 classes)": "33.5 ± 0.5"}]).to_csv(root / "results.csv", index=False)
+    out = root / "report"
+    rr.main(["--sets", "same=synthetic/same/index_train.csv", "hand_v3=synthetic/hand/index_train.csv",
+             "gan_es_p0=synthetic/gan/index_train.csv", "--out", str(out), "--workers", "0", "--kid-subsets", "5",
+             "--device", "cpu", "--min-real", "5", "--fid-min", "5", "--results", str(root / "results.csv"),
+             "--cyclegan-config", cyc, "--gan-es-config", gan_es])
+    for f in ["README.md", "report.md", "metrics.csv", "metrics.json", "per_set/same/same.md",
+              "per_set/hand_v3/hand_v3.json", "per_set/clean_tiny/clean_tiny.md",
+              *[f"figures/{n}.png" for n in ("distances", "discriminator", "precision_recall",
+                                              "realism_vs_accuracy", "examples")]]:
+        assert (out / f).exists(), f
+    assert not (out / "figures/probes.png").exists()
+    rep = json.loads((out / "metrics.json").read_text())
+    r = rep["results"]
+    assert list(r) == ["clean_tiny", "same", "hand_v3", "gan_es_p0"]
+    assert rep["reference_n"]["vizwiz"] == 30 and rep["reference_n"]["es"] > 0
+    assert rep["discriminators"] == {"d_b": str(root / "gans/cyc/model/last.pt"),
+                                     "d_gan1": str(root / "gans/es/model/last.pt")}
+    assert abs(r["same"]["refs"]["vizwiz"]["fid"]) < 1e-6 < r["clean_tiny"]["refs"]["vizwiz"]["fid"]
+    assert r["clean_tiny"]["refs"]["vizwiz"]["fid_gap"] == 0 and r["same"]["refs"]["vizwiz"]["fid_gap"] > 0.99
+    assert r["hand_v3"]["style"] == "BLV-style" and r["same"]["style"] == "other"
+    assert r["gan_es_p0"]["style"] == "camera-style"
+    # D_B: every set, both references; the val photos against themselves: exactly 0.5
+    same = r["same"]["refs"]["vizwiz"]
+    assert same["d_b_auc"] == 0.5 and same["d_b_auc_dist"] == 0 and same["n_d_b"] == 30
+    for name in r:
+        for ref in ("vizwiz", "es"):
+            m = r[name]["refs"][ref]
+            assert 0 <= m["d_b_auc"] <= 1 and m["d_b_auc_dist"] == pytest.approx(abs(m["d_b_auc"] - 0.5))
+    # GAN 1: only the camera-style set, only against ES (VizWiz photos have no clean original or settings)
+    g1 = r["gan_es_p0"]["refs"]
+    assert 0 <= g1["es"]["d_gan1_auc"] <= 1 and g1["es"]["n_d_gan1"] == 24
+    assert g1["vizwiz"]["d_gan1_auc"] is None and "no clean source/settings" in g1["vizwiz"]["d_gan1_note"]
+    for name in ("clean_tiny", "same", "hand_v3"):
+        for ref in ("vizwiz", "es"):
+            assert r[name]["refs"][ref]["d_gan1_auc"] is None
+            assert r[name]["refs"][ref]["d_gan1_note"] == rr.NO_CAMERA
+    assert not any("cnn" in k or "clip_auc" in k for k in same)
+    ref = np.load(out / "features/ref_vizwiz_64.npz")["paths"]
+    assert sorted(p.rsplit("/", 1)[-1] for p in ref) == val                   # never a test or fit photo
+    pf = r["hand_v3"]["per_flaw"]
+    assert pf["blur"]["n_set"] == sum(i % 4 == 1 for i in range(len(tiny)))
+    assert pf["blur"]["n_real"] == 20                                         # BLR and BLR|FRM photos
+    assert pf["two flaws"]["n_real"] == 10 and pf["clean"]["n_real"] == 10
+    assert pf["dark"]["na"] and pf["camera"]["n_real"] == rep["reference_n"]["es"]
+    lines = {ln["row"]: ln for ln in rep["realism_vs_accuracy"]}
+    assert lines["14a"]["vizwiz"] == 30.0 and lines["14a"]["vizwiz_std"] == 2.0
+    assert lines["22a"]["es_test_auto"] == 41.5 and lines["22a"]["es_test_auto_std"] is None
+    assert lines["22a"]["distances"]["vizwiz"]["clip_kid"] == r["hand_v3"]["refs"]["vizwiz"]["clip_kid"]
+    assert "15a" in lines and lines["15a"]["vizwiz"] is None and "together" in lines["15a"]["extra"]
+    csv = pd.read_csv(out / "metrics.csv")
+    assert len(csv) == 8 and set(csv.reference) == {"vizwiz", "es"}
+    assert {"d_b_auc", "d_b_auc_dist", "d_gan1_auc", "kid", "clip_kid", "object_kept"} <= set(csv.columns)
+    assert not any("cnn" in c or "clip_auc" in c or "probe" in c for c in csv.columns)
+    hv = csv[(csv.set == "hand_v3") & (csv.reference == "vizwiz")].iloc[0]
+    assert hv.train_row == "22a" and hv.vizwiz_acc == 33.5
+    md = (out / "report.md").read_text()
+    assert "## Against VizWiz val (30 photos)" in md and "| 22a | hand-coded v3 | hand_v3 |" in md
+    assert "Discriminator AUC, D_B (distance from 0.5)" in md and "| same | 30 | 0.0 |" in md
+    assert "| 0.500 (0.000) | n/a (no clean source/settings) |" in md
+    assert "### hand_v3" in md and "| **BLV-style** |" in md and "biased upward" in md
+    assert "KID x1000" not in md and "Object kept" not in md and "CNN" not in md
+    readme = (out / "README.md").read_text()
+    assert "git " in readme and "Nothing skipped." in readme and "trained to fool D_B" in readme
+    assert "probe" not in readme.lower() and "scikit" not in readme
+
+    quick = ["--out", str(root / "r2"), "--workers", "0", "--kid-subsets", "5", "--device", "cpu",
+             "--no-clean-tiny", "--sets", "same=synthetic/same/index_train.csv", "gone=synthetic/gone/index_train.csv",
+             "--cyclegan-config", cyc, "--gan-es-config", gan_es]
+    with pytest.raises(SystemExit) as e:                               # a missing set stops it before the start
+        rr.main(quick)
+    assert "gone" in str(e.value.code) and "--skip-missing" in str(e.value.code)
+    assert not (root / "r2/features").exists()
+    (root / "gans/cyc/model/last.pt").unlink()                         # a missing checkpoint skips only D_B
+    rr.main(quick + ["--skip-missing"])
+    rep2 = json.loads((root / "r2/metrics.json").read_text())
+    assert list(rep2["results"]) == ["same"]
+    m = rep2["results"]["same"]["refs"]["vizwiz"]
+    assert m["d_b_auc"] is None and m["d_b_note"].startswith("n/a (no checkpoint at")
+    assert m["fid"] is not None and m["precision"] is not None
+    assert "- gone (synthetic/gone/index_train.csv):" in (root / "r2/README.md").read_text()
+    assert "n/a (no checkpoint at" in (root / "r2/report.md").read_text()
+    split.loc[split.name == test_names[0], "split"] = "val"           # a test photo in val is refused
+    split.to_csv(root / "baselines/index" / SPLIT_CSV, index=False)
+    with pytest.raises((AssertionError, rr.Leak)):
+        rr.main(["--sets", "same=synthetic/same/index_train.csv", "--out", str(out), "--workers", "0",
+                 "--device", "cpu", "--no-clean-tiny"])
+
+
+def test_realism_distances_and_discriminator_auc(tmp_path):
+    """A set against itself: FID ~0 and KID ~0 (far below a shifted set). Discriminator AUC: real photos = 1, so
+    a discriminator that scores real higher gets 1.0; ties give 0.5. A bad config or checkpoint is n/a, not a crash.
+    The discriminator inputs are [-1, 1] at the training res, as generation.gan.train saw them."""
+    import torch
+
+    from baselines.realism_report import DiscInputs, disc_auc, distances, load_discriminator, parse_mean_std
+    rng = np.random.default_rng(0)
+    a = rng.normal(size=(2000, 16))
+    b = rng.normal(0.5, 1, size=(2000, 16))
+    args = argparse.Namespace(seed=0, kid_subsets=20)
+    same = distances({"inception": a, "clip": a}, {"inception": a, "clip": a}, args)
+    other = distances({"inception": a, "clip": a}, {"inception": b, "clip": b}, args)
+    assert abs(same["fid"]) < 1e-6 and abs(same["kid"]) < 0.05 * other["kid"]
+    assert abs(same["clip_kid"]) < 0.05 * other["clip_kid"]
+    assert disc_auc(np.array([2.0, 3.0]), np.array([0.0, 1.0])) == (1.0, 0.5)
+    assert disc_auc(np.array([0.0, 1.0]), np.array([2.0, 3.0])) == (0.0, 0.5)
+    assert disc_auc(np.ones(5), np.ones(7)) == (0.5, 0.0)
+    assert disc_auc(np.ones(5), np.zeros(0)) == (None, None)
+    assert parse_mean_std("45.2 ± 1.1") == (45.2, 1.1) and parse_mean_std("") == (None, None)
+
+    (tmp_path / "bad.yaml").write_text("mode: gan_es\noutput_dir: " + str(tmp_path / "nowhere") + "\n")
+    assert load_discriminator("d_b", str(tmp_path / "bad.yaml"), "cpu").startswith("n/a (")    # wrong mode
+    assert "no checkpoint" in load_discriminator("d_gan1", str(tmp_path / "bad.yaml"), "cpu")
+    (tmp_path / "nowhere/model").mkdir(parents=True)
+    torch.save({"G": {}, "train": {"res": 32}}, tmp_path / "nowhere/model/last.pt")             # no "D" in it
+    assert load_discriminator("d_gan1", str(tmp_path / "bad.yaml"), "cpu").startswith("n/a (could not load D")
+    assert load_discriminator("d_b", str(tmp_path / "gone.yaml"), "cpu").startswith("n/a (config")
+
+    img(tmp_path / "photo.jpg", 1, size=80)
+    x = DiscInputs([str(tmp_path / "photo.jpg")], 32)[0]
+    assert x.shape == (3, 32, 32) and x.min() >= -1 and x.max() <= 1 and x.min() < -0.5
+    cam = {"mode": "auto_exposure", "light": "l5", "iso": None, "shutter_s": None, "aperture": None}
+    im, clean, cond = DiscInputs([(str(tmp_path / "photo.jpg"), str(tmp_path / "photo.jpg"), cam)], 32)[0]
+    assert im.shape == clean.shape == (3, 32, 32) and cond.tolist() == [0, 0, 0, 0, -1, 1]
 
 
 def test_gradcam_maps_and_run(root):
