@@ -13,7 +13,7 @@ real photos, dropped ResNet-50 top-5 on the pasted objects from 62% to under 10%
 ```bash
 git fetch origin && git checkout flaw-check && git pull       # once the branch is pushed
 # or, from the laptop:  scripts/sync_to_remote.sh <user> <host>
-uv sync --extra calibrate                                      # pytorch-fid; open-clip-torch for set_check
+uv sync --extra calibrate                                      # pytorch-fid, scikit-learn; open-clip-torch
 ```
 
 The flaw checks need the VizWiz split file. Make it once on the server (it needs every VizWiz-Classification photo for
@@ -130,3 +130,27 @@ uv run python -m baselines.set_check --split test --final --n 1000 --sets <the s
 ```
 
 Don't rerun it to compare or choose anything; `--ref es` has no test variant (the ES test scenes stay for accuracy).
+
+## 4. Realism and usefulness of every set, in one folder for the report (`baselines.realism_report`)
+
+After rows 14-16 and 19-22 are collected (`uv run python -m baselines.collect`, so `baseline_results.csv` has their
+accuracy; without it the accuracy columns are n/a and everything else is still measured):
+
+```bash
+uv run python -m baselines.realism_report --workers 16
+```
+
+Every default set that exists (clean_tiny, hand_v1-v3, gan_es_p0/p1, cyclegan_vizwiz_p2, diff_es_p0/p1, diff_vizwiz_p2),
+all their images, against VizWiz val and the measured half of the ES tune scenes (never a test photo): FID, KID,
+CLIP-KID and gap closed, precision / recall, CNN and CLIP real-vs-fake probes (3 seeds), brightness / sharpness, object
+kept (pretrained ResNet-50), realism vs accuracy, and per flaw for the hand-coded sets. Everything goes to
+`<data root>/runs/baselines/realism_report/` (README.md says how to read it; report.md has the tables; figures/;
+features/ caches the features, so a rerun only measures). `--n 200` for a quick check; `--sets name=<index_train.csv>`
+for other sets.
+
+Before measuring anything it checks every set's images and both references (VizWiz val / fit, the ES tune scenes) and
+stops with a list of what is missing. To measure what is there and skip the rest (README.md lists the skipped ones):
+
+```bash
+uv run python -m baselines.realism_report --workers 16 --skip-missing
+```

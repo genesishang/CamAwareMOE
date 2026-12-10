@@ -26,8 +26,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# python -m baselines.calibrate: LPIPS and FID of the camera simulation against real photos
-calibrate = ["lpips>=0.1.4", "pytorch-fid>=0.3"]
+# python -m baselines.calibrate: LPIPS and FID of the camera simulation against real photos;
+# baselines.realism_report: also scikit-learn (the CLIP real-vs-fake probe)
+calibrate = ["lpips>=0.1.4", "pytorch-fid>=0.3", "scikit-learn>=1.5"]
 # scripts/download_imagenet_es_256.py and scripts/download_vizwiz_cls.py: files out of remote zips
 downloads = ["remotezip>=0.12", "requests>=2.32"]
 

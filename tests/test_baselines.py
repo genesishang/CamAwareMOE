@@ -1200,3 +1200,143 @@ def test_fid_all(root, monkeypatch):
     split.to_csv(root / "baselines/index" / SPLIT_CSV, index=False)
     with pytest.raises((AssertionError, fid_all.Leak)):
         fid_all.vizwiz_val_paths()
+
+
+class _FakeClip:
+    """CLIP's interface (preprocess, model.encode_image) with a small fixed feature: colour means of a 4x4 grid."""
+
+    def __init__(self):
+        import torch
+        from torchvision import transforms
+        self.preprocess = transforms.ToTensor()
+
+        class Model(torch.nn.Module):
+            def encode_image(self, x):
+                return torch.nn.functional.adaptive_avg_pool2d(x, 4).flatten(1)
+        self.model = Model()
+
+
+def _fake_models(monkeypatch):
+    import torch
+
+    from baselines import realism_report as rr
+
+    class Pool(torch.nn.Module):          # 12 features: the mean colour of each image quarter
+        def forward(self, x):
+            return [torch.nn.functional.adaptive_avg_pool2d(x, 2)]
+
+    class Object(torch.nn.Module):        # 200 scores from the mean colour: a fixed, untrained "classifier"
+        def __init__(self):
+            super().__init__()
+            torch.manual_seed(0)
+            self.fc = torch.nn.Linear(3, 200)
+
+        def forward(self, x):
+            return self.fc(x.mean((2, 3)))
+    monkeypatch.setattr(rr, "inception", lambda device: Pool())
+    monkeypatch.setattr(rr, "clip_model", lambda device: _FakeClip())
+    monkeypatch.setattr(rr, "object_model", lambda device: Object().eval())
+
+
+def test_realism_report(root, monkeypatch):
+    """realism_report end to end on the fake root with small fixed models: every file is written, a set made of the
+    VizWiz val photos themselves has FID ~0 against them, the measured VizWiz reference is exactly the val split
+    (never a test or fit photo), the per-flaw table and the realism-vs-accuracy table are filled."""
+    pytest.importorskip("sklearn")
+    from baselines import realism_report as rr
+    from baselines.flaw_split import SPLIT_CSV
+    _fake_models(monkeypatch)
+    test_names = list(pd.read_csv(root / "baselines/index/vizwiz_test.csv").name)
+    rows = [{"name": n, "split": "test", "flags": "unknown"} for n in test_names]
+    for split, k0 in (("fit", 1000), ("val", 2000)):
+        for k in range(k0, k0 + 30):
+            name = f"VizWiz_train_{k:08d}.jpg"
+            img(root / "vizwiz/images/train" / name, 300 + k)
+            rows.append({"name": name, "split": split, "flags": ["none", "BLR", "BLR|FRM"][k % 3]})
+    split = pd.DataFrame(rows).assign(hamming=-1, nearest_test="", flat=False)
+    split.to_csv(root / "baselines/index" / SPLIT_CSV, index=False)
+    val = sorted(r["name"] for r in rows if r["split"] == "val")
+    (root / "synthetic/same").mkdir(parents=True)
+    pd.DataFrame({"path": [f"vizwiz/images/train/{n}" for n in val], "label": 0}).to_csv(
+        root / "synthetic/same/index_train.csv", index=False)
+    tiny = pd.read_csv(root / "baselines/index/tiny_imagenet.csv").query("role == 'train'")
+    flaws = ["clean", "blur", "camera", "blur+framing"]
+    (root / "synthetic/hand").mkdir(parents=True)
+    tiny.assign(flaw=[flaws[i % 4] for i in range(len(tiny))])[["path", "label", "flaw"]].to_csv(
+        root / "synthetic/hand/index_train.csv", index=False)
+    pd.DataFrame([{"Experiment": "14a", "Model": "resnet50", "ES-test auto % (10,000)": "40.0 ± 1.0",
+                   "VizWiz % (55 classes)": "30.0 ± 2.0"},
+                  {"Experiment": "22a", "Model": "resnet50", "ES-test auto % (10,000)": "41.5",
+                   "VizWiz % (55 classes)": "33.5 ± 0.5"}]).to_csv(root / "results.csv", index=False)
+    out = root / "report"
+    rr.main(["--sets", "same=synthetic/same/index_train.csv", "hand_v3=synthetic/hand/index_train.csv",
+             "--out", str(out), "--workers", "0", "--kid-subsets", "5", "--device", "cpu", "--epochs", "1",
+             "--probe-seeds", "2", "--min-real", "5", "--fid-min", "5", "--results", str(root / "results.csv")])
+    for f in ["README.md", "report.md", "metrics.csv", "metrics.json", "per_set/same/same.md",
+              "per_set/hand_v3/hand_v3.json", "per_set/clean_tiny/clean_tiny.md",
+              *[f"figures/{n}.png" for n in ("distances", "probes", "precision_recall", "object_kept",
+                                              "realism_vs_accuracy", "examples")]]:
+        assert (out / f).exists(), f
+    rep = json.loads((out / "metrics.json").read_text())
+    r = rep["results"]
+    assert list(r) == ["clean_tiny", "same", "hand_v3"]
+    assert rep["reference_n"]["vizwiz"] == 30 and rep["reference_n"]["es"] > 0
+    assert abs(r["same"]["refs"]["vizwiz"]["fid"]) < 1e-6 < r["clean_tiny"]["refs"]["vizwiz"]["fid"]
+    assert r["clean_tiny"]["refs"]["vizwiz"]["fid_gap"] == 0 and r["same"]["refs"]["vizwiz"]["fid_gap"] > 0.99
+    assert r["hand_v3"]["style"] == "BLV-style" and r["same"]["style"] == "other"
+    assert len(r["same"]["refs"]["vizwiz"]["cnn_auc_seeds"]) == 2
+    assert 0 <= r["same"]["refs"]["es"]["clip_auc"] <= 1 and r["clean_tiny"]["object_kept"] is not None
+    ref = np.load(out / "features/ref_vizwiz_64.npz")["paths"]
+    assert sorted(p.rsplit("/", 1)[-1] for p in ref) == val                   # never a test or fit photo
+    pf = r["hand_v3"]["per_flaw"]
+    assert pf["blur"]["n_set"] == sum(i % 4 == 1 for i in range(len(tiny)))
+    assert pf["blur"]["n_real"] == 20                                         # BLR and BLR|FRM photos
+    assert pf["two flaws"]["n_real"] == 10 and pf["clean"]["n_real"] == 10
+    assert pf["dark"]["na"] and pf["camera"]["n_real"] == rep["reference_n"]["es"]
+    lines = {ln["row"]: ln for ln in rep["realism_vs_accuracy"]}
+    assert lines["14a"]["vizwiz"] == 30.0 and lines["14a"]["vizwiz_std"] == 2.0
+    assert lines["22a"]["es_test_auto"] == 41.5 and lines["22a"]["es_test_auto_std"] is None
+    assert lines["22a"]["distances"]["vizwiz"]["clip_kid"] == r["hand_v3"]["refs"]["vizwiz"]["clip_kid"]
+    assert "15a" in lines and lines["15a"]["vizwiz"] is None and "together" in lines["15a"]["extra"]
+    csv = pd.read_csv(out / "metrics.csv")
+    assert len(csv) == 6 and set(csv.reference) == {"vizwiz", "es"}
+    hv = csv[(csv.set == "hand_v3") & (csv.reference == "vizwiz")].iloc[0]
+    assert hv.train_row == "22a" and hv.vizwiz_acc == 33.5
+    md = (out / "report.md").read_text()
+    assert "## Against VizWiz val (30 photos)" in md and "| 22a | hand-coded v3 | hand_v3 |" in md
+    assert "### hand_v3" in md and "| **BLV-style** |" in md and "biased upward" in md
+    assert "git " in (out / "README.md").read_text() and "Nothing skipped." in (out / "README.md").read_text()
+    quick = ["--out", str(root / "r2"), "--workers", "0", "--kid-subsets", "5", "--device", "cpu", "--epochs", "1",
+             "--probe-seeds", "1", "--no-clean-tiny", "--sets", "same=synthetic/same/index_train.csv",
+             "gone=synthetic/gone/index_train.csv"]
+    with pytest.raises(SystemExit) as e:                               # a missing set stops it before the start
+        rr.main(quick)
+    assert "gone" in str(e.value.code) and "--skip-missing" in str(e.value.code)
+    assert not (root / "r2/features").exists()
+    rr.main(quick + ["--skip-missing"])
+    assert list(json.loads((root / "r2/metrics.json").read_text())["results"]) == ["same"]
+    assert "- gone (synthetic/gone/index_train.csv):" in (root / "r2/README.md").read_text()
+    split.loc[split.name == test_names[0], "split"] = "val"           # a test photo in val is refused
+    split.to_csv(root / "baselines/index" / SPLIT_CSV, index=False)
+    with pytest.raises((AssertionError, rr.Leak)):
+        rr.main(["--sets", "same=synthetic/same/index_train.csv", "--out", str(out), "--workers", "0",
+                 "--device", "cpu", "--no-clean-tiny"])
+
+
+def test_realism_distances_and_clip_probe():
+    """A set against itself: FID ~0 and KID ~0 (far below a shifted set); the CLIP probe on two halves of one
+    set: AUC ~0.5."""
+    pytest.importorskip("sklearn")
+    from baselines.realism_report import clip_probe_auc, distances, parse_mean_std
+    rng = np.random.default_rng(0)
+    a = rng.normal(size=(2000, 16))
+    b = rng.normal(0.5, 1, size=(2000, 16))
+    args = argparse.Namespace(seed=0, kid_subsets=20)
+    same = distances({"inception": a, "clip": a}, {"inception": a, "clip": a}, args)
+    other = distances({"inception": a, "clip": a}, {"inception": b, "clip": b}, args)
+    assert abs(same["fid"]) < 1e-6 and abs(same["kid"]) < 0.05 * other["kid"]
+    assert abs(same["clip_kid"]) < 0.05 * other["clip_kid"]
+    x = rng.normal(size=(4000, 16))
+    assert abs(clip_probe_auc(x[:1000], x[1000:2000], x[2000:3000], x[3000:]) - 0.5) < 0.05
+    assert clip_probe_auc(a[:1000], b[:1000], a[1000:], b[1000:]) > 0.8
+    assert parse_mean_std("45.2 ± 1.1") == (45.2, 1.1) and parse_mean_std("") == (None, None)
