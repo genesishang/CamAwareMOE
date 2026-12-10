@@ -79,6 +79,8 @@ def extra_label(config):
 def model_label(config):
     """The model, and for the MoE which variant (EXPERIMENT_CHOICES.md 13): 'moe' is the default MoE."""
     model = config.get("model", "mobilenet_v3")
+    if model == "resnet50_film":
+        return "resnet50 + FiLM" + (" (settings dropout)" if config.get("film_settings") == "dropout" else "")
     if model != "moe":
         return model
     if config.get("moe_gates") == "fixed":
@@ -89,20 +91,35 @@ def model_label(config):
         parts.append("+ flaw labels")
     if config.get("moe_flaw_teacher"):
         parts.append("+ flaw teacher")
+    if config.get("moe_flaw_routing", "off") == "hard":
+        parts.append("hard flaw routing")
     if config.get("moe_nudge", 0.01) != 0.01:
         parts.append(f"nudge {config['moe_nudge']}")
     if config.get("moe_balance_weight", 0.01) != 0.01:
         parts.append(f"balance {config['moe_balance_weight']}")
+    if config.get("moe_warmup_epochs", 0):   # row cfix, EXPERIMENT_CHOICES.md 20
+        parts.append(f"warm-up {config['moe_warmup_epochs']}")
+    if config.get("moe_shared_head"):
+        parts.append("shared head")
+    if config.get("moe_importance_weight", 0.0):
+        parts.append(f"importance {config['moe_importance_weight']}")
+    if config.get("moe_router_noise", 0.0):
+        parts.append(f"router noise {config['moe_router_noise']}")
+    if config.get("moe_capacity", 0.0):
+        parts.append(f"capacity {config['moe_capacity']}")
     return f"moe ({', '.join(parts)})" if parts else "moe"
 
 
 def data_label(config):
     """The training data, saying which ES photos: runs from before --es-captures had manual only."""
     data = config["train_data"]
+    if data == "vizqa":
+        return "VizWiz QA only (teacher labels)"
     if data != "tiny+es":
         return data
     es = "manual + auto" if config.get("es_captures", "manual") == "all" else "manual"
-    return f"tiny+es ({es}{', BLV flaws' if config.get('es_flaws', 'none') == 'blv' else ''})"
+    return (f"tiny+es ({es}{', BLV flaws' if config.get('es_flaws', 'none') == 'blv' else ''}"
+            f"{', 145 classes: no VizWiz class' if config.get('classes', 'all') == 'no_vizwiz' else ''})")
 
 
 def experiment_order(exp):

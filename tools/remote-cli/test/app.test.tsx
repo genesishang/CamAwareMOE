@@ -1237,6 +1237,9 @@ test("Baselines → Run the plan starts the chosen part in tmux session 'baselin
   assert.match(ui.lastFrame()!, /How many runs at once\?/);
   ui.stdin.write("2"); // One at a time
   await tick(250);
+  assert.match(ui.lastFrame()!, /Image-loading workers per run\?/);
+  ui.stdin.write("1"); // Auto workers
+  await tick(250);
   assert.match(ui.lastFrame()!, /Start the baselines plan in tmux session 'baselines', one run at a time/);
   assert.equal(launched().length, 0);
   ui.stdin.write("y");
@@ -1253,6 +1256,8 @@ test("Baselines → Run the plan: Everything + optional rows adds OPTIONAL=1", a
   await tick(250);
   ui.stdin.write("2"); // One at a time
   await tick(250);
+  ui.stdin.write("1"); // Auto workers
+  await tick(250);
   ui.stdin.write("y");
   await tick(250);
   assert.ok(launched()[0]?.remote.includes("env STEPS=train,manual OPTIONAL=1 JOBS=1 bash scripts/remote_baselines.sh"));
@@ -1266,6 +1271,8 @@ test("Baselines → Run the plan: BLV flaws on ES only runs row blv (ONLY=blv)",
   ui.stdin.write("6"); // BLV flaws on ES only
   await tick(250);
   ui.stdin.write("2"); // One at a time
+  await tick(250);
+  ui.stdin.write("1"); // Auto workers
   await tick(250);
   ui.stdin.write("y");
   await tick(250);
@@ -1296,6 +1303,8 @@ test("Baselines → Run the plan suggests packing by model (up to 4 on a big mac
   assert.match(big.ui.lastFrame()!, /1\. Packed by model \(recommended\)/);
   big.ui.stdin.write("1");
   await tick(250);
+  big.ui.stdin.write("1"); // Auto workers
+  await tick(250);
   assert.match(big.ui.lastFrame()!, /packed by model, up to 4 runs at once/);
   big.ui.stdin.write("y");
   await tick(250);
@@ -1310,6 +1319,43 @@ test("Baselines → Run the plan suggests packing by model (up to 4 on a big mac
   assert.match(busy.ui.lastFrame()!, /1\. One at a time \(recommended\)/);
 });
 
+test("Baselines → Run the plan: workers per run (More on 24 cores, or typed) adds WORKERS", async (t) => {
+  const more = await openBaselines(t, baseRemote({ cores: 24 }));
+  more.ui.stdin.write("2"); // Run the plan
+  await tick(250);
+  more.ui.stdin.write("2"); // Everything + optional rows
+  await tick(250);
+  more.ui.stdin.write("1"); // Packed by model: 4 at once on 24 cores
+  await tick(250);
+  assert.match(more.ui.lastFrame()!, /Auto \(6\)/);
+  assert.match(more.ui.lastFrame()!, /More \(9\)/);
+  more.ui.stdin.write("2"); // More
+  await tick(250);
+  assert.match(more.ui.lastFrame()!, /up to 4 runs at once, 9 workers each/);
+  more.ui.stdin.write("y");
+  await tick(250);
+  assert.ok(more.launched()[0]?.remote.includes("env STEPS=train,manual OPTIONAL=1 JOBS=4 WORKERS=9 bash scripts/remote_baselines.sh"));
+
+  const typed = await openBaselines(t, baseRemote({ cores: 24 }));
+  typed.ui.stdin.write("2");
+  await tick(250);
+  typed.ui.stdin.write("1"); // Everything
+  await tick(250);
+  typed.ui.stdin.write("2"); // One at a time
+  await tick(250);
+  typed.ui.stdin.write("3"); // Custom
+  await tick(250);
+  assert.match(typed.ui.lastFrame()!, /Workers per run/);
+  for (let i = 0; i < 4; i++) typed.ui.stdin.write("\x7f");
+  typed.ui.stdin.write("12");
+  await tick(100);
+  typed.ui.stdin.write("\r");
+  await tick(250);
+  typed.ui.stdin.write("y");
+  await tick(250);
+  assert.ok(typed.launched()[0]?.remote.includes("JOBS=1 WORKERS=12 bash scripts/remote_baselines.sh"));
+});
+
 test("Baselines → Run the plan warns when a GAN is using the GPU", async (t) => {
   const { ui, launched } = await openBaselines(t, baseRemote({ flags: "GAN_ACTIVE\n" }));
   ui.stdin.write("2");
@@ -1317,6 +1363,8 @@ test("Baselines → Run the plan warns when a GAN is using the GPU", async (t) =
   ui.stdin.write("1"); // Everything
   await tick(250);
   ui.stdin.write("1"); // One at a time (recommended while a GAN runs)
+  await tick(250);
+  ui.stdin.write("1"); // Auto workers
   await tick(250);
   assert.match(ui.lastFrame()!, /A GAN\/diffusion run is using the GPU/);
   ui.stdin.write("n");

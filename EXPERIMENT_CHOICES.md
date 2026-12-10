@@ -1147,6 +1147,8 @@ it lives) and extends 1.4 (settings may be read during training). Code: `baselin
   so the hand-labelled run is the separate experiment. It also keeps the default meaning the same in the clean rows
   14d-16d, where Tiny has no flaws to label.
 - **Earlier row 9** ("MoE without quality labels", 12) is replaced by 9a-c.
+- **Soft vs hard routing:** 9c's labels and row blv's flaw teacher are soft routing (a loss pulls the router; the
+  router still picks the experts). Row hard (19) is the hard version. The routing types of every MoE run: 19.1.
 
 ### 13.7 Picking the data for rows 8 and 9
 - **Decision:** once every seed of 2d, 3d and 4d is done, `python -m baselines.pick_best` reads each run's full
@@ -1316,3 +1318,222 @@ _(to fill once row 23 and 20d seed 0 are done: the 9 ES-tune auto scores, each r
   `RoutingStats`), `baselines/table.py` (`es_damage`, `moe: flaw_teacher`), `baselines/collect.py` (labels),
   `configs/baselines/experiments.yaml` (row blv), `scripts/baselines_plan.sh` (step `es_rates`),
   `tools/remote-cli/src/actions.ts` (the menu entry), `tests/test_baselines.py`.
+
+## 15. Every reported run on 3 seeds (2026-12-09)
+- **Decision:** 14d, 15d and 16d (the MoE on rows 14-16's clean data) now train seeds 0, 1 and 2, like their baselines
+  (a / b / c). Every trained run in the table now has 3 seeds except row 23's tuning grid (tune1-8), which stays on
+  seed 0.
+- **Why:** these MoE runs are reported next to 3-seed baselines, and one seed can't be compared fairly with a 3-seed
+  mean ± std. The grid only chooses a setting and isn't a reported result: it is chosen on seed 0 (13.11). If a
+  cell other than the default (20d, already on 3 seeds) wins, only that cell gets seeds 1 and 2.
+- **Run:** `ONLY=14d`, `ONLY=15d`, `ONLY=16d` (seed 0, where it's done, is skipped). 6 more MoE runs.
+- **Where:** `configs/baselines/experiments.yaml` (rows 14-16), `scripts/baselines_plan.sh` (header comment),
+  `tests/test_baselines.py`.
+
+## 16. Routing on classes never seen: row unseen (2026-12-09)
+- **Question:** does the router follow how a photo was taken (its flaw, its camera condition) rather than its class?
+  Every MoE so far trained on all 200 classes, so a router that splits photos by flaw could still be splitting them
+  by class.
+- **Decision:** row `unseen`: row blv's two MoEs (`unseen_d` the default, `unseen_t` with the flaw teacher), the same
+  data (clean Tiny, BLV flaws on the ES training photos), but without the 55 classes VizWiz shares with Tiny
+  (`classes: no_vizwiz`, `--classes no_vizwiz`): Tiny training and held-out, the ES training photos and ES-tune all
+  keep only the other 145, so neither training nor the choice of best.pt sees the 55. 3 seeds each, wave 2 (6 MoE runs).
+- **Evaluation (routing only):** `python -m baselines.expert_check --rows blv_d blv_t unseen_d unseen_t --seed 0 1 2
+  --classes 55 --vizwiz` (into `expert_check_55/`). On photos of the 55 only: ES-tune in full (clean, by camera
+  condition), ES-tune with fixed BLV flaws (es_blv), Tiny held-out with fixed damage, and the real VizWiz photos
+  (their quality flags as the flaw; unflagged photos left out of it). Per set, the router's top-1 against flaw,
+  camera condition (capture / light / setting) and class: NMI, I / H(E) and **above chance**, (I - the mean I of 200
+  shuffles) / H(E). Labels are compared by above chance, as plain NMI rises by chance with the number of values (55
+  classes against 4 experts). blv_d / blv_t (trained on all 200) on the same photos are the control.
+- **Reading it:** the routing depends on how the photo was taken if, for unseen_*, flaw and camera are well above
+  chance, class is near 0, and the numbers are close to blv_*'s. If unseen_* routes the 55 much less by flaw than
+  blv_* does, the router was partly using the class.
+- **Accuracy:** the classifier never learnt the 55, so it has no VizWiz score (baselines.test refuses it; the plan
+  leaves the VizWiz tests out for these runs) and its ES-test is scored on the 145 only, guesses limited to them
+  (`n_classes` in test_summary.json; "145 classes: no VizWiz class" in the table's training data). Not a row for the
+  main accuracy comparison.
+- **Run:** `ONLY=unseen` (needs the BLV rates, as row blv), then the expert_check line above once blv_* and unseen_* are
+  done.
+- **Where:** `baselines/data.py` (`CLASS_SETS`, `class_subset`), `baselines/train.py` (`--classes`),
+  `baselines/test.py`, `baselines/table.py` (`classes`), `baselines/collect.py` (the label),
+  `baselines/expert_check.py` (`--classes 55`, `--vizwiz`, section 5), `configs/baselines/experiments.yaml` (row unseen),
+  `scripts/baselines_plan.sh` (test step), `tests/test_baselines.py`.
+
+## 17. ResNet-50 + FiLM: the experts or the settings? Row film (2026-12-09)
+- **Question:** if the MoE beats ResNet-50, is that its experts, or only the camera settings it trains with? The MoE
+  itself needs no FiLM: it already reads the settings, through the router's embedding (13). This is a baseline for it.
+- **Decision:** a new model, `resnet50_film` (`baselines/film.py`): ImageNet ResNet-50 with the MoE's settings
+  embedding (the same code, `MoE.embed`: an MLP over log2 ISO / shutter / aperture, a learned "missing" vector when
+  they're unknown), applied as FiLM after layer3 and after layer4 (features x (1 + gamma) + beta, per channel).
+  gamma and beta start at 0, so the untrained model is exactly ResNet-50: any difference from row 2a comes from the
+  settings.
+- **Trained like the MoE:** photos with settings go through twice, a teacher that reads them and a student that
+  doesn't; CE on both plus KL(teacher || student) on the class outputs (the MoE's recipe without its router terms).
+  `--film-settings dropout` is 9b's version. Every score is the student's, **without settings**, as the MoE's (VizWiz
+  has none); ES-test manual with the settings read is its upper bound, never a result, as the MoE's.
+- **Row:** `film_a`, on row 2's data (our damage on Tiny + ES), 3 seeds, compared with 2a, 2d and 9a. **Optional**:
+  built ready, not run by the default plan. Run it with `OPTIONAL=1 ONLY=film`. Other data: change its `trains_on`
+  / `damage` in the YAML. GPU: up to 2 at once, never next to a ResNet-152. No other row changes.
+- **How to read it later** (first compare 2d and 9a, means over 3 seeds):
+  - **2d ≈ 9a** (the MoE does as well without settings): the settings don't help, so film_a isn't needed; leave it
+    unrun. The MoE's gain over 2a, if any, comes from the experts and the router.
+  - **2d clearly above 9a** (the settings help the MoE): run film_a.
+    - **film_a ≈ 2d**, both above 2a: a single network uses the settings as well as the MoE does. The gain is the
+      settings, not the experts.
+    - **film_a ≈ 2a**, 2d above both: the settings only help inside the MoE. The experts / router are what make
+      them useful: the result that supports the MoE.
+    - **film_a above 2d:** the settings help more without experts; the MoE isn't the best way to use them.
+  - Read "≈" against the seeds' spread (std over 3 seeds); a gap inside it is no difference. Compare on ES-test auto
+    and VizWiz (the reported scores), not on the upper bound.
+- **Where:** `baselines/film.py`, `baselines/models.py` (`resnet50_film`, `SETTINGS_MODELS`), `baselines/train.py`
+  (`--film-settings`), `baselines/test.py` (upper bound), `baselines/collect.py` (label), `baselines/progress.py`
+  (time guesses, upper bound), `configs/baselines/experiments.yaml` (row film, GPU limits),
+  `scripts/baselines_plan.sh` (upper bound), `tests/test_baselines.py`.
+
+## 18. VizWiz QA only: real BLV photos instead of Tiny + ES. Row vizqa (2026-12-09)
+- **Question:** what do real photos taken by blind and low-vision people do on their own? ResNet-50 (`vizqa_a`) and
+  MobileNetV3 (`vizqa_c`) fine-tuned from ImageNet on VizWiz QA photos alone: no Tiny, no ES, no damage of ours (the
+  photos have their own real flaws). 3 seeds each, wave 2, run by the default plan (`ONLY=vizqa` for just this row).
+- **The photos:** every VizWiz photo (VQA train / val / test images) minus **every VizWiz-Classification photo** (all
+  8,900, not just the 2,397 we score), by name and by dHash (<= 6 bits differ: the retakes of the same thing VizWiz
+  users often take). The same rule and the same code as the CycleGAN's `vizwiz_pool` (`generation.gan.index`,
+  `configs/generate/cyclegan_vizwiz.yaml`), and its 5% tune share is kept apart. `baselines.test` also refuses to
+  score VizWiz if any test photo is in `vizwiz_qa.csv`.
+- **The labels (decided 2026-12-09):** the QA photos have questions and answers, not classes. An untouched ImageNet-1K
+  ResNet-152 (torchvision's weights, nothing of ours) labels each one. A photo is **kept when its top-1 over all
+  1,000 ImageNet classes is one of the 200 Tiny classes with probability >= 0.5**; its label is that class. The rest
+  are dropped. **0.5 was fixed before any run and is never tuned:** choosing it on VizWiz-Classification would leak
+  the test set. Rejected: labels from the QA answers (few answers name a Tiny class; needs the VQA annotations) and
+  label-free adaptation (BatchNorm / self-supervised; a different question). Expect a small share kept: only ~27% of
+  VizWiz-Classification photos have a Tiny class at all, and the teacher is unsure on blurred / badly framed photos,
+  so the kept photos lean towards the clearer ones. Made once by `python -m baselines.vizwiz_qa` (the plan's
+  `vizqa_labels` step): `vizwiz_qa.csv` (kept), `vizwiz_qa_all.csv` (every photo, the teacher's answer),
+  `vizwiz_qa.json` (counts).
+- **Training:** `--train-data vizqa`, `--mode clean`, plain models only (the photos have no camera settings, so no
+  MoE / FiLM). One epoch = one pass over the kept photos. best.pt still by ES-tune auto, like every row; tested as
+  every row (ES-test auto, VizWiz, ES-test manual).
+- **How to read it** (means over 3 seeds; a gap inside the seeds' spread is no difference):
+  - **VizWiz, against 1a / 1c (ImageNet, untouched) and 14a / 14c (clean Tiny + ES):** this is the row's number.
+    - **vizqa above 14:** in-domain BLV photos help VizWiz more than Tiny + ES, even with noisy labels. Then rows 2-22's
+      synthetic damage has to beat this to be worth it, and "real BLV photos + ours" becomes the next row to try.
+    - **vizqa ≈ or below 1:** the teacher's labels add nothing past ImageNet. The model mostly learnt to copy the teacher
+      (the student can't beat a teacher on the same photos), so the result says more about the labels than about
+      BLV photos.
+    - **vizqa between 1 and 14:** BLV photos help a little, but Tiny + ES's clean labels help more.
+  - **VizWiz per flaw** (`baseline_results_vizwiz_flaws.csv`): whether it helps on blur / framing (the flaws it has
+    seen) more than on the rest. As the kept photos lean towards the clearer ones, a gain only on clean photos means
+    the flaws weren't learnt.
+  - **ES-test:** expected below 14 (no ES photos in training). A large drop means the model fitted to VizWiz's look;
+    it's not a failure of the row.
+  - Check the counts in `vizwiz_qa.json` first: with few kept photos or few classes covered (VizWiz shows a narrow
+    set of objects), a poor score can just be too little data.
+- **Where:** `baselines/vizwiz_qa.py`, `baselines/data.py` (`vizqa_from_index`), `baselines/train.py`
+  (`--train-data vizqa`), `baselines/test.py` (the leak check), `baselines/table.py` (source `vizwiz_qa`, trained on
+  alone), `baselines/collect.py` (label), `configs/baselines/experiments.yaml` (source and row vizqa),
+  `scripts/baselines_plan.sh` (step `vizqa_labels`), `tests/test_baselines.py`.
+
+## 19. Hard flaw routing: row hard (2026-12-09)
+- **Question:** does forcing each ES photo to its flaws' experts in training beat pulling the router there (blv_t) or
+  giving it no flaw labels (blv_d)? Asked after 9c and blv_t (seed 0) showed no gain from soft labels: was the push too
+  weak (weight 0.1, against load balancing), or do flaw labels not help routing at all?
+
+### 19.1 Routing types
+How the gates are set for each kind of MoE run. Every test is the same: the router alone, f = 0 (no settings, no
+labels), except the ES-test manual upper bound (13.4).
+
+| Type | Runs | Gates in training | Labels the router sees |
+|---|---|---|---|
+| Learned (unsupervised) | 2d-5d, 14d-16d, 20d-22d, tune1-8, blv_d, unseen_d, 9a, 9b | the router's top 2 | none |
+| Fixed | 8 | all 4 at 1/4, no router | none |
+| Soft, hand labels | 9c | the router's top 2 | a router CE (weight 0.1) to one expert per named flaw of ours: clean e0, dark / bright e1, blur e2, framing / rotation / obscured e3 |
+| Soft, flaw teacher | blv_t, unseen_t | the router's top 2 | a router soft CE (weight 0.1) to each ES photo's BLV flaws: clean e0, blur e1, framing e2, rotation / obscured e3, several flaws spread evenly |
+| **Hard** | **hard_t** | **ES photos with known BLV flaws: only their flaws' experts (the flaw teacher's mapping and split); every other photo: the router's top 2** | **a router soft CE (weight 1) to the same assignment, so it can route alone at test** |
+
+- **Soft:** the labels add a loss and the router still decides. It can ignore the push when CE or load balancing pull
+  harder, and the experts train on whatever the router picks.
+- **Hard:** the labels decide in training. Each expert trains only on its flaw's ES photos (and on the Tiny photos the
+  router sends it). The router learns the labels but never steers training of the labelled photos itself.
+
+### 19.2 The run
+| Row | MoE | Trains on | Seeds | Question |
+|---|---|---|---|---|
+| hard_t | hard flaw routing (`moe: {flaw_routing: hard}`, `--moe-flaw-routing hard`) | row blv's: clean Tiny + ES with BLV flaws (14.1) | 3 (wave 2) | Hard vs soft (blv_t) vs no labels (blv_d) |
+
+- **Forced gates:** `baselines.es_flaws.teacher_targets` gives each ES photo its target (clean → e0, blur → e1,
+  framing → e2, rotation / obscured → e3; flaws on k experts: 1/k each). Those are the photo's gate weights, so one
+  flaw runs 1 expert, blur+framing runs 2 at 1/2, and three distinct experts run 3 at 1/3 (more than the usual top 2).
+  The settings teacher pass (13.5) uses the same forced gates. Photos without a target (clean Tiny) use the router.
+- **Router:** soft CE to the assignment on its full 4-way softmax, weight 1 (`HARD_ROUTE_WEIGHT` in `baselines/moe.py`),
+  ten times the soft runs' 0.1: here it is the router's only signal on these photos, and it has to route alone at test.
+  The gate KL (13.5) still applies.
+- **Load balancing:** only on the photos the router routes. The forced photos follow their labels; balancing them
+  would fight the router CE.
+- **Not with** fixed gates, `flaw_labels` or `flaw_teacher`; needs `es_damage: [blv]` (`baselines.table` and
+  `baselines.train` refuse otherwise).
+- **Named hard_*:** no other run's name contains it (the plan's `ONLY=` matches by substring); `ONLY=hard` runs the row.
+- **How to read it** (means over 3 seeds; a gap inside the seeds' spread is no difference):
+  - **hard_t above blv_d and blv_t:** flaw-specialised experts help once they really get their flaw's photos; the soft
+    runs' push was too weak.
+  - **hard_t ≈ blv_d:** flaw labels don't help routing, hard or soft.
+  - **hard_t below blv_d:** the train / test gap: the experts learnt on perfect routing that the router doesn't
+    reproduce at test. Check `teacher_hit` in `history.json` (training) and `expert_check` on es_blv (a high NMI there is
+    the router copying its labels, a sanity check, not a finding): a low hit rate explains a drop.
+  - Routing: `python -m baselines.expert_check --rows blv_d blv_t hard_t --seed 0 1 2`.
+- **Where:** `baselines/moe.py` (`flaw_routing`, `head(force=)`), `baselines/train.py` (`--moe-flaw-routing`),
+  `baselines/table.py` (option `flaw_routing`), `baselines/collect.py` (label "moe (hard flaw routing)"),
+  `baselines/expert_check.py` (sanity note), `configs/baselines/experiments.yaml` (row hard),
+  `scripts/baselines_plan.sh` (row list), `tests/test_baselines.py`.
+
+## 20. Expert collapse: row cfix (2026-12-09)
+- **Problem:** one expert takes nearly every photo. Each expert starts with a new random 200-class head; at the start
+  whichever is a little better gets picked, so it's the one that trains, gets better and is picked again. The others
+  never get enough training to compete. The Switch load-balancing loss at 0.01 (or 0.05, row 23) is far too weak to stop it.
+- **Question:** which fix keeps all 4 experts in use, and does the MoE score better for it?
+
+### 20.1 The fixes (all off by default: every other row is unchanged)
+| Fix | Option (`moe:` / `baselines.train`) | What it does |
+|---|---|---|
+| Warm-up with equal gates | `warmup_epochs` / `--moe-warmup-epochs N` | The first N epochs train every expert at 1/4 (the fixed-gate path of row 8: no router, settings or balancing), then the router takes over. `best.pt` is only chosen from the epochs after (a warm-up epoch's router is untrained); those epochs are marked `"warmup": true` in `history.json`. |
+| Stronger balancing + importance | `balance_weight`, `importance_weight` / `--moe-importance-weight` | Balance 0.5 instead of 0.01, plus Shazeer et al. (2017)'s importance loss: CV² of each expert's summed gate probability over the batch (0 when even, 3 when one expert takes all). Unlike the Switch loss, all of it is differentiable through the router. |
+| Noisy routing | `router_noise` / `--moe-router-noise σ` | Gaussian noise (σ) on the router's logits before the softmax and top 2, training only; one draw per photo, shared by its teacher and student passes so the gate KL (13.5) doesn't measure noise. |
+| One shared head | `shared_head` / `--moe-shared-head` | The 4 experts share one 2048 → 200 layer (the same module in each, so an expert still answers alone for `expert_check` / `gradcam`). It is linear and the top-2 weights sum to 1, so blending logits = blending features, then the one layer. 1.2M fewer parameters. Saved in the checkpoint's `model_kwargs`, so tests rebuild it. With it, `grad_norm` per expert counts its layer4 only (the shared layer would be in every expert's). |
+| Capacity limit | `capacity` / `--moe-capacity c` | No expert takes more than ⌈c × B × 2 / 4⌉ of a training batch's top-2 slots. Rank by rank, an expert serves the photos that want it most first; a photo whose choice is full goes to its next-ranked expert with room. c ≥ 1 (below 1 the slots can't all fit). Training only: a test photo never depends on its batch. |
+
+- **Warm-up of 1 epoch (of 5), confirmed with the user:** OneCycle (`pct_start` 0.1) peaks halfway through epoch 1, so
+  the warm-up gets ~700 dense steps near the top learning rate. The point is a fair start for every head (a linear
+  layer on pretrained features learns most of what it can in one epoch), not trained experts; 2 epochs would leave the
+  router only epochs 3-5, at a lower rate. If the heads are still clearly weak after epoch 1 (`expert_check` solo
+  accuracy), a 2-epoch run is added.
+- **Reverses 13 (2026-12-02) "no noisy gating"** for this row only: the nudge alone didn't break the symmetry.
+- **Not with** fixed gates (no router to warm up, balance, add noise to or cap); `baselines.table` and `baselines.train`
+  refuse it.
+
+### 20.2 The runs
+Row 23's data (clean Tiny + ES + row 5's 90k hand-damaged copies, v1), where 20d is the default MoE; seed 0, wave 2;
+`compare_with: [20d, 20a]`.
+
+| Run | Options |
+|---|---|
+| cfix_warm | warm-up 1 epoch |
+| cfix_bal | balance 0.5 + importance 0.5 |
+| cfix_noise | router noise σ = 1 |
+| cfix_shared | shared head |
+| cfix_cap | capacity 1.25 |
+| cfix_all | warm-up 1 + shared head + balance 0.5 + importance 0.5 |
+
+Named `cfix_*`: no other run's name contains it (the plan's `ONLY=` matches by substring); `ONLY=cfix` runs the row.
+6 MoE runs, ~1.3 h each, 2 at a time: ~4 h.
+
+### 20.3 Decided before any run finishes
+- **Healthy routing:** every expert gets ≥ 10% of the top-2 slots (`expert_load`, last epoch) and, after the warm-up,
+  no expert's mean `grad_norm` stays below 10% of the largest.
+- **Specialised:** `expert_check` gives every expert a non-trivial solo accuracy, and the top-1 choice differs by flaw
+  group (NMI above its shuffled baseline).
+- **Worth adopting:** healthy **and** ES-tune auto (best.pt, the pick's metric, 13.7) ≥ 20d seed 0's. Never chosen on a
+  test set.
+- **If one wins:** only that config gets seeds 1-2 (as row 23, 15). It becomes the default MoE only after asking the
+  user: that would mean retraining 2d-5d, 8, 9a-c, 14d-16d, 20d-22d, blv / unseen / hard.
+- **Where:** `baselines/moe.py` (`shared_head`, `dense`, `importance_loss`, `capacity_top_k`, head `noise` / `capacity`),
+  `baselines/train.py` (`--moe-warmup-epochs`, `--moe-importance-weight`, `--moe-router-noise`, `--moe-shared-head`,
+  `--moe-capacity`), `baselines/table.py` (the five options), `baselines/collect.py` (Model label),
+  `configs/baselines/experiments.yaml` (row cfix), `tests/test_baselines.py`.

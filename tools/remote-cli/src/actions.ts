@@ -1004,6 +1004,15 @@ export function packedBaselineJobs(cores: number): number {
   return cores >= 24 ? 4 : cores >= 12 ? 3 : 2;
 }
 
+/** Workers per run (WORKERS, image-loading processes per step) for Run the plan. Auto is the plan's own default
+ * (cores / runs at once, 2-8); More is 1.5x that, uncapped: each run's main process mostly waits on the GPU, so a
+ * few workers more than cores can keep the GPU fed. Unknown cores: Auto only. */
+export function baselineWorkers(cores: number, jobs: number): { auto: number; more: number } {
+  const per = Math.floor(cores / Math.max(1, jobs));
+  const auto = Math.min(8, Math.max(2, per));
+  return { auto, more: Math.max(auto + 1, Math.floor((per * 3) / 2)) };
+}
+
 /** What Run the plan runs: env settings for scripts/baselines_plan.sh (the experiment table, EXPERIMENT_CHOICES.md 12). */
 export const BASELINE_PARTS: Choice[] = [
   { label: "Everything", value: "STEPS=train,manual", hint: "rows 1-7, 11, 12 (x 3 seeds), then 14-16, 19, 20 (clean, seed 0); ResNet-152s last: train + test, ES-test manual, the table" },
@@ -1054,8 +1063,29 @@ async function startBaselines(ctx: Ctx, j: Jobs): Promise<void> {
   if (busy) ways.reverse();
   const parallel = await ctx.choose(`How many runs at once? (same results either way; ${why})`, ways);
   if (!parallel) return;
+  const w = baselineWorkers(st.cores, Number(parallel));
+  const workerWays: Choice[] = [
+    { label: `Auto (${st.cores ? w.auto : "cores / runs at once, 2-8"})`, value: "auto",
+      hint: "the plan's default: the CPU cores split between the runs, between 2 and 8 each" },
+    { label: "Custom", value: "custom", hint: "type how many per run (above the cores is allowed)" },
+  ];
+  if (st.cores) workerWays.splice(1, 0, { label: `More (${w.more})`, value: String(w.more),
+    hint: `1.5x the cores' share per run (${w.more} x ${parallel} = ${w.more * Number(parallel)} on ${st.cores} cores): when the GPU waits on image loading` });
+  let workers = await ctx.choose("Image-loading workers per run?", workerWays);
+  if (workers === null) return;
+  if (workers === "auto") workers = "";
+  if (workers === "custom") {
+    const typed = await ctx.ask("Workers per run (a whole number from 1 up):", String(w.more));
+    if (typed === null) return;
+    if (!/^[1-9][0-9]*$/.test(typed.trim())) {
+      ctx.print(`Workers must be a whole number from 1 up, not '${typed}'.`, "error");
+      return;
+    }
+    workers = typed.trim();
+  }
   if (!(await gpuFree(ctx, ["generation", "experiments", "gan"], "The baselines plan"))) return;
-  const how = parallel === "1" ? "one run at a time" : `packed by model, up to ${parallel} runs at once`;
+  const how = (parallel === "1" ? "one run at a time" : `packed by model, up to ${parallel} runs at once`) +
+    (workers ? `, ${workers} workers each` : "");
   if (!(await ctx.confirm(`Start the baselines plan in tmux session '${BASE_SESSION}', ${how}? ` +
     "(hours; Attach shows its progress)"))) return;
   if (j.baseSession) {
@@ -1063,7 +1093,7 @@ async function startBaselines(ctx: Ctx, j: Jobs): Promise<void> {
     if (k.code !== 0) return;
     ctx.print("Closed the finished plan's window.", "info");
   }
-  const launch = `env ${steps} JOBS=${parallel} bash scripts/remote_baselines.sh`;
+  const launch = `env ${steps} JOBS=${parallel}${workers ? ` WORKERS=${workers}` : ""} bash scripts/remote_baselines.sh`;
   const r = await ctx.remote(`tmux new-session -d -s ${BASE_SESSION} -c "$PWD" ${q(launch)}`, {
     display: `tmux new-session -d -s ${BASE_SESSION} '${launch}'`,
   });

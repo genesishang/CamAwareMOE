@@ -8,6 +8,7 @@
 #     OPTIONAL=1 scripts/baselines_plan.sh        # also the optional rows 10 and 13
 #     ONLY=3a scripts/baselines_plan.sh           # only the steps whose name contains "3a"
 #     ONLY=_s0 scripts/baselines_plan.sh          # one seed per row
+#     ONLY=blv_d_s1,unseen_d_s0 scripts/baselines_plan.sh   # several: the steps whose name contains any of them
 #     STEPS=train scripts/baselines_plan.sh       # skip the ES-test manual tests (54,000 photos each)
 #     STEPS=manual scripts/baselines_plan.sh      # only the ES-test manual tests
 #
@@ -17,9 +18,11 @@
 #    as training), once.
 #    And the BLV flaw rates (python -m baselines.es_flaws -> ES_RATES, default configs/baselines/es_blv_rates.json)
 #    when a row with BLV flaws on the ES photos (row blv) will train and they aren't there yet.
-# 3. Every trained row: wave 1 (rows 2-13) seed 0 for all of them, then seed 1, then seed 2 (partial results stay
-#    balanced); then wave 2 (rows 14-20) the same way. ResNet-152 runs go after every other run (the table's
-#    gpu: last). Each run: train, test (ES-test auto + VizWiz), then ES-test manual (test_summary_manual.json).
+#    And the teacher-labelled VizWiz QA photos (python -m baselines.vizwiz_qa -> <index>/vizwiz_qa.csv) when row vizqa
+#    will train and they aren't there yet.
+# 3. Every trained row, in the table's order (configs/baselines/experiments.yaml; optional rows in their place with
+#    OPTIONAL=1), each run's seeds one after another: 2a s0, s1, s2, then 2b, ... ResNet-152 runs go after every other
+#    run (the table's gpu: last). Each run: train, test (ES-test auto + VizWiz), then ES-test manual (test_summary_manual.json).
 #    All train on Tiny ImageNet train (90k, damaged by the mode) + the ES training scenes (manual and auto photos,
 #    never damaged); "our damage" is --mode mixed, "clean" is --mode clean. Run folders: exp<row>_<model>_s<seed>.
 #      2a-c   real only                                                 ResNet-50 / ResNet-152 / MobileNetV3
@@ -32,7 +35,7 @@
 #      12     our damage, then AugMix
 #      2d-5d  the MoE (EXPERIMENT_CHOICES.md 13) on 2-5's data; also ES-test manual with the router reading the real
 #             settings (test_summary_manual_settings.json: an upper bound, never a result)
-#    Wave 2, clean mode (no damage on Tiny), seeds 0-2 (the MoE's 14d-16d and 20d seed 0 only):
+#    Wave 2, clean mode (no damage on Tiny), seeds 0-2 (the MoE too; only row 23's tuning grid seed 0):
 #      14a-c  real only                                                 ResNet-50 / ResNet-152 / MobileNetV3
 #      15a-c  + the GAN set
 #      16a-c  + the diffusion set
@@ -40,6 +43,13 @@
 #      20a-c  + row 5's 90k hand-damaged copies
 #      14d-16d  the MoE on 14-16's data
 #      20d    the MoE on 20's data
+#      blv_*  clean Tiny, BLV flaws on the ES training photos: ResNet-50 / MoE / MoE + flaw teacher
+#      vizqa_a, vizqa_c  ResNet-50 / MobileNetV3 on the VizWiz QA photos alone, teacher-labelled (EXPERIMENT_CHOICES.md 18)
+#      unseen_d, unseen_t  blv_d / blv_t without the 55 VizWiz classes (ES-test on the other 145 only, no VizWiz
+#             test); their routing on the 55: baselines.expert_check --classes 55 --vizwiz (EXPERIMENT_CHOICES.md 16)
+#      hard_t  blv_t with hard routing: each ES photo only to its flaws' experts in training (EXPERIMENT_CHOICES.md 19)
+#      cfix_*  20d against expert collapse, seed 0: warm-up / balance + importance / router noise / shared head /
+#             capacity, and all of them at once (EXPERIMENT_CHOICES.md 20; ONLY=cfix)
 #    The presentation set (the table's first: 2d / 3d / 4d / 5d seed by seed, then 8 and 9a seed 0; EXPERIMENT_CHOICES.md
 #    13.10) goes before all of the above and below; its ES-test manual tests come right after it.
 #    Wave 3, the MoE's ablations, 3 seeds, on the data of the best of 2d / 3d / 4d (mean ES-tune auto): once every
@@ -58,12 +68,13 @@
 # 4. The table (python -m baselines.collect).
 # Runs at once: up to JOBS (default 4) in total, within the table's limit and apart lines (GPU memory): one
 # ResNet-152 at a time and never next to a ResNet-50 or an MoE, up to 2 ResNet-50s, 2 MoEs, up to 4 MobileNets. Runs are independent
-# (own seed, own folder), so the results are the same as one at a time. Within each seed the runs go model by model
-# (the order of the limit lines); the models on the table's last line (ResNet-152) go after all the others, required
-# rows then optional ones (it then runs one at a time, next to nothing). Whatever fits starts; a run that has to wait holds back later runs of its model
+# (own seed, own folder), so the results are the same as one at a time. The runs go in the table's order; the models
+# on the table's last line (ResNet-152) go after all the others, in the table's order too (it then runs one at a
+# time, next to nothing). Whatever fits starts; a run that has to wait holds back later runs of its model
 # and of the models kept apart from it, so it isn't skipped forever. A step that runs out of GPU memory anyway is
 # retried once with nothing else running (then it counts as failed). WORKERS (image-loading processes per step)
-# defaults to the cores / JOBS, between 2 and 8.
+# defaults to the cores / JOBS, between 2 and 8; a WORKERS set by hand (WORKERS=9 ..., or the remote UI's "Workers
+# per run") is used as given, above the cores if asked.
 # Training: baselines.train defaults (index splits, tiny+es, 50% ES per batch, 5 epochs, best.pt by ES-tune auto,
 # calibrated camera model). Tests use best.pt. Finished steps are skipped on a re-run (a run with summary.json, a
 # test with its test_summary file); FORCE=1 redoes them.
@@ -86,9 +97,13 @@ STEPS="${STEPS:-train,manual}"
 JOBS="${JOBS:-4}"
 case "$JOBS" in ''|*[!0-9]*|0) echo "JOBS must be a whole number from 1 up, not '$JOBS'"; exit 2 ;; esac
 CORES=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 8)
-WORKERS="${WORKERS:-$(( CORES / JOBS ))}"
-[ "$WORKERS" -gt 8 ] && WORKERS=8
-[ "$WORKERS" -lt 2 ] && WORKERS=2
+if [ -n "${WORKERS:-}" ]; then   # set by hand (or the remote UI): used as given
+    case "$WORKERS" in *[!0-9]*|0) echo "WORKERS must be a whole number from 1 up, not '$WORKERS'"; exit 2 ;; esac
+else
+    WORKERS=$(( CORES / JOBS ))
+    [ "$WORKERS" -gt 8 ] && WORKERS=8
+    [ "$WORKERS" -lt 2 ] && WORKERS=2
+fi
 TESTS="es_test_auto,vizwiz"
 AWAKE=()
 command -v caffeinate > /dev/null && AWAKE=(caffeinate -i -s)
@@ -114,10 +129,12 @@ HAND=""         # its path
 HAND_SET=""     # its name
 BLV_ROWS=()     # rows with BLV flaws on the ES photos (--es-flaws blv): they need the flaw rates (ES_RATES)
 ES_RATES="${ES_RATES:-configs/baselines/es_blv_rates.json}"
-LIMIT_ORDER=()  # models with a limit line, in order: the order the runs go in within each seed
+VIZQA_ROWS=()   # rows trained on the VizWiz QA photos alone (--train-data=vizqa): they need vizwiz_qa.csv
+LIMIT_ORDER=()  # models with a limit line
 APART=()        # "model model" pairs never run together
 LAST=()         # models run after every other run
 FIRST=()        # "row seed": the presentation set (EXPERIMENT_CHOICES.md 13.10), run before everything else
+EXPERIMENTS=()  # the rows this plan runs (REQUIRED, and OPTIONAL_ROWS with OPTIONAL=1), in the table's order
 set_paths() {  # set names joined by commas (or -) -> their paths joined by commas
     [ "$1" = "-" ] && { echo "-"; return; }
     local name var out=""
@@ -143,13 +160,13 @@ while read -r kind a b c d e f g h i _; do
             printf -v "WAVE_$a" '%s' "$g"
             [ -n "$HAND_SET" ] && case ",$d," in *",$HAND_SET,"*) HAND_ROWS+=("$a") ;; esac
             case ",$h," in *",--es-flaws=blv,"*) BLV_ROWS+=("$a") ;; esac
-            if [ "${i:-}" = optional ]; then OPTIONAL_ROWS+=("$a $b $c $extra $e $h"); else REQUIRED+=("$a $b $c $extra $e $h"); fi ;;
+            case ",$h," in *",--train-data=vizqa,"*) VIZQA_ROWS+=("$a") ;; esac
+            if [ "${i:-}" = optional ]; then OPTIONAL_ROWS+=("$a $b $c $extra $e $h"); else REQUIRED+=("$a $b $c $extra $e $h"); fi
+            [ "${i:-}" = optional ] && [ -z "${OPTIONAL:-}" ] || EXPERIMENTS+=("$a $b $c $extra $e $h") ;;
         '') ;;
         *) echo "$TABLE: unknown line '$kind $a ...'"; exit 2 ;;
     esac
 done <<< "$PLAN_LINES"
-EXPERIMENTS=("${REQUIRED[@]}")
-[ -n "${OPTIONAL:-}" ] && EXPERIMENTS+=(${OPTIONAL_ROWS[@]+"${OPTIONAL_ROWS[@]}"})
 
 # For python -m baselines.progress: how this plan runs, and each step's state in status/<step>
 # ("running <start>", "ok <start> <end>" or "fail <exit code> <start> <end>", start and end in seconds).
@@ -160,12 +177,20 @@ for m in ${LIMIT_ORDER[@]+"${LIMIT_ORDER[@]}"}; do v="LIMIT_$m"; limits="${limit
 apart=""
 for pair in ${APART[@]+"${APART[@]}"}; do apart="${apart:+$apart,}${pair/ /+}"; done
 last=$(IFS=,; echo "${LAST[*]-}")
-printf 'pid=%s\nstarted=%s\njobs=%s\nsteps=%s\noptional=%s\nlimits=%s\napart=%s\nlast=%s\n' "$$" "$(date +%s)" "$JOBS" \
-    "$STEPS" "${OPTIONAL:-}" "$limits" "$apart" "$last" > "$LOGS/plan_state"
+printf 'pid=%s\nstarted=%s\njobs=%s\nsteps=%s\noptional=%s\nlimits=%s\napart=%s\nlast=%s\nonly=%s\n' "$$" "$(date +%s)" \
+    "$JOBS" "$STEPS" "${OPTIONAL:-}" "$limits" "$apart" "$last" "${ONLY:-}" > "$LOGS/plan_state"
 
 stamp() { date '+%Y-%m-%d %H:%M:%S'; }
 wants() { case ",$STEPS," in *",$1,"*) return 0 ;; esac; return 1; }
-selected() { case "$1" in *"${ONLY:-}"*) return 0 ;; esac; return 1; }
+selected() {  # step name: does ONLY pick it? (empty: every step; a,b,c: a step whose name contains any of them)
+    [ -z "${ONLY:-}" ] && return 0
+    local o picks
+    IFS=, read -r -a picks <<< "$ONLY"
+    for o in ${picks[@]+"${picks[@]}"}; do
+        [ -n "$o" ] && case "$1" in *"$o"*) return 0 ;; esac
+    done
+    return 1
+}
 
 step() {  # name done-file command...
     local name="$1" done="$2"; shift 2
@@ -207,7 +232,9 @@ missing_sets() {  # comma-separated sets: those not finished yet
     echo "${out[*]+"${out[*]}"}"
 }
 
-upper_bound() {  # model train-options: does the run get the settings upper bound (an MoE whose router reads them)?
+upper_bound() {  # model train-options: does the run get the settings upper bound (an MoE whose router reads them,
+    # or ResNet-50 + FiLM)?
+    [ "$1" = resnet50_film ] && return 0
     [ "$1" = moe ] || return 1
     case ",$2," in *",--moe-gates=fixed,"*|*",--moe-settings=none,"*) return 1 ;; esac
     return 0
@@ -236,11 +263,13 @@ model() {  # row model mode extra extra-mode train-options seed [part]: everythi
             fi
         fi
     fi
-    local rc=0
+    local rc=0 tests="$TESTS"
+    # trained without the 55 VizWiz classes (row unseen): no VizWiz test (baselines.test refuses it), ES only
+    case ",$opts," in *",--classes=no_vizwiz,"*) tests=$(echo ",$TESTS," | sed 's/,vizwiz[^,]*//g; s/^,//; s/,$//') ;; esac
     if wants train && [ "$part" != manual ]; then
         step "train_$tag" "$run/summary.json" "${PY[@]}" -m baselines.train "${args[@]}" || return $?
         step "test_$tag" "$run/test_summary.json" \
-            "${PY[@]}" -m baselines.test --checkpoint "$run/best.pt" --tests "$TESTS" --workers "$WORKERS" || rc=$?
+            "${PY[@]}" -m baselines.test --checkpoint "$run/best.pt" --tests "$tests" --workers "$WORKERS" || rc=$?
         [ "$rc" -eq 75 ] && return 75
     fi
     if wants manual && [ "$part" != train ] && [ -f "$run/best.pt" ]; then
@@ -394,6 +423,15 @@ done
 if wants train && [ -n "$need_rates" ]; then
     ONLY="" step es_rates "$ES_RATES" "${PY[@]}" -m baselines.es_flaws --out "$ES_RATES"
 fi
+# The VizWiz QA photos and their teacher labels (baselines.vizwiz_qa), once, before row vizqa trains.
+need_vizqa=""
+for row in ${VIZQA_ROWS[@]+"${VIZQA_ROWS[@]}"}; do
+    for seed in $(seeds_of "$row"); do selected "train_${row}_s$seed" && need_vizqa=1; done
+done
+if wants train && [ -n "$need_vizqa" ]; then
+    ONLY="" step vizqa_labels "$DATA/baselines/index/vizwiz_qa.csv" "${PY[@]}" -m baselines.vizwiz_qa \
+        --workers "$WORKERS"
+fi
 
 # Wave by wave; within a wave seed 0 of every row, then seed 1, then seed 2 (each row only its own seeds); the
 # optional rows after all of those. Within a seed, model by model in the order of the table's limit lines (models
@@ -401,37 +439,18 @@ fi
 # for those. The presentation set (the table's first lines) goes before all of it: its training and tests, then its
 # ES-test manual tests. A queue item is "row model mode extra extra-mode train-options seed part alone" (part: all,
 # train or manual, see model(); alone = 1: an out-of-memory retry, run with nothing else).
-by_model() {  # rows...: the same rows, grouped by model
-    local m e row arch seen=" "
-    for m in ${LIMIT_ORDER[@]+"${LIMIT_ORDER[@]}"}; do
-        for e in "$@"; do read -r row arch _ <<< "$e"; [ "$arch" = "$m" ] && echo "$e"; done
-        seen="$seen$m "
-    done
-    for e in "$@"; do
-        read -r row arch _ <<< "$e"
-        case "$seen" in *" $arch "*) ;; *) echo "$e" ;; esac
-    done
-}
 is_last() { case " ${LAST[*]-} " in *" $1 "*) return 0 ;; esac; return 1; }
 PENDING=()
-add_runs() {  # first|last rows...: queue the rows' runs of the models that go first (or last)
-    local part="$1" wave seed e row arch waves seeds
+add_runs() {  # first|last rows...: queue the rows' runs of the models that go first (or last), in the rows' order (the
+    # table's), each run's seeds one after another
+    local part="$1" seed e row arch
     shift
-    waves=$(for e in "$@"; do read -r row _ <<< "$e"; wave_of "$row"; done | sort -n -u)
-    for wave in $waves; do
-        seeds=$(for e in "$@"; do
-            read -r row _ <<< "$e"; [ "$(wave_of "$row")" = "$wave" ] && seeds_of "$row" | tr ' ' '\n'
-        done | sort -n -u)
-        for seed in $seeds; do
-            while read -r e; do
-                [ -n "$e" ] || continue
-                read -r row arch _ <<< "$e"
-                [ "$(wave_of "$row")" = "$wave" ] || continue
-                case " $(seeds_of "$row") " in *" $seed "*) ;; *) continue ;; esac
-                if is_last "$arch"; then [ "$part" = last ] || continue; else [ "$part" = first ] || continue; fi
-                in_first "$row" "$seed" && continue   # queued already, at the front
-                PENDING+=("$e $seed all 0")
-            done < <(by_model "$@")
+    for e in "$@"; do
+        read -r row arch _ <<< "$e"
+        if is_last "$arch"; then [ "$part" = last ] || continue; else [ "$part" = first ] || continue; fi
+        for seed in $(seeds_of "$row"); do
+            in_first "$row" "$seed" && continue   # queued already, at the front
+            PENDING+=("$e $seed all 0")
         done
     done
 }
@@ -453,8 +472,7 @@ for part in train manual; do
     done
 done
 for part in first last; do
-    add_runs "$part" "${REQUIRED[@]}"
-    [ -n "${OPTIONAL:-}" ] && add_runs "$part" ${OPTIONAL_ROWS[@]+"${OPTIONAL_ROWS[@]}"}
+    add_runs "$part" "${EXPERIMENTS[@]}"
 done
 
 # Each pass starts every queued run that fits, in queue order. A run that has to wait holds back the later runs of

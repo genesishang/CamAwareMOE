@@ -2,6 +2,8 @@
 
 Every model here outputs one score per class (200 Tiny-ImageNet classes).
 "moe" is the camera-aware mixture of experts (baselines/moe.py, EXPERIMENT_CHOICES.md 13).
+"resnet50_film" is ResNet-50 reading the same camera settings through FiLM (baselines/film.py, EXPERIMENT_CHOICES.md
+17): the MoE's settings without its experts.
 """
 import torch.nn as nn
 from torchvision import models
@@ -9,7 +11,8 @@ from torchvision import models
 NUM_CLASSES = 200
 
 
-MODELS = ("mobilenet_v3", "resnet50", "resnet152", "moe")
+MODELS = ("mobilenet_v3", "resnet50", "resnet152", "moe", "resnet50_film")
+SETTINGS_MODELS = ("moe", "resnet50_film")   # models that read camera settings (forward_full; upper-bound test)
 
 
 def build_model(name, num_classes=NUM_CLASSES, pretrained=True, **moe_kwargs):
@@ -17,11 +20,14 @@ def build_model(name, num_classes=NUM_CLASSES, pretrained=True, **moe_kwargs):
 
     pretrained=True starts from weights trained on ImageNet-1K, which
     torchvision downloads automatically the first time. moe_kwargs (gates,
-    nudge, seed) only for "moe".
+    nudge, seed, shared_head) only for "moe".
     """
     if name == "moe":
         from .moe import MoE
         return MoE(num_classes, pretrained=pretrained, **moe_kwargs)
+    if name == "resnet50_film":
+        from .film import FiLMResNet
+        return FiLMResNet(num_classes, pretrained=pretrained, **moe_kwargs)   # seed only
     if moe_kwargs:
         raise ValueError(f"{name} takes no MoE options ({sorted(moe_kwargs)})")
     if name == "resnet50":

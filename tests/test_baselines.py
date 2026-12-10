@@ -353,6 +353,7 @@ elif mod == "baselines.test":
     out = pathlib.Path(opt("--checkpoint")).parent if opt("--checkpoint") else runs / folder
     out.mkdir(parents=True, exist_ok=True)
     (out / f"test_summary{'_' + opt('--tag') if opt('--tag') else ''}.json").write_text("{}")
+    (out / f"test_args{'_' + opt('--tag') if opt('--tag') else ''}.txt").write_text(" ".join(args))
 elif mod == "baselines.export":
     out = data / f"synthetic/systematic_{opt('--modes')}"
     out.mkdir(parents=True, exist_ok=True)
@@ -361,6 +362,8 @@ elif mod == "baselines.collect":
     (runs / "baseline_results.md").write_text("table")
 elif mod == "baselines.es_flaws":
     pathlib.Path(opt("--out")).write_text('{"rates": {}}')
+elif mod == "baselines.vizwiz_qa":
+    (data / "baselines/index/vizwiz_qa.csv").write_text("path,label,wnid,teacher_prob,role\\n")
 """
 
 GAN_SETS = ["gan_es_v2/gan_es_v2_pc150_p0", "gan_es_v2/gan_es_v2_pc150_p1",
@@ -368,11 +371,16 @@ GAN_SETS = ["gan_es_v2/gan_es_v2_pc150_p0", "gan_es_v2/gan_es_v2_pc150_p1",
 DIFF_SETS = ["diff_es/diff_es_pc150_p0", "diff_es/diff_es_pc150_p1", "diff_vizwiz/diff_vizwiz_pc150_p2"]
 MAIN_ROWS = ["2a", "2b", "2c", "2d", "3a", "3b", "3c", "3d", "4a", "4b", "4c", "4d", "5", "5d", "6a", "6b", "6c",
              "7a", "7b", "7c", "11", "12"]
-# wave 2: clean mode, seed 0 only
+CFIX_ROWS = ["cfix_warm", "cfix_bal", "cfix_noise", "cfix_shared", "cfix_cap", "cfix_all"]   # row cfix: MoEs, seed 0
+# wave 2: clean mode
 CLEAN_ROWS = [f"{n}{m}" for n in (14, 15, 16) for m in "abcd"] + [f"{n}{m}" for n in (19, 20) for m in "abc"] + \
     ["20d"] + [f"{n}{m}" for n in (21, 22) for m in "abcd"] + [f"tune{i}" for i in range(1, 9)] + \
-    ["blv_a", "blv_d", "blv_t"]
+    CFIX_ROWS + \
+    ["blv_a", "blv_d", "blv_t", "unseen_d", "unseen_t", "hard_t", "vizqa_a", "vizqa_c"]
 BLV_MOE = ["blv_d", "blv_t"]   # row blv: BLV flaws on the ES training photos, no sets needed, 3 seeds
+HARD_MOE = ["hard_t"]   # row hard: row blv's data, hard flaw routing, 3 seeds
+UNSEEN_MOE = ["unseen_d", "unseen_t"]   # row unseen: row blv's MoEs without the 55 VizWiz classes, 3 seeds
+VIZQA = ["vizqa_a", "vizqa_c"]   # row vizqa: VizWiz QA photos alone, teacher labels (its step makes them), 3 seeds
 TUNE_ROWS = [f"tune{i}" for i in range(1, 9)]   # row 23, the MoE tuning grid on row 20's data, seed 0
 HAND_V2 = "systematic_v2_mixed"   # row 21's set (version 2 of the flaws), made before the plan
 HAND_V3 = "systematic_v3_mixed"   # row 22's (version 3)
@@ -382,7 +390,8 @@ ARCH = {"a": "resnet50", "b": "resnet152", "c": "mobilenet_v3", "d": "moe"}
 
 def arch_of(row):
     # rows 5, 11, 12: ResNet-50
-    return "moe" if row in MOE_ABLATIONS + TUNE_ROWS + BLV_MOE else ARCH.get(row[-1], "resnet50")
+    moe_rows = MOE_ABLATIONS + TUNE_ROWS + CFIX_ROWS + BLV_MOE + HARD_MOE + UNSEEN_MOE
+    return "moe" if row in moe_rows else ARCH.get(row[-1], "resnet50")
 
 
 def run_plan(tmp_path, sets=(), **env):
@@ -415,27 +424,30 @@ def started(stdout):
 def test_plan_runs_models_in_parallel_and_still_catches_failures(tmp_path):
     r, runs = run_plan(tmp_path, JOBS="3", STEPS="train", WORKERS="5")
     assert r.returncode == 1, r.stdout + r.stderr
-    assert ("64 rows (170 runs), up to 3 run(s) at a time (resnet152 1, resnet50 2, moe 2, mobilenet_v3 4; "
-            "resnet152 never with resnet50; resnet152 never with moe; resnet152 last), 5 image-loading workers each") \
+    assert ("75 rows (197 runs), up to 3 run(s) at a time (resnet152 1, resnet50 2, moe 2, mobilenet_v3 4, "
+            "resnet50_film 2; resnet152 never with resnet50; resnet152 never with moe; resnet152 never with "
+            "resnet50_film; resnet152 last), 5 image-loading workers each") \
         in r.stdout
     assert r.stdout.strip().splitlines()[-1].endswith("failed: train_2b_s1")
     assert "START test_2b_s1" not in r.stdout                          # a failed training skips its tests
     # No GAN or diffusion set made yet: rows 3, 4, 6, 7, 15 and 16 wait (not failures); 2, 5 (its export), 11, 12
-    # run with 3 seeds, and so do the clean rows 14, 19 and 20 (20d too), except 14d (the MoE, seed 0 only): a run's
-    # own seeds.
+    # run with 3 seeds, and so do the clean rows 14, 19 and 20 (14d and 20d too) and rows blv and unseen; only row
+    # 23's grid (tune1-8) has seed 0 alone: a run's own seeds.
     ready = ["2a", "2b", "2c", "2d", "5", "5d", "11", "12"]
     clean = [f"{n}{m}" for n in (14, 19, 20) for m in "abc"]
     trained = sorted(p.name for p in runs.iterdir() if p.name.startswith("exp"))
-    assert len(trained) == 3 * len(ready) - 1 + 3 * len(clean) + 1 + 3 + len(TUNE_ROWS) + 9
+    assert len(trained) == 3 * len(ready) - 1 + 3 * len(clean) + 3 + 3 + len(TUNE_ROWS) + len(CFIX_ROWS) + 9 + 3 + 6 + 6
     assert all((runs / t / "test_summary.json").exists() for t in trained)
     row_of = lambda t: re.fullmatch(r"exp(.+)_(resnet50|resnet152|mobilenet_v3|moe)_s\d+", t).group(1)  # noqa: E731
-    assert {row_of(t) for t in trained} == set(ready + clean + ["14d", "20d"] + TUNE_ROWS + ["blv_a"] + BLV_MOE)
+    assert {row_of(t) for t in trained} == set(ready + clean + ["14d", "20d"] + TUNE_ROWS + CFIX_ROWS + ["blv_a"]
+                                               + BLV_MOE + HARD_MOE + UNSEEN_MOE + VIZQA)
+    assert "--es-flaws=blv --moe-flaw-routing=hard" in (runs / "exphard_t_moe_s2/args.txt").read_text()
     assert "--es-flaws=blv --moe-flaw-teacher" in (runs / "expblv_t_moe_s2/args.txt").read_text()
     assert "exp14a_resnet50_s2" in trained
-    assert not any(t.startswith("exp14d_") and not t.endswith("_s0") for t in trained)
+    assert "exp14d_moe_s2" in trained and not any(t.startswith("exptune1_") and not t.endswith("_s0") for t in trained)
     waiting = r.stdout.split("Waiting for their sets")[1].split("\n")[0]
     assert all(f"train_{row}_s{s}" in waiting for row in ("3a", "4b", "6c", "7a") for s in range(3))
-    assert "train_15a_s1" in waiting and "train_16d_s0" in waiting and "train_16d_s1" not in waiting
+    assert "train_15a_s1" in waiting and "train_16d_s0" in waiting and "train_16d_s2" in waiting
     assert "train_2a" not in waiting
     assert all(f"train_{n}{m}_s{s}" in waiting for n in (21, 22) for m in "abcd" for s in range(3))  # MoE too: 3 seeds
     # rows 8 / 9 wait for the pick: 3d and 4d can't train without their sets
@@ -478,18 +490,20 @@ def test_plan_runs_a_row_once_its_sets_are_made(tmp_path):
 
 def test_plan_optional_rows(tmp_path):
     r, runs = run_plan(tmp_path, sets=GAN_SETS + DIFF_SETS[:1], OPTIONAL="1", ONLY="train_1", STEPS="train")
-    assert "78 rows (212 runs)" in r.stdout, r.stdout + r.stderr
+    assert "90 rows (242 runs)" in r.stdout, r.stdout + r.stderr
     # ONLY=train_1 picks rows 10x-19x; of row 10's diffusion parts only 10d's is made, so 16 and 18 wait too
     assert {p.name for p in runs.iterdir() if p.name.startswith("exp") and p.name.endswith("_s0")} == \
         {"exp10a_resnet50_s0", "exp10b_resnet50_s0", "exp10c_resnet50_s0", "exp10d_resnet50_s0",
          "exp11_resnet50_s0", "exp12_resnet50_s0", "exp13b_resnet152_s0", "exp13c_mobilenet_v3_s0"} | \
         {f"exp{n}{m}_{ARCH[m]}_s0" for n in (14, 15, 17, 19) for m in "abc"} | {"exp14d_moe_s0", "exp15d_moe_s0"}
     assert "WAIT  train_10f_s0" in r.stdout and "WAIT  train_18b_s0" in r.stdout
-    assert (runs / "exp17a_resnet50_s2").exists() and not (runs / "exp15d_moe_s1").exists()   # 15d: seed 0 only
+    assert (runs / "exp17a_resnet50_s2").exists() and (runs / "exp15d_moe_s2").exists()   # 15d: 3 seeds
     trains = [s for s in started(r.stdout) if s.startswith("train_")]
-    # Required runs before optional ones, within the models that go first and within the ResNet-152s (last)
+    # Optional rows in their place in the table's order, within the models that go first and within the
+    # ResNet-152s (last)
     pos = {s: i for i, s in enumerate(trains)}
-    assert pos["train_19c_s0"] < pos["train_10a_s0"] < pos["train_14b_s0"] < pos["train_13b_s0"] < pos["train_17b_s0"]
+    assert pos["train_10a_s0"] < pos["train_11_s0"] < pos["train_19c_s0"] < pos["train_13b_s0"] \
+        < pos["train_14b_s0"] < pos["train_17b_s0"]
 
 
 def test_plan_counts_the_blv_rates_once_before_row_blv(tmp_path):
@@ -502,6 +516,27 @@ def test_plan_counts_the_blv_rates_once_before_row_blv(tmp_path):
     assert started(again.stdout) == ["train_blv_a_s1", "test_blv_a_s1"] and "SKIP  es_rates" in again.stdout
     other, _ = run_plan(tmp_path, ONLY="2a_s0", STEPS="train")       # rows without BLV flaws never count them
     assert "es_rates" not in other.stdout
+
+
+
+def test_plan_only_takes_several_names(tmp_path):
+    r, runs = run_plan(tmp_path, ONLY="blv_d_s1,unseen_t_s0", STEPS="train")
+    assert r.returncode == 0, r.stdout + r.stderr
+    trained = {p.name for p in runs.glob("exp*") if (p / "summary.json").exists()}
+    assert trained == {"expblv_d_moe_s1", "expunseen_t_moe_s0"}, trained
+
+def test_plan_tests_row_unseen_on_es_only(tmp_path):
+    """Row unseen trains without the 55 VizWiz classes: its test step leaves the VizWiz tests out (baselines.test
+    refuses them), row blv's keeps them."""
+    r, runs = run_plan(tmp_path, ONLY="unseen_t_s0", STEPS="train")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert started(r.stdout) == ["es_rates", "train_unseen_t_s0", "test_unseen_t_s0"]
+    assert "--es-flaws=blv --classes=no_vizwiz --moe-flaw-teacher" in \
+        (runs / "expunseen_t_moe_s0/args.txt").read_text()
+    test_args = (runs / "expunseen_t_moe_s0/test_args.txt").read_text()
+    assert "--tests es_test_auto " in test_args and "vizwiz" not in test_args
+    blv, runs = run_plan(tmp_path, ONLY="blv_d_s0", STEPS="train")
+    assert "--tests es_test_auto,vizwiz " in (runs / "expblv_d_moe_s0/test_args.txt").read_text()
 
 
 def test_plan_one_at_a_time_with_manual_tests(tmp_path):
@@ -539,6 +574,13 @@ def test_plan_keeps_big_models_apart_and_packs_small_ones(tmp_path):
     assert rows.index("12") < rows.index("14a") and rows.index("7b") < rows.index("14b")   # wave 1, then wave 2
 
 
+def test_plan_runs_in_the_tables_order_each_runs_seeds_together(tmp_path):
+    r, _ = run_plan(tmp_path, JOBS="1", STEPS="train", ONLY="train_14c,train_12_,train_14a,train_11_")
+    assert r.returncode == 0, r.stdout + r.stderr
+    trains = [s for s in started(r.stdout) if s.startswith("train_")]
+    assert trains == [f"train_{row}_s{s}" for row in ("11", "12", "14a", "14c") for s in range(3)]
+
+
 def test_plan_retries_out_of_memory_alone_once(tmp_path):
     r, runs = run_plan(tmp_path, FAKE_OOM="2c_s0", ONLY="_s0", STEPS="train")
     assert r.returncode == 0, r.stdout + r.stderr
@@ -556,8 +598,8 @@ def test_progress_eta_follows_the_limits():
     from baselines.progress import Row, Run, eta_seconds, read_rules
 
     limits, apart = read_rules()
-    assert limits == {"resnet152": 1, "resnet50": 2, "moe": 2, "mobilenet_v3": 4}
-    assert apart == [("resnet152", "resnet50"), ("resnet152", "moe")]
+    assert limits == {"resnet152": 1, "resnet50": 2, "moe": 2, "mobilenet_v3": 4, "resnet50_film": 2}
+    assert apart == [("resnet152", "resnet50"), ("resnet152", "moe"), ("resnet152", "resnet50_film")]
 
     def run(model, hours):
         return Run(Row("x", model), 0, None, [], state="queued", left=hours * 3600)
@@ -606,13 +648,14 @@ def test_progress_table_matches_the_plan():
     assert by["3a"].extra == [f"synthetic/{s}" for s in GAN_SETS] and by["7b"].extra_mode == "geometric"
     assert by["5"].extra == ["synthetic/systematic_mixed/index_train.csv"] and by["12"].mode == "augmix+mixed"
     assert sorted(r.row for r in rows if r.optional) == ["10a", "10b", "10c", "10d", "10e", "10f", "13b", "13c",
-                                                          "17a", "17b", "17c", "18a", "18b", "18c"]
+                                                          "17a", "17b", "17c", "18a", "18b", "18c", "film_a"]
+    assert by["film_a"].model == "resnet50_film" and by["film_a"].mode == "mixed" and by["film_a"].extra == []
     assert by["2a"].seeds == (0, 1, 2) and by["2a"].wave == 1 and by["14b"].seeds == (0, 1, 2) and by["14b"].wave == 2
     assert by["14a"].mode == "clean" and by["20c"].extra == ["synthetic/systematic_mixed/index_train.csv"]
     assert by["19a"].extra == ["baselines/index/tiny_imagenet.csv"] and by["18c"].extra_mode == "geometric"
     assert by["10d"].extra == [f"synthetic/{DIFF_SETS[0]}"] and by["11"].mode == "augmix" and by["2a"].mode == "mixed"
     assert by["3d"].model == "moe" and by["3d"].extra == by["3a"].extra and by["3d"].moe == {}
-    assert by["16d"].seeds == (0,) and by["16d"].wave == 2 and by["16d"].mode == "clean"
+    assert by["16d"].seeds == (0, 1, 2) and by["16d"].wave == 2 and by["16d"].mode == "clean"
     assert by["20d"].model == "moe" and by["20d"].seeds == (0, 1, 2) and by["20d"].wave == 2 and by["20d"].mode == "clean"
     assert by["20d"].extra == by["20a"].extra == ["synthetic/systematic_mixed/index_train.csv"]
     assert by["21d"].model == "moe" and by["21d"].seeds == (0, 1, 2)
@@ -629,6 +672,25 @@ def test_progress_table_matches_the_plan():
     assert by["blv_t"].seeds == (0, 1, 2) and by["blv_t"].wave == 2
     assert by["blv_a"].train_args == by["blv_d"].train_args == ["--es-flaws=blv"]
     assert by["blv_t"].train_args == ["--es-flaws=blv", "--moe-flaw-teacher"] and by["14a"].train_args == []
+    assert by["hard_t"].train_args == ["--es-flaws=blv", "--moe-flaw-routing=hard"]
+    assert by["hard_t"].moe == {"flaw_routing": "hard"} and by["hard_t"].seeds == (0, 1, 2) and by["hard_t"].wave == 2
+    assert by["hard_t"].mode == "clean" and by["hard_t"].extra == [] and by["hard_t"].classes == "all"
+    assert by["unseen_d"].classes == by["unseen_t"].classes == "no_vizwiz" and by["blv_d"].classes == "all"
+    assert by["unseen_d"].train_args == ["--es-flaws=blv", "--classes=no_vizwiz"]
+    assert by["unseen_t"].train_args == ["--es-flaws=blv", "--classes=no_vizwiz", "--moe-flaw-teacher"]
+    cfix = {k: by[k] for k in by if k.startswith("cfix_")}
+    assert sorted(cfix) == ["cfix_all", "cfix_bal", "cfix_cap", "cfix_noise", "cfix_shared", "cfix_warm"]
+    assert all(r.seeds == (0,) and r.wave == 2 and r.extra == by["20d"].extra and r.mode == "clean"
+               for r in cfix.values())
+    assert by["cfix_warm"].train_args == ["--moe-warmup-epochs=1"]
+    assert by["cfix_shared"].train_args == ["--moe-shared-head"]
+    assert by["cfix_cap"].train_args == ["--moe-capacity=1.25"]
+    assert by["cfix_all"].moe == {"warmup_epochs": 1, "shared_head": True, "balance_weight": 0.5,
+                                  "importance_weight": 0.5}
+    assert by["unseen_t"].seeds == (0, 1, 2) and by["unseen_t"].wave == 2 and by["unseen_d"].mode == "clean"
+    assert by["vizqa_a"].train_args == by["vizqa_c"].train_args == ["--train-data=vizqa"]
+    assert by["vizqa_c"].model == "mobilenet_v3" and by["vizqa_a"].mode == "clean" and by["vizqa_a"].extra == []
+    assert by["vizqa_a"].train_data == "vizqa" and by["14a"].train_data == "tiny+es" and by["vizqa_a"].wave == 2
 
 
 def test_table_plan_lines_and_overview():
@@ -638,7 +700,8 @@ def test_table_plan_lines_and_overview():
     assert "set tiny_hand_damaged synthetic/systematic_mixed/index_train.csv made_by_plan" in lines
     assert "row 6a resnet50 mixed gan1_es_manual,gan1_es_auto,gan2_vizwiz geometric 0,1,2 1 -" in lines
     assert "row 13c mobilenet_v3 augmix - none 0,1,2 1 - optional" in lines and "pretrained 1b resnet152" in lines
-    assert "row 14a resnet50 clean - none 0,1,2 2 -" in lines and "row 14d moe clean - none 0 2 -" in lines
+    assert "row 14a resnet50 clean - none 0,1,2 2 -" in lines and "row 14d moe clean - none 0,1,2 2 -" in lines
+    assert "row tune1 moe clean tiny_hand_damaged none 0 2 --moe-balance-weight=0.001" in lines
     assert "last resnet152" in lines
     assert "row 18b resnet152 clean diff_es_manual,diff_es_auto,diff_vizwiz geometric 0,1,2 2 - optional" in lines
     assert "row 4d moe mixed diff_es_manual,diff_es_auto,diff_vizwiz none 0,1,2 1 -" in lines
@@ -648,12 +711,18 @@ def test_table_plan_lines_and_overview():
     text = overview()
     assert "Is it the generator, or just 90k more images?" in text and "compare with 3a, 4a" in text
     assert "gan2 (trained on tiny_train, vizwiz_pool, unconfirmed)" in text
-    assert "(seeds 0, 1, 2, wave 2)" in text and "run 14d     moe, seed 0, wave 2" in text
+    assert "(seeds 0, 1, 2, wave 2)" in text and "14c mobilenet_v3 · 14d moe  (seeds 0, 1, 2, wave 2)" in text
     assert "damage      none (clean) on Tiny" in text
     assert "MoE         gates fixed, settings none, flaw labels off" in text
     assert "the data of the best of 2d, 3d, 4d (by es_tune_auto" in text
     assert "row blv_t moe clean - none 0,1,2 2 --es-flaws=blv,--moe-flaw-teacher" in lines
     assert "blv on the ES training photos" in text and "flaw teacher on" in text
+    assert "row hard_t moe clean - none 0,1,2 2 --es-flaws=blv,--moe-flaw-routing=hard" in lines
+    assert "hard flaw routing" in text
+    assert "row unseen_t moe clean - none 0,1,2 2 --es-flaws=blv,--classes=no_vizwiz,--moe-flaw-teacher" in lines
+    assert "classes     the 145 VizWiz doesn't have" in text and "compare with blv_d, blv_t" in text
+    assert "row vizqa_a resnet50 clean - none 0,1,2 2 --train-data=vizqa" in lines
+    assert "none: the VizWiz photos' own flaws only; no Tiny, no ES" in text
 
 
 @pytest.mark.parametrize("change, error", [
@@ -680,8 +749,35 @@ def test_table_plan_lines_and_overview():
     (lambda t: t["first"]["runs"].update({"2z": [0]}), "first: '2z' isn't a trained run"),
     (lambda t: t["experiments"][1]["runs"].update({"2e": {"model": "moe", "moe": {"flaw_teacher": True}}}),
      "flaw_teacher needs the router and es_damage"),
+    (lambda t: t["experiments"][1]["runs"].update({"2e": {"model": "moe", "moe": {"flaw_routing": "hard"}}}),
+     "flaw_routing hard needs the router and es_damage"),
+    (lambda t: next(e for e in t["experiments"] if e["id"] == "hard")["runs"].update(
+        {"hard_x": {"model": "moe", "moe": {"flaw_routing": "hard", "flaw_teacher": True}}}),
+     "flaw_routing hard needs the router and es_damage"),
+    (lambda t: t["experiments"][1]["runs"].update({"2e": {"model": "moe", "moe": {"flaw_routing": "soft"}}}),
+     "moe option flaw_routing"),
     (lambda t: t["experiments"][1].update(es_damage=["ours"]), "ES damage \\['ours'\\] isn't one"),
-    (lambda t: t["first"]["runs"].update({"14d": [1]}), "has no seed 1"),
+    (lambda t: t["experiments"][1]["runs"].update({"2e": {"model": "moe", "moe": {"warmup_epochs": 5}}}),
+     "warmup_epochs must be a whole number below 5"),
+    (lambda t: t["experiments"][1]["runs"].update({"2e": {"model": "moe", "moe": {"warmup_epochs": 1.5}}}),
+     "warmup_epochs must be a whole number"),
+    (lambda t: t["experiments"][1]["runs"].update({"2e": {"model": "moe", "moe": {"capacity": 0.5}}}),
+     "capacity must be 0 \\(off\\) or >= 1"),
+    (lambda t: t["experiments"][1]["runs"].update({"2e": {"model": "moe", "moe": {"gates": "fixed",
+                                                                                  "shared_head": True}}}),
+     "fixed gates have no router to warm up"),
+    (lambda t: t["experiments"][1]["runs"].update({"2e": {"model": "moe", "moe": {"shared_head": "yes"}}}),
+     "moe option shared_head"),
+    (lambda t: t["first"]["runs"].update({"tune1": [1]}), "has no seed 1"),
+    (lambda t: t["experiments"][1].update(classes="cats"), "classes must be one of"),
+    (lambda t: next(e for e in t["experiments"] if e["id"] == "vizqa").update(
+        trains_on=["tiny_train", "es_train_scenes", "vizwiz_qa"]), "vizwiz_qa is trained on alone"),
+    (lambda t: next(e for e in t["experiments"] if e["id"] == "vizqa").update(damage=["ours"]),
+     "vizwiz_qa is trained on alone"),
+    (lambda t: next(e for e in t["experiments"] if e["id"] == "vizqa")["runs"].update(vizqa_d="moe"),
+     "by a plain model"),
+    (lambda t: next(e for e in t["experiments"] if e["id"] == 8).update(classes="no_vizwiz"),
+     "data_from takes its data from the picked row, so no classes"),
 ])
 def test_table_rejects_unknown_names_and_impossible_runs(tmp_path, change, error):
     import yaml
@@ -710,8 +806,8 @@ def test_plan_writes_step_status_for_the_board(tmp_path):
     assert (status / "train_2a_s0").read_text().split()[0] == "ok"
     state = dict(line.split("=", 1) for line in (runs / "logs/plan_state").read_text().splitlines())
     assert state["jobs"] == "2" and state["steps"] == "train" and state["optional"] == ""
-    assert state["limits"] == "resnet152:1,resnet50:2,moe:2,mobilenet_v3:4"
-    assert state["apart"] == "resnet152+resnet50,resnet152+moe"
+    assert state["limits"] == "resnet152:1,resnet50:2,moe:2,mobilenet_v3:4,resnet50_film:2"
+    assert state["apart"] == "resnet152+resnet50,resnet152+moe,resnet152+resnet50_film"
     assert state["last"] == "resnet152"
 
 
@@ -755,7 +851,7 @@ def test_progress_board(tmp_path):
     assert get["11", 0].state == "failed" and get["11", 0].detail == "train_11_s0"
     assert get["2b", 0].guessed                                 # no ResNet-152 step has finished yet
     assert ("10a", 0) not in get                                # optional rows only with OPTIONAL=1
-    assert ("14a", 1) in get and ("14d", 0) in get and ("14d", 1) not in get   # a run only has its own seeds
+    assert ("14a", 1) in get and ("tune1", 0) in get and ("tune1", 1) not in get   # a run only has its own seeds
 
     text = progress.render(all_runs, state, color=False, now=now, width=120)
     assert "plan running · up to 2 at a time · now 1 resnet50" in text and "ETA ~" in text
@@ -765,7 +861,19 @@ def test_progress_board(tmp_path):
     row14 = next(line for line in text.splitlines() if line.startswith("14a "))
     assert row14.count("queued") == 3
     row14d = next(line for line in text.splitlines() if line.startswith("14d "))
-    assert row14d.count("queued") == 1                          # one seed, the other columns blank
+    assert row14d.count("queued") == 3                          # 14d: 3 seeds, as the baselines (2026-12-09)
+
+    # a plan with ONLY: the runs it leaves out say so (done ones stay done), and the ETA counts only its own
+    (logs / "plan_state").write_text(f"pid={os.getpid()}\njobs=2\nsteps=train,manual\nonly=2a_s1,3a_s0\n")
+    only_runs, only_state = progress.collect_runs(runs=runs, data=data, now=now)
+    got = {(r.row.row, r.seed): r for r in only_runs}
+    assert got["2a", 0].state == "done" and got["2a", 1].state == "running" and got["3a", 0].state == "queued"
+    assert got["2a", 2].state == "skipped" and got["14d", 1].state == "skipped" and got["4a", 0].state == "skipped"
+    assert got["11", 0].state == "skipped" and got["2a", 2].left == 0
+    only_text = progress.render(only_runs, only_state, color=False, now=now, width=120)
+    assert "ONLY=2a_s1,3a_s0" in only_text and "not in this run" in only_text
+    assert next(line for line in only_text.splitlines() if line.startswith("14d ")).count("not in this run") == 3
+    assert progress.eta_seconds(only_runs, 2, {}, []) < progress.eta_seconds(all_runs, 2, {}, [])
 
     (logs / "plan_state").write_text("pid=999999999\njobs=2\nsteps=train,manual\n")   # the plan has stopped
     stopped = {(r.row.row, r.seed): r for r in progress.collect_runs(runs=runs, data=data, now=now)[0]}
@@ -891,6 +999,60 @@ def test_es_blv_flaws_rates_rolls_and_names():
         load_rates("/no/such/rates.json")
 
 
+def test_film_model_starts_as_resnet50_and_trains_like_the_moe():
+    """ResNet-50 + FiLM: gamma = beta = 0 at the start (plain ResNet-50); kl: teacher + student + KL on photos with
+    settings, student only without; dropout: one pass; the settings change the output once FiLM has learnt."""
+    import torch
+    import torch.nn.functional as F
+
+    from baselines.film import film_loss
+    from baselines.models import SETTINGS_MODELS, build_model
+
+    torch.manual_seed(0)
+    m = build_model("resnet50_film", pretrained=False, seed=0).eval()
+    x = torch.randn(2, 3, 64, 64)
+    with torch.no_grad():
+        plain = m.fc(torch.flatten(F.adaptive_avg_pool2d(m.layer4(m.trunk(x)), 1), 1))
+        assert torch.allclose(m(x), plain)
+    assert "resnet50_film" in SETTINGS_MODELS and any(q is m.missing for q in m.new_parameters())
+    ce, labels = torch.nn.CrossEntropyLoss(), torch.tensor([1, 2])
+    m.train()
+    loss, out, parts = film_loss(m, x, labels, moe_info(2), ce)
+    assert set(parts) == {"ce", "teacher_ce", "kl_logits"} and out["logits"].shape == (2, 200)
+    loss.backward()
+    assert m.film3.weight.grad.abs().sum() > 0 and m.film4.weight.grad.abs().sum() > 0
+    none = dict(moe_info(2), has_settings=[0, 0])
+    assert set(film_loss(m, x, labels, none, ce)[2]) == {"ce"}               # no settings: the student alone
+    assert set(film_loss(m, x, labels, moe_info(2), ce, settings="dropout")[2]) == {"ce"}
+    with torch.no_grad():
+        m.film4.weight.normal_()
+        m.eval()
+        s = torch.tensor([[100.0, 0.01, 4.0]] * 2)
+        assert not torch.allclose(m.forward_full(x, s, torch.ones(2))["logits"], m(x))   # settings read: f = 1
+
+
+def test_film_train_test_and_collect(root):
+    from baselines import collect, test, train
+
+    common = ["--epochs", "1", "--batch-size", "4", "--img-size", "64", "--workers", "0", "--device", "cpu",
+              "--no-pretrained", "--es-limit", "12", "--per-class", "8", "--model", "resnet50_film", "--mode", "mixed"]
+    train.main([*common, "--experiment", "film_a", "--seed", "0"])
+    with pytest.raises(SystemExit):
+        train.main(["--model", "resnet50", "--film-settings", "dropout", "--device", "cpu"])
+    runs = root / "runs/baselines"
+    hist = json.loads((runs / "expfilm_a_resnet50_film_s0/history.json").read_text())
+    assert {"ce", "teacher_ce", "kl_logits"} <= set(hist[0]["loss_terms"]) and "routing" not in hist[0]
+    best = str(runs / "expfilm_a_resnet50_film_s0/best.pt")
+    kw = ["--img-size", "64", "--workers", "0", "--device", "cpu"]
+    test.main(["--checkpoint", best, "--tests", "es_test_auto,vizwiz", *kw])
+    test.main(["--checkpoint", best, "--tests", "es_test_manual_settings", "--tag", "manual_settings", *kw])
+    upper = json.loads((runs / "expfilm_a_resnet50_film_s0/test_summary_manual_settings.json").read_text())
+    assert "upper bound" in upper["es_test_manual_settings"]["note"]
+    collect.main([])
+    table = pd.read_csv(runs / "baseline_results.csv")
+    assert ["film_a", "resnet50 + FiLM"] in table[["Experiment", "Model"]].values.tolist()
+
+
 def test_flaw_teacher_targets_and_loss():
     import torch
     import torch.nn as nn
@@ -927,7 +1089,113 @@ def test_flaw_teacher_targets_and_loss():
     assert "teacher_hit" not in RoutingStats().summary()
 
 
+def test_hard_flaw_routing():
+    import torch
+    import torch.nn as nn
+
+    from baselines.es_flaws import teacher_targets
+    from baselines.moe import HARD_ROUTE_WEIGHT, MoE, balance_loss, moe_loss
+
+    info = moe_info()
+    # rows 0 / 2 / 4 have settings (so the teacher pass runs on them too); ES rows 0-3 have targets, 4-5 don't
+    info["flaw"] = ["blur", "blur+framing", "obscured+rotation", "framing+obscured+rotation", "clean", "es_auto"]
+    info["source"] = ["es", "es", "es", "es", "tiny", "es"]
+    t, forced = teacher_targets(info)
+    assert forced.tolist() == [True, True, True, True, False, False]
+
+    torch.manual_seed(0)
+    m, ce = MoE(pretrained=False), nn.CrossEntropyLoss()
+    x, y = torch.randn(6, 3, 64, 64), torch.randint(0, 200, (6,))
+    loss, out, parts = moe_loss(m, x, y, info, ce, flaw_routing="hard")
+    w = out["weights"].detach()
+    # labelled ES photos: exactly their flaws' experts, the router overridden (1 expert, 1/2 + 1/2, 1/2 + 1/2 on e2-e3)
+    assert torch.allclose(w[:4], t[:4])
+    assert w[0].tolist() == [0, 1, 0, 0] and w[1].tolist() == [0, 0.5, 0.5, 0] and w[2].tolist() == [0, 0, 0, 1]
+    # the others: the router's own top 2
+    p = out["probs"].detach()
+    for i in (4, 5):
+        assert set(w[i].nonzero().squeeze(1).tolist()) == set(p[i].topk(2).indices.tolist())
+    assert "hard_route" in parts and "flaw_teacher" not in parts and "teacher_ce" in parts
+    expect = -(t[:4] * torch.log(p[:4])).sum(1).mean()
+    assert abs(parts["hard_route"] - expect.item()) < 1e-4 and HARD_ROUTE_WEIGHT == 1.0
+    assert abs(parts["balance"] - balance_loss(p[4:], w[4:]).item()) < 1e-5   # only the photos the router routes
+    loss.backward()
+    assert m.router[0].weight.grad.abs().sum() > 0
+    assert m.experts[1].fc.weight.grad.abs().sum() > 0        # e1 trained on its forced blur photos
+
+    # every photo forced: no balancing term to fight the labels; default runs: no hard_route
+    info2 = {**info, "flaw": ["clean"] * 6, "source": ["es"] * 6}
+    assert moe_loss(m, x, y, info2, ce, flaw_routing="hard")[2]["balance"] == 0
+    assert "hard_route" not in moe_loss(m, x, y, info, ce)[2]
+    # head(force=): rows of zeros fall back to the router
+    force = torch.zeros(6, 4)
+    force[0, 3] = 1
+    with torch.no_grad():
+        o = m.forward_full(x)
+        f = m.head(m.trunk(x), force=force)
+    assert f["weights"][0].tolist() == [0, 0, 0, 1] and torch.equal(f["weights"][1:], o["weights"][1:])
+    with pytest.raises(AssertionError):
+        moe_loss(m, x, y, info, ce, flaw_routing="soft")
+
+
+def test_collapse_fixes():
+    import torch
+    import torch.nn as nn
+
+    from baselines.moe import (MoE, N_EXPERTS, TOP_K, capacity_slots, capacity_top_k, grad_norms, importance_loss,
+                               moe_loss)
+
+    # importance: 0 when the weight is even, (N - 1) when one expert takes it all
+    assert importance_loss(torch.full((8, 4), 0.25)).item() == 0
+    assert abs(importance_loss(torch.eye(4)[[0] * 8]).item() - (N_EXPERTS - 1)) < 1e-6
+
+    # capacity: every photo still gets exactly 2 experts, none over the cap, even when the router wants only e0
+    torch.manual_seed(0)
+    probs = torch.softmax(torch.randn(128, 4) + torch.tensor([6.0, 3.0, 0, 0]), 1)
+    for c in (1.25, 2.0):
+        chosen = capacity_top_k(probs, c)
+        assert (chosen.sum(1) == TOP_K).all() and (chosen.sum(0) <= capacity_slots(128, c)).all()
+    tight = capacity_top_k(probs, 1.0)   # no slack: a photo can be left only room it holds, then goes over the cap
+    assert (tight.sum(1) == TOP_K).all() and (tight.sum(0) <= capacity_slots(128, 1.0) + 4).all()
+    assert capacity_slots(128, 1.25) == 80 and capacity_slots(1, 1.0) == TOP_K
+    assert torch.equal(capacity_top_k(probs, 100.0), torch.zeros_like(probs, dtype=torch.bool).scatter(
+        1, probs.topk(TOP_K, 1).indices, True))                       # no cap in reach: the plain top 2
+    one = capacity_top_k(torch.tensor([[0.7, 0.2, 0.06, 0.04]] * 4), 1.0)   # cap 2: e0 / e1 to the 2 first only
+    assert one.sum(0).tolist() == [2, 2, 2, 2]
+
+    # shared head: one module, counted once by the optimiser, fewer parameters; expert(h) still answers alone
+    m, plain = MoE(pretrained=False, shared_head=True), MoE(pretrained=False)
+    assert len({id(e.fc) for e in m.experts}) == 1
+    assert len({id(q) for q in m.new_parameters()}) == len(m.new_parameters())
+    n = sum(q.numel() for q in plain.parameters()) - sum(q.numel() for q in m.parameters())
+    assert n == 3 * (2048 * 200 + 200)
+    MoE(pretrained=False, shared_head=True).load_state_dict(m.state_dict())   # checkpoints rebuild
+
+    ce, info = nn.CrossEntropyLoss(), moe_info()
+    x, y = torch.randn(6, 3, 64, 64), torch.randint(0, 200, (6,))
+    # warm-up (dense): every expert at 1/4 and trained, the router untouched, nothing but CE
+    loss, out, parts = moe_loss(m, x, y, info, ce, dense=True)
+    loss.backward()
+    g = grad_norms(m)
+    assert set(parts) == {"ce"} and (out["weights"] == 0.25).all() and (g[:N_EXPERTS] > 0).all() and g[-1] == 0
+    m.zero_grad()
+    # importance on top of balance; noise moves the routing in training only (eval: f = 0, no noise)
+    loss, out, parts = moe_loss(m, x, y, info, ce, importance_weight=0.5)
+    assert "importance" in parts and "balance" in parts
+    assert "importance" not in moe_loss(m, x, y, info, ce)[2]
+    gen = torch.Generator().manual_seed(1)
+    _, noisy, _ = moe_loss(m, x, y, info, ce, router_noise=5.0, generator=gen)
+    assert not torch.allclose(noisy["probs"], out["probs"])
+    _, capped, _ = moe_loss(m, x, y, info, ce, capacity=1.0)
+    assert ((capped["weights"] > 0).sum(1) == TOP_K).all() and torch.allclose(capped["weights"].sum(1), torch.ones(6))
+    m.eval()
+    with torch.no_grad():
+        assert torch.equal(m(x), m(x))
+
+
 def test_train_with_blv_flaws_on_es(root, tmp_path):
+    import torch
+
     from baselines import collect, train
     from baselines.data import ESIndexed, es_rows
 
@@ -948,6 +1216,7 @@ def test_train_with_blv_flaws_on_es(root, tmp_path):
               "--es-flaw-rates", str(rates), "--seed", "0"]
     train.main([*common, "--experiment", "blv_t", "--model", "moe", "--moe-flaw-teacher"])
     train.main([*common, "--experiment", "blv_a", "--model", "resnet50"])
+    train.main([*common, "--experiment", "hard_t", "--model", "moe", "--moe-flaw-routing", "hard"])
     runs = root / "runs/baselines"
     hist = json.loads((runs / "expblv_t_moe_s0/history.json").read_text())
     r = hist[0]["routing"]
@@ -956,14 +1225,155 @@ def test_train_with_blv_flaws_on_es(root, tmp_path):
     cfg = json.loads((runs / "expblv_t_moe_s0/config.json").read_text())
     assert cfg["es_flaws"] == "blv" and cfg["es_flaw_rates_used"] == RATES and cfg["moe_flaw_teacher"]
     for bad in (["--moe-flaw-teacher"], ["--es-flaws", "blv", "--train-data", "tiny"],
-                ["--es-flaws", "blv", "--moe-flaw-teacher", "--moe-flaw-labels"]):
+                ["--es-flaws", "blv", "--moe-flaw-teacher", "--moe-flaw-labels"],
+                ["--moe-flaw-routing", "hard"],
+                ["--es-flaws", "blv", "--moe-flaw-routing", "hard", "--moe-flaw-teacher"],
+                ["--es-flaws", "blv", "--moe-flaw-routing", "hard", "--moe-flaw-labels"],
+                ["--es-flaws", "blv", "--moe-flaw-routing", "hard", "--moe-gates", "fixed"]):
         with pytest.raises(SystemExit):
             train.main(["--model", "moe", "--device", "cpu", "--es-flaw-rates", str(rates), *bad])
+    with pytest.raises(SystemExit):
+        train.main(["--model", "resnet50", "--device", "cpu", "--moe-flaw-routing", "hard"])
+
+    # row cfix: warm-up for the first epoch (never best.pt), then the router with everything else on
+    common2 = [c for c in common if c not in ("--es-flaws", "blv", "--es-flaw-rates", str(rates))]
+    common2[common2.index("--epochs") + 1] = "2"
+    train.main([*common2, "--experiment", "cfix_all", "--model", "moe", "--moe-warmup-epochs", "1",
+                "--moe-shared-head", "--moe-balance-weight", "0.5", "--moe-importance-weight", "0.5",
+                "--moe-router-noise", "1.0", "--moe-capacity", "1.25"])
+    fix = json.loads((runs / "expcfix_all_moe_s0/history.json").read_text())
+    assert fix[0]["warmup"] and "warmup" not in fix[1] and set(fix[0]["loss_terms"]) == {"ce"}
+    assert "importance" in fix[1]["loss_terms"]
+    assert json.loads((runs / "expcfix_all_moe_s0/summary.json").read_text())["best_epoch"] == 2
+    ck = torch.load(runs / "expcfix_all_moe_s0/best.pt", map_location="cpu")
+    assert ck["model_kwargs"]["shared_head"] is True
+    for bad in (["--moe-warmup-epochs", "5"], ["--moe-capacity", "0.5"], ["--moe-router-noise", "-1"],
+                ["--moe-gates", "fixed", "--moe-shared-head"]):
+        with pytest.raises(SystemExit):
+            train.main(["--model", "moe", "--device", "cpu", *bad])
+    with pytest.raises(SystemExit):
+        train.main(["--model", "resnet50", "--device", "cpu", "--moe-shared-head"])
+    hard = json.loads((runs / "exphard_t_moe_s0/history.json").read_text())
+    assert "hard_route" in hard[0]["loss_terms"] and "flaw_teacher" not in hard[0]["loss_terms"]
+    assert 0 <= hard[0]["routing"]["teacher_hit"] <= 1
+    assert json.loads((runs / "exphard_t_moe_s0/config.json").read_text())["moe_flaw_routing"] == "hard"
 
     collect.main([])
     table = pd.read_csv(runs / "baseline_results.csv")
     assert ["moe (+ flaw teacher)", "tiny+es (manual + auto, BLV flaws)"] in \
         table[["Model", "Training data"]].values.tolist()
+    assert ["hard_t", "moe (hard flaw routing)"] in table[["Experiment", "Model"]].values.tolist()
+    assert ["cfix_all", "moe (balance 0.5, warm-up 1, shared head, importance 0.5, router noise 1.0, capacity 1.25)"] \
+        in table[["Experiment", "Model"]].values.tolist()
+
+
+def hold_out_one_class(monkeypatch, modules):
+    """The fake VizWiz shares all 3 fake classes with Tiny; pretend it shares only the first (WNIDS[0]), so
+    --classes no_vizwiz keeps the other 199. modules: where vizwiz_rows is looked up. Returns the held class."""
+    from baselines import data
+
+    held, real = LABEL[WNIDS[0]], data.vizwiz_rows
+    fake = lambda index=None: (real(index)[0], [held])   # noqa: E731
+    for m in modules:
+        monkeypatch.setattr(m, "vizwiz_rows", fake)
+    return held
+
+
+def test_train_and_test_without_the_vizwiz_classes(root, tmp_path, monkeypatch, capsys):
+    """Row unseen: --classes no_vizwiz leaves the VizWiz classes out of training, held-out and ES-tune, and guesses
+    only the others; baselines.test scores ES on those only and refuses the VizWiz tests."""
+    from baselines import collect, data, test, train
+    from baselines.data import class_subset, es_rows, tiny_from_index
+
+    held = hold_out_one_class(monkeypatch, [data])
+    assert class_subset("all") is None and len(class_subset("no_vizwiz")) == 199 and held not in \
+        class_subset("no_vizwiz")
+    with pytest.raises(ValueError):
+        class_subset("cats")
+    rates = tmp_path / "rates.json"
+    rates.write_text(json.dumps({"rates": RATES}))
+    train.main(["--epochs", "1", "--batch-size", "4", "--img-size", "64", "--workers", "0", "--device", "cpu",
+                "--no-pretrained", "--per-class", "8", "--mode", "clean", "--es-flaws", "blv",
+                "--es-flaw-rates", str(rates), "--seed", "0", "--experiment", "unseen_d", "--model", "moe",
+                "--classes", "no_vizwiz"])
+    assert "Classes: the 199 VizWiz doesn't have" in capsys.readouterr().out
+    run = root / "runs/baselines/expunseen_d_moe_s0"
+    assert json.loads((run / "config.json").read_text())["classes"] == "no_vizwiz"
+    tune = es_rows("tune")
+    assert json.loads((run / "summary.json").read_text())["es_tune_full_n"] == int((tune.label != held).sum())
+    _, hold = tiny_from_index()
+    assert any(lab == held for _, lab in hold)                     # the fake data has the held class ...
+
+    test.main(["--checkpoint", str(run / "best.pt"), "--tests", "es_test_auto", "--device", "cpu", "--workers", "0",
+               "--img-size", "64"])
+    t = json.loads((run / "test_summary.json").read_text())["es_test_auto"]
+    auto = es_rows("test", "auto")
+    assert t["n_images"] == int((auto.label != held).sum()) < len(auto)   # ... and it's left out of ES-test
+    assert t["n_classes"] == 199 and t["classes"] == "no_vizwiz"
+    pred = pd.read_csv(run / "test_predictions.csv")
+    assert held not in set(pred.prediction) and held not in set(pred.label)
+    for bad in ("vizwiz", "es_test_auto,vizwiz_200", "vizwiz200"):
+        with pytest.raises(SystemExit, match="trained without the 55 VizWiz classes"):
+            test.main(["--checkpoint", str(run / "best.pt"), "--tests", bad, "--device", "cpu", "--workers", "0",
+                       "--img-size", "64", "--tag", "x"])
+
+    collect.main([])
+    table = pd.read_csv(root / "runs/baselines/baseline_results.csv")
+    assert "tiny+es (manual + auto, BLV flaws, 145 classes: no VizWiz class)" in set(table["Training data"])
+
+
+def test_vizwiz_qa_labels_and_training_on_them(root, monkeypatch):
+    """Row vizqa: the teacher keeps a pool photo when its top-1 is a Tiny class with p >= 0.5; the kept photos are a
+    valid index (labels match their wnids) that baselines.train --train-data vizqa trains on alone; a test photo in
+    them is refused by baselines.test."""
+    from baselines import collect, test, train, vizwiz_qa
+    from baselines.classes import TINY_IN_1K
+    from baselines.data import read_index, vizqa_from_index
+
+    names = [f"VizWiz_train_{k:08d}.jpg" for k in range(100, 106)]
+    for k, n in enumerate(names):
+        img(root / "vizwiz/images/train" / n, 300 + k)
+    rows = [{"path": f"vizwiz/images/train/{n}", "role": "tune" if k == 5 else "train"} for k, n in enumerate(names)]
+    monkeypatch.setattr(vizwiz_qa, "pool", lambda workers, config=None: rows)
+    t0, t1 = LABEL[WNIDS[0]], LABEL[WNIDS[1]]
+    not_tiny = next(k for k in range(1000) if k not in TINY_IN_1K)
+    answers = ([TINY_IN_1K[t0], TINY_IN_1K[t1], not_tiny, TINY_IN_1K[t0], TINY_IN_1K[t1], TINY_IN_1K[t0]],
+               [0.9, 0.6, 0.95, 0.49, 0.5, 0.8])   # kept: 0, 1, 4 (p 0.5 counts), 5 (tune); not 2 (not Tiny), 3
+    monkeypatch.setattr(vizwiz_qa, "top1", lambda *a, **k: answers)
+    assert vizwiz_qa.main(["--no-download", "--device", "cpu", "--workers", "0"]) == 0
+    index = root / "baselines/index"
+    every, kept = pd.read_csv(index / "vizwiz_qa_all.csv"), read_index("vizwiz_qa")   # read_index checks the wnids
+    assert len(every) == 6 and every.kept.tolist() == [True, True, False, False, True, True]
+    assert kept.label.tolist() == [t0, t1, t1, t0] and kept.role.tolist() == ["train"] * 3 + ["tune"]
+    summary = json.loads((index / "vizwiz_qa.json").read_text())
+    assert summary["kept"] == 4 and summary["pool"] == 6 and summary["threshold"] == 0.5 and summary["classes"] == 2
+    tr, tu = vizqa_from_index()
+    assert len(tr) == 3 and len(tu) == 1 and all(p.exists() for p, _ in tr)
+    with pytest.raises(SystemExit):
+        vizwiz_qa.main(["--threshold", "0"])
+
+    common = ["--epochs", "1", "--batch-size", "2", "--img-size", "64", "--workers", "0", "--device", "cpu",
+              "--no-pretrained", "--es-limit", "12", "--train-data", "vizqa", "--seed", "0"]
+    train.main([*common, "--experiment", "vizqa_c", "--model", "mobilenet_v3", "--mode", "clean"])
+    run = root / "runs/baselines/expvizqa_c_mobilenet_v3_s0"
+    assert json.loads((run / "config.json").read_text())["train_data"] == "vizqa"
+    assert json.loads((run / "history.json").read_text())[0]["es_tune_auto"] is not None   # best.pt: ES-tune, as ever
+    for bad in (["--mode", "mixed", "--model", "resnet50"], ["--mode", "clean", "--model", "moe"]):
+        with pytest.raises(SystemExit):
+            train.main([*common, *bad])
+    kw = ["--img-size", "64", "--workers", "0", "--device", "cpu"]
+    test.main(["--checkpoint", str(run / "best.pt"), "--tests", "es_test_auto,vizwiz", *kw])
+    assert "vizwiz" in json.loads((run / "test_summary.json").read_text())
+    collect.main([])
+    table = pd.read_csv(root / "runs/baselines/baseline_results.csv")
+    assert "VizWiz QA only (teacher labels)" in set(table["Training data"])
+
+    leak = read_index("vizwiz_test").name.iloc[0]                 # a test photo in the QA photos: refused
+    qa = pd.read_csv(index / "vizwiz_qa.csv")
+    qa.loc[0, "path"] = f"vizwiz/images/train/{leak}"
+    qa.to_csv(index / "vizwiz_qa.csv", index=False)
+    with pytest.raises(SystemExit, match="test photos found in vizwiz_qa.csv"):
+        test.main(["--checkpoint", str(run / "best.pt"), "--tests", "vizwiz", *kw, "--tag", "x"])
 
 
 def test_extra_sets_carry_their_camera_settings(root):
@@ -1093,6 +1503,30 @@ def test_plan_moe_upper_bound_step(tmp_path):
         assert started(r.stdout) == want, r.stdout + r.stderr
 
 
+def test_plan_labels_the_vizwiz_qa_photos_once_before_row_vizqa(tmp_path):
+    r, runs = run_plan(tmp_path, ONLY="vizqa_a_s0", STEPS="train")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert started(r.stdout) == ["vizqa_labels", "train_vizqa_a_s0", "test_vizqa_a_s0"]
+    assert (tmp_path / "data/baselines/index/vizwiz_qa.csv").exists()
+    assert "--mode clean --seed 0" in (runs / "expvizqa_a_resnet50_s0/args.txt").read_text()
+    assert "--train-data=vizqa" in (runs / "expvizqa_a_resnet50_s0/args.txt").read_text()
+    assert "--tests es_test_auto,vizwiz " in (runs / "expvizqa_a_resnet50_s0/test_args.txt").read_text()
+    again, _ = run_plan(tmp_path, ONLY="vizqa_c_s1", STEPS="train")
+    assert started(again.stdout) == ["train_vizqa_c_s1", "test_vizqa_c_s1"] and "SKIP  vizqa_labels" in again.stdout
+    other, _ = run_plan(tmp_path, ONLY="2a_s0", STEPS="train")       # other rows never make them
+    assert "vizqa_labels" not in other.stdout
+
+
+def test_plan_film_is_optional_and_gets_the_upper_bound(tmp_path):
+    """Row film (ResNet-50 + FiLM) runs only with OPTIONAL=1, and gets the settings upper bound like the MoE."""
+    r, _ = run_plan(tmp_path, ONLY="film_a_s0")
+    assert r.returncode == 0 and not started(r.stdout), r.stdout + r.stderr
+    r, runs = run_plan(tmp_path, OPTIONAL="1", ONLY="film_a_s0")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert started(r.stdout) == ["train_film_a_s0", "test_film_a_s0", "manual_film_a_s0", "upper_film_a_s0"]
+    assert "--model resnet50_film --mode mixed" in (runs / "expfilm_a_resnet50_film_s0/args.txt").read_text()
+
+
 def test_progress_board_shows_the_moe_pick(tmp_path):
     import os
     import time
@@ -1134,7 +1568,9 @@ def test_plan_runs_the_presentation_set_first(tmp_path):
     moe_trains = [s[6:] for s in steps if s.startswith("train_") and arch_of(s[6:].rsplit("_s", 1)[0]) == "moe"]
     assert moe_trains[:12] == PRESENTATION                                 # 2d / 3d / 4d / 5d, seed by seed
     assert set(moe_trains[12:14]) == {"8_s0", "9a_s0"}                     # then the two ablations
-    assert len(moe_trains) == 30 + len(TUNE_ROWS) + 6                      # then everything else (+ grid, row blv)
+    # then everything else: 2d-5d, 14d-16d, 20d and 8 / 9a-c on 3 seeds; the grid and row cfix on seed 0; rows blv,
+    # unseen and hard on 3 seeds (21d / 22d wait: their sets aren't made here)
+    assert len(moe_trains) == 3 * 12 + len(TUNE_ROWS) + len(CFIX_ROWS) + 3 * len(BLV_MOE + UNSEEN_MOE + HARD_MOE)
     # the presentation set's ES-test manual tests wait until all of it has been queued for training
     assert steps.index("manual_2d_s0") > steps.index("train_5d_s2")
     assert steps.index("upper_2d_s0") > steps.index("train_5d_s2")
@@ -1443,3 +1879,116 @@ def test_expert_check(root):
     assert {"all", "manual", "auto"} <= set(es)
     assert abs(sum(es["all"]["router_top1_share"].values()) - 100) < 0.1
     assert summary["drift"] is None and "Each expert alone" in (run / "expert_check/summary.md").read_text()
+    r = summary["routing_info"]["holdout_damaged"]                  # router top-1 vs flaw
+    assert r["n"] == summary["sets"]["holdout_damaged"]["all"]["n"] and 0 <= r["nmi"] <= 1
+    assert sum(map(sum, r["table"].values())) == r["n"] and summary["routing_note"] is None
+    assert "Did the router split the photos by flaw" in (run / "expert_check/summary.md").read_text()
+    s = dict(summary, routing_info={"holdout_damaged": routing_info_collapsed()})
+    assert "**Router collapsed** on holdout_damaged (1 expert used)" in expert_check.to_markdown(s)
+
+
+def routing_info_collapsed():
+    from baselines.expert_check import routing_info
+
+    return routing_info(np.zeros(40, int), ["blur", "dark"] * 20)
+
+
+def test_routing_info_nmi():
+    """NMI of the router's top-1 vs a label: 1 when one decides the other (whatever the numbering), ~0 when
+    independent, the shuffles near 0; I / H(E) and a hand-made table."""
+    from baselines.expert_check import nmi_from_table, routing_info, sanity_note
+
+    flaws = np.array(["blur", "dark", "framing", "clean"] * 250)
+    same = routing_info(np.repeat([[2, 0, 3, 1]], 250, 0).ravel(), flaws)      # a different expert per flaw
+    assert same["nmi"] == 1 and same["share_explained"] == 1 and same["shuffled"]["p95"] < 0.02
+    assert same["shuffled"]["p"] < 0.01 and same["table"]["blur"] == [0, 0, 250, 0]
+
+    rng = np.random.default_rng(0)
+    indep = routing_info(rng.integers(0, 4, 4000), rng.choice(["a", "b", "c"], 4000))
+    assert indep["nmi"] < 0.01 and indep["shuffled"]["p"] > 0.01
+    # A label with many values (200 classes) explains some routing by chance alone; above chance takes that out
+    many = routing_info(rng.integers(0, 4, 2000), rng.integers(0, 200, 2000))
+    assert many["n_labels"] == 200 and many["share_explained"] > 0.05 and many["share_above_chance"] < 0.03
+    assert same["share_above_chance"] > 0.9 and many["shuffled"]["mi_bits_mean"] > 0
+
+    # Two flaws to one expert each, two flaws shared by one expert: I = 1.5 bits, H(E) = 1.5, H(F) = 2.
+    nmi, mi, h_e, h_f = nmi_from_table([[100, 0, 0, 0], [0, 100, 0, 0], [0, 0, 100, 100], [0, 0, 0, 0]])
+    assert abs(mi - 1.5) < 1e-9 and abs(h_e - 1.5) < 1e-9 and abs(h_f - 2) < 1e-9 and abs(nmi - 1.5 / 1.75) < 1e-9
+    assert nmi_from_table([[5, 0], [0, 0]])[0] == 0                            # one expert, one flaw: nothing to tell
+    one = routing_info(np.zeros(1000, int), flaws)                             # collapsed router: NMI not defined
+    assert one["experts_used"] == 1 and not one["defined"] and one["nmi"] == 0
+    assert str(one["h_expert_bits"]) == "0.0" and same["experts_used"] == 4 and same["defined"]
+    with pytest.raises(ValueError):
+        routing_info([0, 1], ["a"])
+    assert sanity_note({"moe_flaw_labels": True}).startswith("router trained on the flaw labels")
+    assert "hard flaw routing" in sanity_note({"moe_flaw_routing": "hard"})
+    assert sanity_note({"moe_flaw_routing": "off"}) is None
+    assert "flaw teacher" in sanity_note({"moe_flaw_teacher": True}) and sanity_note({}) is None
+
+
+def test_expert_check_blv_set_and_seed_agreement(root, monkeypatch):
+    """With BLV rates: es_blv (the same flaws on every run) gets routing_info; two seeds of a row get each other's
+    routing compared, the same model twice agreeing fully."""
+    import torch
+
+    from baselines import expert_check
+    from baselines.moe import MoE
+
+    monkeypatch.setattr(expert_check, "load_rates", lambda: RATES)
+    torch.manual_seed(0)
+    state = MoE(pretrained=False).state_dict()
+    for s in (0, 1):
+        run = root / f"runs/baselines/exp2d_moe_s{s}"
+        run.mkdir(parents=True)
+        torch.save({"model": "moe", "model_kwargs": {}, "state_dict": state,
+                    "config": {"img_size": 64, "no_pretrained": True, "moe_flaw_teacher": s == 1}}, run / "best.pt")
+    assert expert_check.main(["--rows", "2d", "--seed", "0", "1", "--device", "cpu", "--workers", "0",
+                              "--batch-size", "8"]) == 0
+    s0, s1 = (json.loads((root / f"runs/baselines/exp2d_moe_s{s}/expert_check/summary.json").read_text())
+              for s in (0, 1))
+    assert set(s0["routing_info"]) == {"holdout_damaged", "es_blv"}
+    assert s0["routing_info"]["es_blv"] == s1["routing_info"]["es_blv"]          # fixed flaws, same model
+    names = set(s0["routing_info"]["es_blv"]["table"])                           # clean, or flaws joined by +
+    assert names == set(s0["sets"]["es_blv"]) - {"all"}
+    assert all(f == "clean" or set(f.split("+")) <= set(RATES) for f in names)
+    agree = s0["seed_agreement"]["exp2d_moe_s0 vs exp2d_moe_s1"]
+    assert agree["holdout_damaged"]["nmi"] in (0, 1) and s0["seed_agreement"] == s1["seed_agreement"]
+    assert all(r["table"] for r in agree.values())
+    assert s0["routing_note"] is None and "flaw teacher" in s1["routing_note"]
+    md = (root / "runs/baselines/exp2d_moe_s1/expert_check/summary.md").read_text()
+    assert "**Sanity check:**" in md and "Do the seeds split the same way" in md
+
+
+def test_expert_check_on_the_held_out_classes_and_vizwiz(root, monkeypatch):
+    """--classes 55 --vizwiz (row unseen): only photos of the VizWiz classes, VizWiz photos for routing only (their
+    flags as the flaw, unflagged ones left out), what the routing follows per set, written to expert_check_55/."""
+    import torch
+
+    from baselines import data, expert_check
+    from baselines.data import es_rows, tiny_from_index
+    from baselines.moe import MoE
+
+    held = hold_out_one_class(monkeypatch, [data, expert_check])
+    torch.manual_seed(0)
+    run = root / "runs/baselines/expunseen_d_moe_s0"
+    run.mkdir(parents=True)
+    torch.save({"model": "moe", "model_kwargs": {}, "state_dict": MoE(pretrained=False).state_dict(),
+                "config": {"img_size": 64, "no_pretrained": True, "classes": "no_vizwiz"}}, run / "best.pt")
+    assert expert_check.main(["--run", str(run), "--classes", "55", "--vizwiz", "--device", "cpu", "--workers", "0",
+                              "--batch-size", "8"]) == 0
+    assert not (run / "expert_check").exists()                     # the default check is kept apart
+    s = json.loads((run / "expert_check_55/summary.json").read_text())
+    assert s["classes"] == "55" and s["trained_classes"] == "no_vizwiz" and "near 0 by design" in s["classes_note"]
+    assert "vizwiz" not in s["sets"] and {"holdout_clean", "holdout_damaged", "es_tune"} <= set(s["sets"])
+    _, hold = tiny_from_index()
+    tune = es_rows("tune")
+    assert s["sets"]["holdout_clean"]["all"]["n"] == sum(lab == held for _, lab in hold)
+    assert s["sets"]["es_tune"]["all"]["n"] == int((tune.label == held).sum())   # the full ES-tune, held class only
+    by = s["routing_by"]
+    assert set(by["es_tune"]) == {"camera", "class"} and set(by["holdout_damaged"]) == {"flaw", "class"}
+    assert set(by["vizwiz"]) == {"flaw", "class"} and by["es_tune"]["class"]["n_labels"] == 1
+    assert by["vizwiz"]["flaw"]["n"] == 2 and set(by["vizwiz"]["flaw"]["table"]) == {"BLR", "none"}   # unflagged out
+    assert by["vizwiz"]["class"]["n"] == 3 and s["routing_info"]["vizwiz"] == by["vizwiz"]["flaw"]
+    assert all("/" in c for c in by["es_tune"]["camera"]["table"])   # capture/light/setting
+    md = (run / "expert_check_55/summary.md").read_text()
+    assert "on the 55 VizWiz classes" in md and "What does the routing follow?" in md and "**Note:**" in md

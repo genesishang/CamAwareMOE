@@ -6,7 +6,7 @@
 
 Reads the rows from configs/baselines/experiments.yaml (via baselines.table: the plan's own list) and, under
 <data root>/runs/baselines/:
-    logs/plan_state      how the plan runs (its pid, how many models at a time, which steps, optional rows)
+    logs/plan_state      how the plan runs (its pid, how many models at a time, which steps, optional rows, ONLY)
     logs/status/<step>   each step's state: running / ok / fail, with start and end times
     logs/<step>.log      a running training's epoch and step (its progress)
     exp<row>_<model>_s<seed>/, pretrained_only*/   the done-files (summary.json, test_summary*.json)
@@ -41,9 +41,9 @@ from .table import TABLE, Row, read_first, read_last, read_rules, read_table  # 
 
 # Rough minutes per step on the 5090, until a step of that kind and model has finished in this plan.
 GUESS_MIN = {
-    "train": {"mobilenet_v3": 40, "resnet50": 70, "resnet152": 150, "moe": 130},
-    "test": {"mobilenet_v3": 4, "resnet50": 5, "resnet152": 8, "moe": 6},
-    "manual": {"mobilenet_v3": 15, "resnet50": 20, "resnet152": 35, "moe": 25},
+    "train": {"mobilenet_v3": 40, "resnet50": 70, "resnet152": 150, "moe": 130, "resnet50_film": 90},
+    "test": {"mobilenet_v3": 4, "resnet50": 5, "resnet152": 8, "moe": 6, "resnet50_film": 5},
+    "manual": {"mobilenet_v3": 15, "resnet50": 20, "resnet152": 35, "moe": 25, "resnet50_film": 20},
 }
 STEP_LINE = re.compile(r"epoch (\d+) step (\d+)/(\d+)")
 
@@ -141,7 +141,7 @@ class Run:
     seed: int | None
     folder: Path
     steps: list
-    state: str = "queued"   # done / running / failed / waiting / queued
+    state: str = "queued"   # done / running / failed / waiting / queued / skipped (left out by the plan's ONLY)
     frac: float = 0.0       # 0-1, by time
     left: float = 0.0       # seconds still to go
     guessed: bool = False   # left uses a rough guess
@@ -157,7 +157,10 @@ def run_folder(runs, row, seed):
 
 
 def has_upper_bound(row):
-    """An MoE whose router reads camera settings also gets ES-test manual with them (the plan's upper_ step)."""
+    """An MoE whose router reads camera settings, or ResNet-50 + FiLM, also gets ES-test manual with them (the plan's
+    upper_ step)."""
+    if row.model == "resnet50_film":
+        return True
     return row.model == "moe" and row.moe.get("gates") != "fixed" and row.moe.get("settings") != "none"
 
 
@@ -214,8 +217,15 @@ def train_progress(log, folder):
     return min(1.0, ((epoch - 1) * n + step) / (epochs * n)), f"ep {epoch}/{epochs}"
 
 
-def assess(run, logs, data, typical, alive, now, pick=None):
-    """Fill in a run's state, fraction, time left and detail."""
+def only_picks(only, name):
+    """The plan's ONLY (empty: every step; a,b,c: a step whose name contains any of them), as selected() there."""
+    picks = [o for o in (only or "").split(",") if o]
+    return not picks or any(o in name for o in picks)
+
+
+def assess(run, logs, data, typical, alive, now, pick=None, only=""):
+    """Fill in a run's state, fraction, time left and detail. only: the running plan's ONLY; a run it leaves out (no
+    step of it picked) is "skipped" (not in this run) unless it is done."""
     total = done_t = left = 0.0
     running = failed = None
     for st in run.steps:
@@ -258,6 +268,8 @@ def assess(run, logs, data, typical, alive, now, pick=None):
     run.left = left
     if running:
         run.state = "running"
+    elif alive and not any(only_picks(only, st.name) for st in run.steps if not st.done_file.exists()):
+        run.state, run.left = "skipped", 0.0
     elif failed:
         run.state, run.detail = "failed", failed.name
     elif run.row.pick_from and not run.steps[0].done_file.exists() and \
@@ -279,7 +291,8 @@ class Paint:
 
 
 GREEN, CYAN, YELLOW, RED, DIM, BOLD = "32", "36", "33", "31", "2", "1"
-STATE_COLOR = {"done": GREEN, "running": CYAN, "waiting": YELLOW, "failed": RED, "queued": DIM}
+STATE_COLOR = {"done": GREEN, "running": CYAN, "waiting": YELLOW, "failed": RED, "queued": DIM, "skipped": DIM}
+STATE_TEXT = {"skipped": "not in this run"}   # the summary line's name for a state, where it isn't the state itself
 EIGHTHS = " ▏▎▍▌▋▊▉"
 
 
@@ -312,6 +325,8 @@ def cell(run, paint, width):
         label = "✗ failed"
     elif run.state == "waiting":
         label = "waiting for pick" if run.row.pick_from else "waiting for sets"
+    elif run.state == "skipped":
+        b, label = " " * 10, "not in this run"
     else:
         label = f"queued ~{duration(run.left)}" + ("?" if run.guessed else "")
     text = f"{b} {label}"[:width]
@@ -323,7 +338,7 @@ def render(runs, state, color=False, now=None, width=None):
     paint = Paint(color)
     width = width or shutil.get_terminal_size((110, 40)).columns
     jobs = max(1, int(state.get("jobs") or 1))
-    counted = [r for r in runs if r.state != "waiting"]
+    counted = [r for r in runs if r.state not in ("waiting", "skipped")]
     n = {s: sum(r.state == s for r in runs) for s in STATE_COLOR}
     total = sum(1 for _ in counted) or 1
     frac = sum(r.frac for r in counted) / total
@@ -336,6 +351,7 @@ def render(runs, state, color=False, now=None, width=None):
             now_running[r.row.model] = now_running.get(r.row.model, 0) + 1
     plan = ("plan running" if state.get("alive") else "plan not running") + \
         (f" · up to {jobs} at a time" if state.get("alive") else "") + \
+        (f" · ONLY={state['only']}" if state.get("alive") and state.get("only") else "") + \
         (" · now " + ", ".join(f"{n} {m}" for m, n in now_running.items()) if now_running else "")
 
     lines = [paint("Experiment table", BOLD) + f"  ·  {plan}  ·  updated {datetime.fromtimestamp(now):%H:%M:%S}", ""]
@@ -343,8 +359,9 @@ def render(runs, state, color=False, now=None, width=None):
     eta_text = "done" if not eta else f"ETA {'~' if guessed else ''}{duration(eta)}" + \
         (f" (around {datetime.fromtimestamp(now + eta):%a %H:%M})" if state.get("alive") else "")
     lines.append(f"{paint(bar(frac, big), CYAN)} {frac:4.0%}   {n['done']} of {len(runs)} runs done   {eta_text}")
-    lines.append("  ·  ".join(paint(f"{n[s]} {s}" + (" (for sets)" if s == "waiting" else ""), STATE_COLOR[s])
-                              for s in ("running", "done", "queued", "waiting", "failed") if n[s]))
+    lines.append("  ·  ".join(paint(f"{n[s]} {STATE_TEXT.get(s, s)}" + (" (for sets)" if s == "waiting" else ""),
+                                    STATE_COLOR[s])
+                              for s in ("running", "done", "queued", "waiting", "failed", "skipped") if n[s]))
     pres = [r for r in runs if r.first]
     if pres:
         done = sum(r.state == "done" for r in pres)
@@ -410,7 +427,7 @@ def collect_runs(table=TABLE, runs=None, data=None, now=None):
     first = set(read_first(table))
     for run in all_runs:
         run.first = (run.row.row, run.seed) in first
-        assess(run, logs, data, typical, state.get("alive", False), now, state["pick"])
+        assess(run, logs, data, typical, state.get("alive", False), now, state["pick"], state.get("only", ""))
     return all_runs, state
 
 

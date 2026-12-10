@@ -19,6 +19,9 @@ sources:
     about: "VizWiz train/val/test, minus every VizWiz-Classification photo (by name and dHash <= 6), minus 5% tune"
     ref: [vizwiz/images/train, vizwiz/images/val, vizwiz/images/test]
     excludes: vizwiz/classification/annotations.json
+  vizwiz_qa:
+    about: "vizwiz_pool's photos (the same rules) a ResNet-152 teacher labels as a Tiny class with p >= 0.5; the rest dropped"
+    ref: baselines/index/vizwiz_qa.csv              # python -m baselines.vizwiz_qa (the plan's vizqa_labels step)
 
 # ---------------------------------------------------------------------------------------------------------
 # The models that made the synthetic sets.
@@ -207,8 +210,9 @@ experiments:
     compare_with: [11, 2b, 2c]
     runs: {13b: resnet152, 13c: mobilenet_v3}
 
-  # Clean mode (2026-12-02, EXPERIMENT_CHOICES.md 12.8, 12.9): no damage on Tiny, after rows 2-13 (wave 2). Seeds 0-2;
-  # the MoE runs 14d-16d seed 0 only; 20d, 21d and 22d seeds 0 and 1 (2026-12-08: v1 / v2 / v3 compared on 2 seeds).
+  # Clean mode (2026-12-02, EXPERIMENT_CHOICES.md 12.8, 12.9): no damage on Tiny, after rows 2-13 (wave 2). Seeds 0-2 for
+  # every run, the MoE's 14d-16d and 20d-22d too (2026-12-09: a report compares them with 3-seed baselines). Only the
+  # tuning grid (row 23) stays on seed 0.
   - id: 14
     question: "Real data, clean: what does our damage add to row 2?"
     trains_on: [tiny_train, es_train_scenes]
@@ -216,7 +220,7 @@ experiments:
     seeds: [0, 1, 2]
     wave: 2
     compare_with: [2]
-    runs: {14a: resnet50, 14b: resnet152, 14c: mobilenet_v3, 14d: {model: moe, seeds: [0]}}
+    runs: {14a: resnet50, 14b: resnet152, 14c: mobilenet_v3, 14d: moe}
 
   - id: 15
     question: "Clean Tiny + the GAN set: do GAN images help without our damage?"
@@ -225,7 +229,7 @@ experiments:
     seeds: [0, 1, 2]
     wave: 2
     compare_with: [3, 14]
-    runs: {15a: resnet50, 15b: resnet152, 15c: mobilenet_v3, 15d: {model: moe, seeds: [0]}}
+    runs: {15a: resnet50, 15b: resnet152, 15c: mobilenet_v3, 15d: moe}
 
   - id: 16
     question: "Clean Tiny + the diffusion set. Against 15: GAN vs diffusion, without our damage."
@@ -234,7 +238,7 @@ experiments:
     seeds: [0, 1, 2]
     wave: 2
     compare_with: [4, 14, 15]
-    runs: {16a: resnet50, 16b: resnet152, 16c: mobilenet_v3, 16d: {model: moe, seeds: [0]}}
+    runs: {16a: resnet50, 16b: resnet152, 16c: mobilenet_v3, 16d: moe}
 
   - id: 17
     question: "Clean Tiny + the GAN set with geometric damage"
@@ -324,6 +328,33 @@ experiments:
       tune7: {model: moe, moe: {nudge: 0.1, balance_weight: 0.01}}
       tune8: {model: moe, moe: {nudge: 0.1, balance_weight: 0.05}}
 
+  # Expert collapse (2026-12-09, EXPERIMENT_CHOICES.md 20): one expert takes nearly every photo, because each expert
+  # starts with a new random 200-class head and the first to be a little better is picked, trained and picked again;
+  # balance_weight 0.01-0.05 is too weak to stop it. Five fixes, each alone, then the stack, on row 23's data (20d is
+  # the default MoE on it), seed 0:
+  #   cfix_warm    the first epoch at 1/4 each (fixed gates, every expert trained), then the router (best.pt after)
+  #   cfix_bal     balance_weight 0.5 + importance loss 0.5 (CV^2 of each expert's summed gate probability)
+  #   cfix_noise   Gaussian noise (sigma 1) on the router's logits in training
+  #   cfix_shared  one 2048 -> 200 layer shared by the 4 experts: no expert starts with a useless head
+  #   cfix_cap     capacity 1.25: no expert takes more than 1.25 x its even share of a batch's top-2 slots
+  #   cfix_all     warm-up + shared head + balance / importance 0.5
+  # Healthy routing, worth adopting, and what happens if one wins: decided before the runs, EXPERIMENT_CHOICES.md 20.
+  # Named cfix_*: no other run's name contains it (the plan's ONLY= matches by substring); ONLY=cfix runs the row.
+  - id: cfix
+    question: "Expert collapse: does a warm-up, strong balancing, noisy routing, one shared head or a capacity limit keep all 4 experts in use, and does the MoE score better for it?"
+    trains_on: [tiny_train, es_train_scenes, tiny_hand_damaged]
+    damage: []
+    seeds: [0]
+    wave: 2
+    compare_with: [20d, 20a]
+    runs:
+      cfix_warm: {model: moe, moe: {warmup_epochs: 1}}
+      cfix_bal: {model: moe, moe: {balance_weight: 0.5, importance_weight: 0.5}}
+      cfix_noise: {model: moe, moe: {router_noise: 1.0}}
+      cfix_shared: {model: moe, moe: {shared_head: true}}
+      cfix_cap: {model: moe, moe: {capacity: 1.25}}
+      cfix_all: {model: moe, moe: {warmup_epochs: 1, shared_head: true, balance_weight: 0.5, importance_weight: 0.5}}
+
   # BLV flaws on the real ES photos (2026-12-08, EXPERIMENT_CHOICES.md 14): clean Tiny, no extra data; the ES training
   # photos keep their real camera settings and get framing / blur / rotation / obscured rolled independently (several
   # on some photos), new every epoch. blv_t adds the flaw teacher: the router is pushed to clean e0, blur e1, framing
@@ -341,6 +372,67 @@ experiments:
       blv_a: resnet50
       blv_d: moe
       blv_t: {model: moe, moe: {flaw_teacher: true}}
+
+  # Routing on classes never seen (2026-12-09, EXPERIMENT_CHOICES.md 16): row blv's MoEs trained without the 55
+  # classes VizWiz shares with Tiny (classes: no_vizwiz; training, held-out and ES-tune all keep the other 145).
+  # Their routing on the 55 (ES-tune with fixed BLV flaws, clean ES-tune, the real VizWiz photos) is set against
+  # blv_d / blv_t's on the same photos: python -m baselines.expert_check --rows blv_d blv_t unseen_d unseen_t
+  # --seed 0 1 2 --classes 55 --vizwiz. If it follows the flaw and the camera, not the class, on classes the router
+  # never saw, it depends on how the photo was taken. ES-test is scored on the 145 only; no VizWiz test (no VizWiz
+  # class was learnt). Named unseen_*: no other run's name contains them (the plan's ONLY= matches by substring).
+  - id: unseen
+    question: "Does the router follow how a photo was taken rather than its class? blv_d / blv_t trained without the 55 VizWiz classes, routing checked on them"
+    trains_on: [tiny_train, es_train_scenes]
+    damage: []
+    es_damage: [blv]
+    classes: no_vizwiz
+    seeds: [0, 1, 2]
+    wave: 2
+    compare_with: [blv_d, blv_t]
+    runs:
+      unseen_d: moe
+      unseen_t: {model: moe, moe: {flaw_teacher: true}}
+
+  # Hard flaw routing (2026-12-09, EXPERIMENT_CHOICES.md 19): row blv's data; in training every ES photo with known
+  # BLV flaws goes only to its flaws' experts (blv_t's mapping: clean e0, blur e1, framing e2, rotation / obscured e3;
+  # flaws on two experts: 1/2 each), the router overridden, and the router learns to copy that choice (CE, weight 1).
+  # Photos without a target (clean Tiny) are routed by the router, and only they count for load balancing. At test the
+  # router routes alone. Soft (blv_t: a loss pulls the router) vs hard (the labels pick the experts). Named hard_*: no
+  # other run's name contains it (the plan's ONLY= matches by substring); ONLY=hard runs the row.
+  - id: hard
+    question: "Hard vs soft routing: does forcing each ES photo to its flaws' experts in training beat pulling the router there (blv_t) or no flaw labels (blv_d)?"
+    trains_on: [tiny_train, es_train_scenes]
+    damage: []
+    es_damage: [blv]
+    seeds: [0, 1, 2]
+    wave: 2
+    compare_with: [blv_d, blv_t]
+    runs:
+      hard_t: {model: moe, moe: {flaw_routing: hard}}
+
+  # VizWiz QA only (2026-12-09, EXPERIMENT_CHOICES.md 18): ResNet-50 and MobileNetV3 fine-tuned on VizWiz QA photos
+  # alone: every VizWiz photo minus every VizWiz-Classification photo and its near-copies (vizwiz_pool's rules), labelled
+  # by an untouched ImageNet ResNet-152 (kept when its top-1 is a Tiny class with p >= 0.5, fixed in advance). No Tiny,
+  # no ES, no damage of ours: the photos already have real BLV flaws. best.pt still by ES-tune auto, as every row.
+  # Named vizqa_*: no other run's name contains them (ONLY=vizqa runs the row).
+  - id: vizqa
+    question: "Real BLV photos instead of Tiny + ES: does fine-tuning on VizWiz QA photos (teacher labels) help on VizWiz?"
+    trains_on: [vizwiz_qa]
+    damage: []
+    wave: 2
+    compare_with: [1a, 1c, 14a, 14c]
+    runs: {vizqa_a: resnet50, vizqa_c: mobilenet_v3}
+
+  # ResNet-50 + FiLM (2026-12-09, EXPERIMENT_CHOICES.md 17): one network reading the camera settings the way the MoE
+  # does (the same embedding; a teacher pass with them, a student without, KL; scored without them), on row 2's data.
+  # Built ready, run when needed: if 2d clearly beats 9a (the settings help the MoE), film_a says whether a single
+  # network uses them as well (then the experts aren't what helps). Optional: OPTIONAL=1 ONLY=film runs just this row.
+  - id: film
+    question: "Is it the experts or the camera settings? ResNet-50 reading the settings through FiLM, trained like the MoE"
+    trains_on: [tiny_train, es_train_scenes]
+    optional: true
+    compare_with: [2a, 2d, 9a]
+    runs: {film_a: resnet50_film}
 
   # The MoE's ablations (EXPERIMENT_CHOICES.md 13): on the data of the best of 2d / 3d / 4d by mean ES-tune auto,
   # picked by python -m baselines.pick_best once all their seeds are done (runs/baselines/moe_pick.json says which
@@ -367,17 +459,18 @@ experiments:
 # The presentation set (EXPERIMENT_CHOICES.md 13.10): these runs go before every other run in the plan, seed by seed in
 # the order given (2d / 3d / 4d / 5d seed 0, then seed 1, then 2; then 8 and 9a seed 0 once the pick is made). Their ES-test
 # manual tests (and upper bounds) wait until all of them have trained and been tested. Every other run (8 / 9a seeds 1-2,
-# 9b, 9c, 14d-16d, 20d) follows in the usual order.
+# 9b, 9c, 14d-16d, 20d-22d) follows in the usual order.
 first:
   about: "for the presentation: the MoE against the baselines on real / GAN / diffusion / hand-damaged data, and the two ablations that back the claim (router, camera settings)"
   runs: {2d: [0, 1, 2], 3d: [0, 1, 2], 4d: [0, 1, 2], 5d: [0, 1, 2], 8: [0], 9a: [0]}
 
 # ---------------------------------------------------------------------------------------------------------
-# GPU memory on the 5090: one ResNet-152 at a time, never next to a ResNet-50 or the MoE; two MoEs at a time (4 experts
-# and a teacher pass each; a run that still runs out of memory is retried alone); MobileNets fit next to anything.
+# GPU memory on the 5090: one ResNet-152 at a time, never next to a ResNet-50, the MoE or ResNet-50 + FiLM; two MoEs at
+# a time (4 experts and a teacher pass each; a run that still runs out of memory is retried alone), two ResNet-50 +
+# FiLMs (a teacher pass each); MobileNets fit next to anything.
 # Within each seed, runs go model by model in this order; JOBS caps the total. The models under last run after
 # every other run in the plan (all rows, waves and seeds; required, then optional), still within these limits.
 gpu:
-  limits: {resnet152: 1, resnet50: 2, moe: 2, mobilenet_v3: 4}
-  apart: [[resnet152, resnet50], [resnet152, moe]]
+  limits: {resnet152: 1, resnet50: 2, moe: 2, mobilenet_v3: 4, resnet50_film: 2}
+  apart: [[resnet152, resnet50], [resnet152, moe], [resnet152, resnet50_film]]
   last: [resnet152]

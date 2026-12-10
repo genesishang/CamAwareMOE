@@ -3,12 +3,12 @@
 # session 'baselines'. Its output also goes to <data root>/runs/baselines/logs/plan.log, which Experiments → Tiny ImageNet baselines → Results
 # reads for failed steps. Above it, a pane shows the progress board (bars per run, ETA; python -m baselines.progress
 # --watch). The tmux window stays open afterwards so the outcome can be read.
-# Usage: [STEPS=train,manual] [JOBS=N] [ONLY=...] scripts/remote_baselines.sh      (see scripts/baselines_plan.sh)
+# Usage: [STEPS=train,manual] [JOBS=N] [WORKERS=N] [ONLY=...] scripts/remote_baselines.sh      (see scripts/baselines_plan.sh)
 cd "$(dirname "$0")/.." || exit 1
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 LOGS=$(uv run --quiet python -c 'from baselines.common import runs_dir; print(runs_dir() / "logs")') || exit 1
 mkdir -p "$LOGS"
-echo "[$(date '+%Y-%m-%d %H:%M:%S')] plan started (STEPS=${STEPS:-train,manual}, JOBS=${JOBS:-4})" >> "$LOGS/plan.log"
+echo "[$(date '+%Y-%m-%d %H:%M:%S')] plan started (STEPS=${STEPS:-train,manual}, JOBS=${JOBS:-4}, WORKERS=${WORKERS:-auto})" >> "$LOGS/plan.log"
 # The progress board (python -m baselines.progress --watch) in a pane above the plan's output, when inside tmux.
 if [ -n "${TMUX:-}" ]; then
   BOARD="uv run --quiet python -m baselines.progress --watch --every 20"

@@ -21,9 +21,12 @@ Tests (rows from the index, python -m baselines.index):
                     vizwiz200 is the same test (saved as vizwiz_200).
     es_test_manual  ES-test, manual settings (54,000 photos; optional)
     es_tune         ES-tune scenes, manual + auto (validation; optional)
-    es_test_manual_settings  MoE only: ES-test manual with the router reading the real
+    es_test_manual_settings  MoE / ResNet-50 + FiLM only: ES-test manual with the model reading the real
                     settings (f = 1, the teacher pass). An upper bound, never a result
                     (EXPERIMENT_CHOICES.md 13); the plan saves it with --tag manual_settings.
+A model trained without the 55 VizWiz classes (baselines.train --classes no_vizwiz, row unseen) is scored on the
+145 others only: ES photos of those classes, guesses limited to them (n_classes in the summary). It never saw a
+VizWiz class, so the VizWiz tests refuse it; its routing on them is baselines.expert_check's (--classes 55).
 Pick with --tests es_test_auto,vizwiz (the default). --limit N tests only N
 random photos per test (for quick checks).
 
@@ -56,9 +59,9 @@ from camawaremoe.utils.device import pick_device
 
 from .classes import TINY_IN_1K
 from .common import runs_dir
-from .data import ESIndexed, VizWizCls, collate, es_rows, make_transform, read_index, vizwiz_rows
+from .data import ESIndexed, VizWizCls, class_subset, collate, es_rows, make_transform, read_index, vizwiz_rows
 from .evaluate import predict, summarize
-from .models import NUM_CLASSES, build_model
+from .models import NUM_CLASSES, SETTINGS_MODELS, build_model
 
 TESTS = {"es_test_auto": ("test", "auto"), "es_test_manual": ("test", "manual"), "es_tune": ("tune", None),
          "es_test_manual_settings": ("test", "manual")}
@@ -113,13 +116,22 @@ def vizwiz_flags(df):
 
 
 def check_vizwiz_not_in_training(index):
-    """VizWiz photos must never be in training: the training data is only
-    Tiny-ImageNet and ImageNet-ES (both listed in the index)."""
+    """VizWiz test photos must never be in training: Tiny-ImageNet and ImageNet-ES hold no VizWiz photo at all, and
+    row vizqa's VizWiz QA photos (vizwiz_qa.csv, if made) none of the test photos (baselines.vizwiz_qa also drops
+    their near-copies by dHash)."""
     for name in ["tiny_imagenet", "imagenet_es"]:
         df = read_index(name, index)
         n = df.path.str.contains("VizWiz_", regex=False).sum()
         if n:
             raise SystemExit(f"{n} VizWiz photos found in {name}.csv: the VizWiz test would not be clean")
+    try:
+        qa = read_index("vizwiz_qa", index)
+    except FileNotFoundError:
+        return
+    test_names = set(read_index("vizwiz_test", index).name)
+    n = sum(Path(p).name in test_names for p in qa.path)
+    if n:
+        raise SystemExit(f"{n} VizWiz test photos found in vizwiz_qa.csv: the VizWiz test would not be clean")
 
 
 def per_photo(frames):
@@ -129,8 +141,15 @@ def per_photo(frames):
     return df[first + [c for c in df.columns if c not in first]]
 
 
-def run_tests(args, model, device, tf, out, suffix):
+def run_tests(args, model, device, tf, out, suffix, classes="all"):
+    """classes: the checkpoint's --classes; no_vizwiz scores ES on its 145 classes and refuses the VizWiz tests."""
     frames, summary = [], {}
+    allowed = class_subset(classes, args.index)
+    if allowed is not None:
+        held = [t for t in args.tests.split(",") if ALIASES.get(t, t) in VIZWIZ]
+        if held:
+            raise SystemExit(f"{', '.join(held)}: this model was trained without the 55 VizWiz classes "
+                             f"(--classes {classes}); test it on ES only")
     kw = dict(batch_size=args.batch_size, num_workers=args.workers, collate_fn=collate)
     for test in args.tests.split(","):
         test = ALIASES.get(test, test)
@@ -149,12 +168,17 @@ def run_tests(args, model, device, tf, out, suffix):
         elif test in TESTS:
             role, capture = TESTS[test]
             rows = es_rows(role, capture, args.index)
+            if allowed is not None:
+                rows = rows[rows.label.isin(allowed)]
             if args.limit:
                 rows = rows.sample(n=min(args.limit, len(rows)), random_state=0)
             ds = ESIndexed(rows, tf, args.downsample)
-            df = predict(model, DataLoader(ds, **kw), device, with_settings=test == UPPER_BOUND)
+            df = predict(model, DataLoader(ds, **kw), device, allowed_classes=allowed,
+                         with_settings=test == UPPER_BOUND)
             summary[test] = {"overall": float(summarize(df)["overall"]), "n_images": len(df),
                              "by_light": groups(df, "light"), "by_setting": groups(df, "param")}
+            if allowed is not None:
+                summary[test].update(n_classes=len(allowed), classes=classes)
             if test == UPPER_BOUND:
                 summary[test]["note"] = ("upper bound: the router read the real camera settings (f = 1, the teacher "
                                          "pass); not a result, never used for selection")
@@ -197,16 +221,20 @@ def main(argv=None):
     args = p.parse_args(argv)
 
     device = pick_device(args.device)
+    classes = "all"
     if args.pretrained_only:
         model, out = PretrainedTo200(not args.no_download, args.model), pretrained_dir(args.model)
     else:
         ckpt = torch.load(args.checkpoint, map_location="cpu")
         model = build_model(ckpt["model"], pretrained=False, **ckpt.get("model_kwargs", {}))
         model.load_state_dict(ckpt["state_dict"])
+        classes = ckpt.get("config", {}).get("classes", "all")
         if UPPER_BOUND in args.tests.split(","):
             cfg = ckpt.get("config", {})
-            if ckpt["model"] != "moe" or cfg.get("moe_gates") == "fixed" or cfg.get("moe_settings") == "none":
-                raise SystemExit(f"{UPPER_BOUND} needs an MoE whose router reads camera settings")
+            if ckpt["model"] not in SETTINGS_MODELS or cfg.get("moe_gates") == "fixed" \
+                    or cfg.get("moe_settings") == "none":
+                raise SystemExit(f"{UPPER_BOUND} needs a model that reads camera settings (an MoE whose router "
+                                 "reads them, or ResNet-50 + FiLM)")
         out = Path(args.checkpoint).parent
     out = Path(args.out_dir) if args.out_dir else out
     out.mkdir(parents=True, exist_ok=True)
@@ -220,7 +248,7 @@ def main(argv=None):
         suffix += f"_{args.tag}"
     if args.pretrained_only and UPPER_BOUND in args.tests.split(","):
         raise SystemExit(f"{UPPER_BOUND} needs an MoE checkpoint")
-    run_tests(args, model, device, tf, out, suffix)
+    run_tests(args, model, device, tf, out, suffix, classes)
 
 
 if __name__ == "__main__":

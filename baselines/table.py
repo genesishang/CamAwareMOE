@@ -14,9 +14,19 @@ its experiment's. gpu: last names the models the plan runs after everything else
 es_damage (default []) is damage on the real ES training photos: [] -> none, [blv] -> --es-flaws blv (row blv,
 EXPERIMENT_CHOICES.md 14).
 
-MoE runs (model: moe, EXPERIMENT_CHOICES.md 13) may set moe: {gates, settings, flaw_labels, flaw_teacher, nudge,
-balance_weight} (the defaults are the default MoE: router, kl, false, false, 0.01, 0.01; nudge and balance_weight take
-any number >= 0, the tuning grid of row 23, EXPERIMENT_CHOICES.md 13.11; flaw_teacher needs es_damage [blv]). An
+A run trains on tiny_train and es_train_scenes (baselines.train always loads both), or on vizwiz_qa alone: the
+teacher-labelled VizWiz QA photos (--train-data vizqa, row vizqa, EXPERIMENT_CHOICES.md 18), with damage [] and
+nothing else.
+
+classes (default all) is which Tiny classes a run trains on: all (the 200) or no_vizwiz (the 145 VizWiz doesn't
+have) -> --classes no_vizwiz (row unseen, EXPERIMENT_CHOICES.md 16). Set on an experiment or a run.
+
+MoE runs (model: moe, EXPERIMENT_CHOICES.md 13) may set moe: {gates, settings, flaw_labels, flaw_teacher, flaw_routing,
+nudge, balance_weight, shared_head, warmup_epochs, importance_weight, router_noise, capacity} (the defaults are the
+default MoE: router, kl, false, false, off, 0.01, 0.01, false, 0, 0, 0, 0; nudge and balance_weight take any number
+>= 0, the tuning grid of row 23, EXPERIMENT_CHOICES.md 13.11; flaw_teacher and flaw_routing: hard need es_damage
+[blv], EXPERIMENT_CHOICES.md 14 / 19; the last five fight expert collapse, row cfix, EXPERIMENT_CHOICES.md 20:
+warmup_epochs a whole number below the 5 epochs, capacity 0 or >= 1, all of them need the router). An
 experiment with data_from: {best_of: [rows], by: es_tune_auto} gives no trains_on: its runs train on the data of
 whichever of those rows scored best (python -m baselines.pick_best, which the plan runs once they're all finished), so
 its data is only known then.
@@ -33,16 +43,21 @@ import yaml
 from camawaremoe.utils.paths import REPO_ROOT
 
 TABLE = REPO_ROOT / "configs" / "baselines" / "experiments.yaml"
-REAL = ("tiny_train", "es_train_scenes")   # baselines.train loads both for every trained run
+REAL = ("tiny_train", "es_train_scenes")   # baselines.train loads both for every trained run (but vizqa's)
+VIZQA = "vizwiz_qa"                         # the source a run may train on alone (--train-data vizqa)
 MODES = {(): "clean", ("ours",): "mixed", ("augmix",): "augmix", ("ours", "augmix"): "augmix+mixed"}
 EXTRA_MODES = {(): "none", ("geometric",): "geometric"}
 ES_MODES = {(): "none", ("blv",): "blv"}
+CLASS_SETS = ("all", "no_vizwiz")   # as baselines.data's (not imported: the table loads without torch)
 MOE_OPTIONS = {"gates": ("router", "fixed"), "settings": ("kl", "dropout", "none"), "flaw_labels": (False, True),
-               "flaw_teacher": (False, True)}
-MOE_FLAGS = ("flaw_labels", "flaw_teacher")   # on/off options: --moe-flaw-labels, --moe-flaw-teacher
-MOE_NUMBERS = ("nudge", "balance_weight")   # any number >= 0 (row 23's grid)
-MOE_DEFAULTS = {"gates": "router", "settings": "kl", "flaw_labels": False, "flaw_teacher": False, "nudge": 0.01,
-                "balance_weight": 0.01}
+               "flaw_teacher": (False, True), "flaw_routing": ("off", "hard"), "shared_head": (False, True)}
+MOE_FLAGS = ("flaw_labels", "flaw_teacher", "shared_head")   # on/off options: --moe-flaw-labels, ...
+MOE_NUMBERS = ("nudge", "balance_weight", "warmup_epochs", "importance_weight", "router_noise", "capacity")  # >= 0
+MOE_COLLAPSE = ("shared_head", "warmup_epochs", "importance_weight", "router_noise", "capacity")   # row cfix
+EPOCHS = 5   # baselines.train's default, which the plan never changes
+MOE_DEFAULTS = {"gates": "router", "settings": "kl", "flaw_labels": False, "flaw_teacher": False,
+                "flaw_routing": "off", "nudge": 0.01, "balance_weight": 0.01, "shared_head": False,
+                "warmup_epochs": 0, "importance_weight": 0.0, "router_noise": 0.0, "capacity": 0.0}
 PICK_BY = ("es_tune_auto",)
 
 
@@ -61,6 +76,8 @@ class Row:
     damage: list = field(default_factory=list)
     extra_damage: list = field(default_factory=list)
     es_damage: list = field(default_factory=list)   # damage on the real ES training photos ([] or [blv])
+    classes: str = "all"                         # the Tiny classes it trains on (CLASS_SETS)
+    train_data: str = "tiny+es"                  # or vizqa: the VizWiz QA photos alone
     seeds: tuple = (0, 1, 2)
     wave: int = 1
     moe: dict = field(default_factory=dict)      # the MoE options that differ from the default MoE
@@ -71,6 +88,10 @@ class Row:
     def train_args(self):
         """The baselines.train options for this run's ES damage and MoE options."""
         out = [f"--es-flaws={ES_MODES[tuple(self.es_damage)]}"] if self.es_damage else []
+        if self.classes != "all":
+            out.append(f"--classes={self.classes}")
+        if self.train_data != "tiny+es":
+            out.append(f"--train-data={self.train_data}")
         for k, v in self.moe.items():
             out.append(f"--moe-{k.replace('_', '-')}" if k in MOE_FLAGS else f"--moe-{k.replace('_', '-')}={v}")
         return out
@@ -108,6 +129,9 @@ def read_table(path=TABLE):
             extra_damage = list(r.get("extra_damage", e.get("extra_damage", defaults.get("extra_damage", []))))
             es_damage = list(r.get("es_damage", e.get("es_damage", defaults.get("es_damage", []))))
             where = f"run {row}"
+            classes = str(r.get("classes", e.get("classes", defaults.get("classes", "all"))))
+            if classes not in CLASS_SETS:
+                raise ValueError(f"{path}: {where}: classes must be one of {list(CLASS_SETS)}, not {classes!r}")
             seeds = tuple(int(s) for s in r.get("seeds", e.get("seeds", defaults.get("seeds", [0, 1, 2]))))
             wave = int(e.get("wave", defaults.get("wave", 1)))
             if not seeds or len(set(seeds)) != len(seeds) or min(seeds) < 0:
@@ -121,6 +145,13 @@ def read_table(path=TABLE):
                 if k not in MOE_OPTIONS or v not in MOE_OPTIONS[k]:
                     raise ValueError(f"{path}: {where}: moe option {k}: {v!r} isn't one the trainer has "
                                      f"({ {k: list(v) for k, v in MOE_OPTIONS.items()} })")
+            if "warmup_epochs" in moe and (not isinstance(moe["warmup_epochs"], int) or moe["warmup_epochs"] >= EPOCHS):
+                raise ValueError(f"{path}: {where}: moe option warmup_epochs must be a whole number below {EPOCHS}")
+            if 0 < moe.get("capacity", 0) < 1:
+                raise ValueError(f"{path}: {where}: moe option capacity must be 0 (off) or >= 1")
+            if moe.get("gates") == "fixed" and any(moe.get(k) for k in MOE_COLLAPSE):
+                raise ValueError(f"{path}: {where}: fixed gates have no router to warm up, balance, add noise to, "
+                                 "cap or share a head behind")
             if moe and r["model"] != "moe":
                 raise ValueError(f"{path}: {where}: moe options need model: moe")
             if moe.get("gates") == "fixed" and (moe.get("flaw_labels") or "settings" in moe or "balance_weight" in moe):
@@ -130,6 +161,10 @@ def read_table(path=TABLE):
                                             or tuple(es_damage) != ("blv",)):
                 raise ValueError(f"{path}: {where}: flaw_teacher needs the router and es_damage [blv], and no "
                                  "flaw_labels")
+            if moe.get("flaw_routing") == "hard" and (moe.get("gates") == "fixed" or moe.get("flaw_labels")
+                                                      or moe.get("flaw_teacher") or tuple(es_damage) != ("blv",)):
+                raise ValueError(f"{path}: {where}: flaw_routing hard needs the router and es_damage [blv], and no "
+                                 "flaw_labels or flaw_teacher")
             moe = {k: v for k, v in moe.items() if MOE_DEFAULTS[k] != v}
             if "data_from" in e:
                 trained.append(_picked_row(path, e, str(row), r, moe, seeds, wave))
@@ -140,7 +175,12 @@ def read_table(path=TABLE):
             for n in trains_on:
                 if n not in sources and n not in data:
                     raise ValueError(f"{path}: {where}: unknown name {n!r}")
-            missing = [n for n in REAL if n not in trains_on]
+            vizqa = VIZQA in trains_on
+            if vizqa and (trains_on != [VIZQA] or damage or extra_damage or es_damage or r["model"] not in
+                          ("resnet50", "resnet152", "mobilenet_v3")):
+                raise ValueError(f"{path}: {where}: {VIZQA} is trained on alone (no other data, no damage), by a "
+                                 "plain model (its photos have no camera settings)")
+            missing = [] if vizqa else [n for n in REAL if n not in trains_on]
             if missing:
                 raise ValueError(f"{path}: {where} must train on {', '.join(missing)} (baselines.train always does)")
             for n in damage + extra_damage + es_damage:
@@ -152,7 +192,7 @@ def read_table(path=TABLE):
                 raise ValueError(f"{path}: {where}: extra damage {extra_damage} isn't one the trainer has")
             if tuple(es_damage) not in ES_MODES:
                 raise ValueError(f"{path}: {where}: ES damage {es_damage} isn't one the trainer has")
-            extra = [n for n in trains_on if n not in REAL]
+            extra = [n for n in trains_on if n not in REAL and n != VIZQA]
             for n in extra:
                 if n not in data:
                     raise ValueError(f"{path}: {where}: {n!r} is a source; only synthetic sets can be extra data")
@@ -160,7 +200,7 @@ def read_table(path=TABLE):
                                [p for n in extra for p in data[n]["sets"]], EXTRA_MODES[tuple(extra_damage)],
                                optional=bool(e.get("optional")), extra_names=extra, experiment=e,
                                trains_on=trains_on, damage=damage, extra_damage=extra_damage, es_damage=es_damage,
-                               seeds=seeds,
+                               classes=classes, train_data="vizqa" if vizqa else "tiny+es", seeds=seeds,
                                wave=wave, moe=moe))
     known = {r.row: r for r in trained}
     for r in trained:
@@ -193,7 +233,7 @@ def _picked_row(path, e, row, r, moe, seeds, wave):
     """A run whose data is the best of other rows' (data_from)."""
     where = f"run {row}"
     src = e["data_from"]
-    for k in ("trains_on", "damage", "extra_damage", "es_damage"):
+    for k in ("trains_on", "damage", "extra_damage", "es_damage", "classes"):
         if k in e or k in r:
             raise ValueError(f"{path}: {where}: data_from takes its data from the picked row, so no {k}")
     best_of, by = [str(x) for x in src.get("best_of", [])], src.get("by", "es_tune_auto")
@@ -265,14 +305,25 @@ def overview(path=TABLE):
                 opts["settings"] = "none"   # no router to read them
             lines.append(f"{pad}MoE         gates {opts['gates']}, settings {opts['settings']}, flaw labels "
                          f"{'on' if opts['flaw_labels'] else 'off'}, nudge {opts['nudge']}, load balancing "
-                         f"{opts['balance_weight']}" + (", flaw teacher on" if opts["flaw_teacher"] else ""))
+                         f"{opts['balance_weight']}" + (", flaw teacher on" if opts["flaw_teacher"] else "")
+                         + (", hard flaw routing" if opts["flaw_routing"] == "hard" else "")
+                         + (f", warm-up {opts['warmup_epochs']} epoch(s)" if opts["warmup_epochs"] else "")
+                         + (", shared head" if opts["shared_head"] else "")
+                         + (f", importance {opts['importance_weight']}" if opts["importance_weight"] else "")
+                         + (f", router noise {opts['router_noise']}" if opts["router_noise"] else "")
+                         + (f", capacity {opts['capacity']}" if opts["capacity"] else ""))
         if r.pick_from:
             lines.append(f"{pad}trains on   the data of the best of {', '.join(r.pick_from)} (by {r.pick_by}; "
                          "python -m baselines.pick_best)")
             return
-        lines.append(f"{pad}damage      {' then '.join(r.damage) or 'none (clean)'} on Tiny; "
-                     f"{' then '.join(r.extra_damage) or 'none'} on the extra sets"
-                     + (f"; {' then '.join(r.es_damage)} on the ES training photos" if r.es_damage else ""))
+        if r.train_data == "vizqa":
+            lines.append(f"{pad}damage      none: the VizWiz photos' own flaws only; no Tiny, no ES")
+        else:
+            lines.append(f"{pad}damage      {' then '.join(r.damage) or 'none (clean)'} on Tiny; "
+                         f"{' then '.join(r.extra_damage) or 'none'} on the extra sets"
+                         + (f"; {' then '.join(r.es_damage)} on the ES training photos" if r.es_damage else ""))
+        if r.classes == "no_vizwiz":
+            lines.append(f"{pad}classes     the 145 VizWiz doesn't have (its 55 held out: routing checked on them)")
         for i, n in enumerate(r.trains_on):
             head = "trains on" if i == 0 else ""
             if n in sources:

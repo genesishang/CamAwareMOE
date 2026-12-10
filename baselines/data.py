@@ -158,6 +158,17 @@ def tiny_from_index(index=None):
     return items(df[df.role == "train"]), items(df[df.role == "tune"])
 
 
+def vizqa_from_index(index=None):
+    """(train_items, tune_items) as lists of (path, label): the VizWiz QA photos the teacher labelled
+    (vizwiz_qa.csv, python -m baselines.vizwiz_qa; row vizqa, EXPERIMENT_CHOICES.md 18)."""
+    try:
+        df = read_index("vizwiz_qa", index)
+    except FileNotFoundError:
+        raise FileNotFoundError("no vizwiz_qa.csv in the index: run python -m baselines.vizwiz_qa first") from None
+    items = lambda d: [(Path(p), int(lab)) for p, lab in zip(d.path, d.label, strict=True)]  # noqa: E731
+    return items(df[df.role == "train"]), items(df[df.role == "tune"])
+
+
 def _balanced_sample(df, n, seed):
     """n rows spread as evenly as possible over the classes in df (fixed seed).
 
@@ -345,12 +356,14 @@ class ESIndexed(Dataset):
     flaw_rates ({flaw: rate}, baselines.es_flaws; training photos only): each photo gets framing / blur / rotation /
     obscured rolled independently, drawn anew every time it is loaded; info["flaw"] is then what it got ("clean",
     "blur+framing", ...) instead of es_<capture>. Its camera settings stay.
+    fixed_seed (with flaw_rates): each photo gets the same flaws every time, drawn from (fixed_seed, its index), as
+    TinyAugmented's fixed=True (held-out checks, baselines.expert_check).
     """
 
-    def __init__(self, rows, transform=None, downsample=None, flaw_rates=None, fm=None):
+    def __init__(self, rows, transform=None, downsample=None, flaw_rates=None, fm=None, fixed_seed=None):
         self.rows = rows.reset_index(drop=True)
         self.transform, self.downsample = transform, downsample
-        self.flaw_rates, self.fm = flaw_rates, fm
+        self.flaw_rates, self.fm, self.fixed_seed = flaw_rates, fm, fixed_seed
 
     def __len__(self):
         return len(self.rows)
@@ -364,8 +377,9 @@ class ESIndexed(Dataset):
         if self.flaw_rates is not None:
             from .es_flaws import blv_flaws
             # numpy's global generator, seeded per DataLoader worker from --seed (as TinyAugmented): repeatable
-            img, flaw = blv_flaws(img, np.random.default_rng(np.random.randint(0, 2 ** 31 - 1)), self.flaw_rates,
-                                  self.fm)
+            rng = (np.random.default_rng([self.fixed_seed, idx]) if self.fixed_seed is not None
+                   else np.random.default_rng(np.random.randint(0, 2 ** 31 - 1)))
+            img, flaw = blv_flaws(img, rng, self.flaw_rates, self.fm)
         if self.transform is not None:
             img = self.transform(img)
         info = blank_info()
@@ -448,6 +462,24 @@ def vizwiz_rows(index=None):
     rows = [{"path": Path(r.path), "name": r.name, "labels": [int(x) for x in str(r.labels).split(";")],
              "flags": r.flags} for r in df.itertuples()]
     return rows, sorted({x for r in rows for x in r["labels"]})
+
+
+# Which Tiny classes a run trains and validates on (baselines.train --classes; row unseen, EXPERIMENT_CHOICES.md 16):
+#   all        the 200
+#   no_vizwiz  the 145 VizWiz doesn't have: the 55 it shares with Tiny are held out, for checking the routing on
+#              classes the model never saw
+CLASS_SETS = ("all", "no_vizwiz")
+
+
+def class_subset(classes, index=None):
+    """The Tiny ids of a class set (CLASS_SETS), sorted, or None for all 200. The 55 VizWiz classes are the ones
+    vizwiz_rows finds, the same list baselines.test limits the VizWiz score to."""
+    if classes == "all":
+        return None
+    if classes != "no_vizwiz":
+        raise ValueError(f"unknown class set {classes!r}: one of {', '.join(CLASS_SETS)}")
+    shared = set(vizwiz_rows(index)[1])
+    return [c for c in range(len(TINY_WNIDS)) if c not in shared]
 
 
 class VizWizCls(Dataset):
