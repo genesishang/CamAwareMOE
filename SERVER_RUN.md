@@ -112,3 +112,50 @@ uv run python -m baselines.set_check --split test --final --n 1000 --sets <the s
 ```
 
 Don't rerun it to compare or choose anything; `--ref es` has no test variant (the ES test scenes stay for accuracy).
+
+## 4. Realism and usefulness of every set, in one folder for the report (`baselines.realism_report`)
+
+On `main` (`git checkout main && git pull --ff-only && uv sync --extra calibrate`), after rows 14-16 and 19-22 are
+collected (`uv run python -m baselines.collect`, so `baseline_results.csv` has their accuracy; without it the accuracy
+columns are n/a and everything else is still measured).
+
+The discriminator AUC uses the two trained GAN discriminators as fixed judges. Their checkpoints must be at (the paths
+`generation.gan.common.checkpoint` gives for the two configs; `scripts/gan_pipeline.sh` already leaves them there if
+the GANs were trained on this server):
+
+| Checkpoint | Config | Holds | Judges |
+|---|---|---|---|
+| `<data root>/synthetic/cyclegan_vizwiz_v1/model/last.pt` | `configs/generate/cyclegan_vizwiz.yaml` | `D_B` (CycleGAN) | every set, vs VizWiz val and ES |
+| `<data root>/synthetic/gan_es_v2/model/last.pt` | `configs/generate/gan_es_v2.yaml` | `D` (GAN 1) | camera-style sets (gan_es_*, diff_es_*), vs ES only |
+
+`<data root>` is `$CAMAWAREMOE_DATA_ROOT` (default `<repo>/data`). If they were trained elsewhere, copy them in, e.g.
+from the laptop: `scp -P 8092 <local data>/synthetic/cyclegan_vizwiz_v1/model/last.pt
+<user>@<host>:diffusion/data/synthetic/cyclegan_vizwiz_v1/model/` (and the same for `gan_es_v2`). Check:
+
+```bash
+D=$(uv run python -c 'from camawaremoe.utils.paths import data_root; print(data_root())')
+ls -l "$D/synthetic/cyclegan_vizwiz_v1/model/last.pt" "$D/synthetic/gan_es_v2/model/last.pt"
+```
+
+A missing checkpoint doesn't stop the run: that column says `n/a (no checkpoint at ...)`. Then:
+
+```bash
+nohup uv run python -m baselines.realism_report --workers 16 > realism_report.log 2>&1 &
+```
+
+Every default set that exists (clean_tiny, hand_v1-v3, gan_es_p0/p1, cyclegan_vizwiz_p2, diff_es_p0/p1, diff_vizwiz_p2),
+all their images, against VizWiz val and the measured half of the ES tune scenes (never a test photo, nothing fitted on
+them). report.md's main table, per set: FID, precision, recall, discriminator AUC (D_B), discriminator AUC (GAN 1,
+camera-style sets only), each AUC also as its distance from 0.5. metrics.csv also has KID, CLIP-KID, gap closed, object
+kept (pretrained ResNet-50) and brightness / sharpness; report.md also has realism vs accuracy and the per-flaw tables of
+the hand-coded sets. The CycleGAN was trained to fool D_B (and GAN 1 to fool its D), so their own sets' AUCs are
+optimistic. Everything goes to `<data root>/runs/baselines/realism_report/` (metrics.csv, metrics.json, report.md,
+README.md, figures/; features/ caches the features, so a rerun only measures). `--n 200` for a quick check;
+`--sets name=<index_train.csv>` for other sets.
+
+Before measuring anything it checks every set's images and both references and stops with a list of what is missing.
+To measure what is there and skip the rest (README.md lists the skipped ones):
+
+```bash
+nohup uv run python -m baselines.realism_report --workers 16 --skip-missing > realism_report.log 2>&1 &
+```
