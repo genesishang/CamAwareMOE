@@ -2114,6 +2114,64 @@ def test_expert_check(root):
     assert "**Router collapsed** on holdout_damaged (1 expert used)" in expert_check.to_markdown(s)
 
 
+def test_routing_figure(root):
+    """The routing + Grad-CAM figure on untrained 20d / 14a models: every file, routing shares that add up, the
+    NMI on single-flag photos only, and the same Grad-CAM photos on a rerun."""
+    import torch
+
+    from baselines import routing_figure
+    from baselines.models import build_model
+    from baselines.moe import MoE
+
+    runs = root / "runs/baselines"
+    for run, name, model in [("exp20d_moe_s0", "moe", MoE(pretrained=False)),
+                             ("exp14a_resnet50_s0", "resnet50", build_model("resnet50", pretrained=False))]:
+        (runs / run).mkdir(parents=True)
+        torch.save({"model": name, "model_kwargs": {}, "state_dict": model.state_dict(),
+                    "config": {"img_size": 64, "mode": "clean"}}, runs / run / "best.pt")
+    load = {"e0": 0.4, "e1": 0.3, "e2": 0.2, "e3": 0.1}
+    (runs / "exp20d_moe_s0/history.json").write_text(json.dumps(
+        [{"epoch": e, "routing": {"expert_load": load}} for e in (1, 2)]))
+    args = ["--device", "cpu", "--workers", "0", "--batch-size", "4", "--shuffles", "20", "--no-download"]
+    assert routing_figure.main(args) == 0
+    out = runs / "figure_routing_gradcam"
+
+    routing = pd.read_csv(out / "routing_by_condition.csv").set_index("condition")
+    assert list(routing.index) == ["all VizWiz", *routing_figure.CONDITIONS, routing_figure.ES_AUTO]
+    assert routing.loc["all VizWiz", "n"] == 3 and routing.loc["blur", "n"] == 1 and routing.loc["dark", "n"] == 0
+    assert routing.loc[routing_figure.ES_AUTO, "n"] == 3
+    for cond in ["all VizWiz", "blur", "none", routing_figure.ES_AUTO]:
+        top1 = routing.loc[cond, [f"top1_e{k}_pct" for k in range(4)]]
+        gates = routing.loc[cond, [f"mean_gate_e{k}" for k in range(4)]]
+        assert abs(top1.sum() - 100) < 0.1 and abs(gates.sum() - 1) < 1e-3
+    nmi = json.loads((out / "routing_nmi.json").read_text())
+    assert nmi["n"] == 2 and nmi["left_out"] == 1 and nmi["shuffled"]["n"] == 20   # "unknown" left out
+    assert pd.read_csv(out / "expert_load_by_epoch.csv").e0.tolist() == [0.4, 0.4]
+    acc = pd.read_csv(out / "expert_accuracy_vizwiz.csv").set_index("model")
+    assert {"MoE", "e0", "e3", "any expert correct", "1a", "14a s0"} <= set(acc.index) and acc.loc["n", "all"] == 3
+    assert (acc.loc["any expert correct", "all"] >= acc.loc[[f"e{k}" for k in range(4)], "all"]).all()
+
+    photos = (out / "gradcam_photos.txt").read_text()
+    assert [line.split("\t")[0] for line in photos.splitlines()[1:]] == ["none", "blur"]
+    assert {p.name for p in out.glob("gradcam_*.png")} == {"gradcam_none.png", "gradcam_blur.png",
+                                                           "gradcam_grid.png"}
+    g = json.loads((out / "gradcam_summary.json").read_text())["photos"]
+    assert [p["condition"] for p in g] == ["none", "blur"]
+    assert set(g[0]["models"]) == {"1a", "14a", "MoE", "e0", "e1", "e2", "e3"}
+    assert set(g[0]["map_correlation"]) == {"e0_vs_14a", "e0_vs_e1", "e0_vs_e2", "e0_vs_e3", "1a_vs_14a"}
+    assert abs(sum(g[0]["router_weights"].values()) - 1) < 1e-3
+    # A rerun keeps the photos (every model, every run: the same ones)
+    assert routing_figure.main([*args, "--seed", "5"]) == 0
+    assert (out / "gradcam_photos.txt").read_text() == photos
+
+    # Mixed-mode runs are refused
+    ck = torch.load(runs / "exp20d_moe_s0/best.pt")
+    ck["config"]["mode"] = "mixed"
+    torch.save(ck, runs / "exp20d_moe_s0/best.pt")
+    with pytest.raises(SystemExit, match="clean-mode models only"):
+        routing_figure.main(args)
+
+
 def routing_info_collapsed():
     from baselines.expert_check import routing_info
 
